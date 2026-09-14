@@ -1,8 +1,16 @@
 # F-3 — Does the autonomous-lab timescale change where cache misses come from?
 
 **Run:** 2026-09-14 · dax · `daxarch` (Intel TigerLake-LP, 8 cores, 15 GB, no GPU)
-**Verdict:** the core claim holds; two confounds found that must be fixed before we
-write predictions. Details in §9.
+**Verdict:** the core claim holds and survived both fixes. Details in §9.
+
+**Revision history** — this experiment was run three times; all three are reported
+because the differences between them are the finding.
+
+| | what it was | why superseded |
+|---|---|---|
+| v1 | every gap retimed; concurrency uncontrolled | two confounds, found in §7 of v1 |
+| v2 | human pauses split off at a **guessed** 50 s; concurrency matched | the 50 s came from a histogram that gave no clean boundary |
+| **v3** | threshold **measured** at 188.4 s from TraceLab; concurrency matched | current |
 
 New to the project? Read `docs/09-glossary.md` first — it defines every term used
 here. Unexplained shorthand in this file is a bug; please fix it or file it.
@@ -55,7 +63,8 @@ the simulator work proceeds in parallel.
 
 | Source | What it is | Size | License | Integrity |
 |---|---|---|---|---|
-| AgentX (`agentx.pkl`) | 393 real Claude Code sessions, 68,266 requests, released by SemiAnalysis. 64-token blocks, session-local hashing | 434 MB | Apache-2.0 | `a62e72a2…b42b4ac`, pinned in `data/manifest.yaml`, verified |
+| AgentX (`agentx.pkl`) | 393 real Claude Code sessions, 68,266 requests, released by SemiAnalysis. 64-token blocks, session-local hashing | 434 MB | Apache-2.0 | `a62e72a2…b42b4ac`, pinned and verified |
+| TraceLab v0.0.2 (`syfi_coding_trace.duckdb`) | 665,453 rounds / 743,819 tool calls from Claude Code and Codex (UW SyFI). **Used only to set the human-pause threshold**, not replayed | 160 MB | CC BY 4.0 | `a7bab286…ec9be744`, pinned and verified |
 
 We used the first **120 sessions** (17,622 requests) — enough for stable statistics,
 small enough to iterate.
@@ -76,14 +85,17 @@ recording of a real lab.
 | `third_party/agentic-kv-cache` | cache simulator (`Cache`, `LRULeaf`), unmodified | pinned `73e7e468` |
 
 **Configuration** — 120 sessions · cache capacity 20,000 blocks (1.28M tokens) ·
-arrival window 7200 s · seed 0 · policy LRU-leaf only.
+seed 0 · policy LRU-leaf only · **human-pause threshold 188.4 s** (from
+`calibration/tool_latency.yaml`) · **concurrency matched to `live@req` p50 = 42** in
+every regime.
 
 Capacity comes from **F-2**, which measured where this workload is actually
 contended. Running above that range would show little movement for reasons unrelated
 to retiming.
 
-No `calibration/*.yaml` is used: this experiment counts tokens, not wall-clock time,
-so no hardware constants enter. Nothing here is UNCALIBRATED.
+`calibration/tool_latency.yaml` supplies the human-pause threshold and is **measured**
+(from TraceLab), not from `literature_defaults.yaml`. No *hardware* constants enter —
+this experiment counts tokens, not wall-clock time — so nothing here is UNCALIBRATED.
 
 ## 3. What we did
 
@@ -115,6 +127,44 @@ what to predict.
    *Modelling choice:* the agent **blocks on the instrument** — a longer experiment
    delays everything after it. Clearly right for a lab; a synthesis step does not let
    the agent run ahead. Stated here so it can be disagreed with.
+
+   *Which gaps get retimed (fix 2).* Not all of them. Some gaps are a person reading
+   output and deciding what to say next — the longest in AgentX is 5.7 days. Retiming
+   those as instruments would compress human idle time to seconds, erasing the very
+   idle structure assumption A2 is about.
+
+   CacheWise splits these **semantically**: a gap is a human pause if the preceding
+   LLM call made no tool call. AgentX's released fields are
+   `(t, model, in, out, hash_ids, api_time, type, ttft)` — no tool metadata — so that
+   rule cannot be applied and we split on **duration** instead.
+
+   The threshold is **measured, not guessed**. `edgekv.calib.tool_latency` asks
+   TraceLab's 734,105 real tool calls how long a tool call actually takes. The
+   comparable quantity is *per-round* total tool time, because a gap between two LLM
+   requests spans every tool call in that round (mean 1.30) — per-call latency would
+   set the threshold too low.
+
+   | per-round tool time | p50 | p90 | p95 | **p99** | p99.9 | max |
+   |---|---|---|---|---|---|---|
+   | seconds | 0.30 | 15 | 30 | **188.4** | 1299 | 440,698 |
+
+   At 188.4 s only **1.0%** of real tool rounds are misclassified as human pauses,
+   while ~5.8% of AgentX gaps exceed it — so a gap that long is several times more
+   likely to be a person than an instrument.
+
+   *An earlier version used 50 s*, read off the AgentX gap histogram. That histogram
+   is not cleanly bimodal — one dominant mode near 2 s decaying into a long tail, a
+   shallow minimum near 50 s — so the number was a guess wearing a measurement's
+   clothes, and it would have misclassified 3.9% of real tool rounds. It is still a
+   threshold on overlapping distributions, so §7 reports a sensitivity sweep.
+
+4b. **Match concurrency across regimes (fix 1).** Retiming stretches session lifetimes
+   while the request count stays fixed, so system-wide request rate falls
+   mechanically — 391/h at `lab_fast` down to 4.6/h at `lab_slow`. That is an artifact
+   of trace construction, not physics: a real lab's request rate is set by how many
+   instruments it has. `match_concurrency()` binary-searches the arrival window so
+   every regime is compared at the same request-weighted concurrency (42), making
+   crowding a controlled variable rather than a side effect.
 
    | regime | gap p10–p90 | stands for |
    |---|---|---|
@@ -173,82 +223,89 @@ matters:* it is our candidate explanation for a non-monotonicity in the results.
 
 ## 5. Results
 
+All figures below are **v3**: human pauses split off at the measured 188.4 s, and
+every regime compared at `live@req` p50 = 42.
+
 ### Recompute moves completely out of the short buckets
 
-| regime | `<10s` | `10–60s` | `1–5min` | `5–30min` | `30–60min` | `>1h` | past 5-min TTL | hit rate | live@req p50 |
-|---|---|---|---|---|---|---|---|---|---|
-| **coding** | **51.8%** | 8.3% | 14.9% | 5.3% | 1.4% | 2.9% | **9.6%** | 80.13% | 42 |
-| `lab_fast` | 0.0% | 44.0% | 48.1% | 0.2% | 0.0% | 0.0% | 0.2% | 32.72% | 35 |
-| `lab_mid` | 0.0% | 0.4% | 30.0% | **57.5%** | 4.2% | 0.8% | **62.5%** | 40.62% | 42 |
-| `lab_slow` | 0.0% | 0.0% | 0.0% | 10.3% | 22.9% | **59.6%** | **92.8%** | 43.18% | 45 |
-| `lab_mixed` | 0.0% | 6.1% | 27.3% | 35.6% | 8.7% | 12.6% | **56.9%** | 69.88% | 51 |
+| regime | `<10s` | `>1h` | past a 5-min TTL | hit rate | live@req p50 |
+|---|---|---|---|---|---|
+| **coding** | **53.0%** | 2.8% | **9.0%** | 79.19% | 42 |
+| `lab_fast` | 0.0% | 1.3% | 4.6% | 54.45% | 42 |
+| `lab_mid` | 0.0% | 2.1% | **61.4%** | 49.50% | 42 |
+| `lab_slow` | 0.0% | **59.3%** | **92.0%** | 48.68% | 42 |
+| `lab_mixed` | 0.0% | 15.7% | **61.4%** | 75.88% | 42 |
 
 ### The headline number
 
-A 5-minute TTL governs **9.6%** of recompute in the coding regime — and upstream
-showed that in practice it never fires at all, because LRU evicts first. At
-laboratory timescales the same TTL governs **62.5%** (`lab_mid`), **92.8%**
-(`lab_slow`), **56.9%** (`lab_mixed`).
+A 5-minute TTL governs **9.0%** of recompute in the coding regime — and upstream
+showed that in practice it never fires at all, because LRU evicts first, making it
+byte-identical to no TTL. At laboratory timescales the same TTL governs **61.4%**
+(`lab_mid`), **92.0%** (`lab_slow`), **61.4%** (`lab_mixed`).
 
-### Hit rate is not monotonic in gap length
+A published, commercially deployed mechanism goes from provably inert to governing
+most of the waste, purely by changing how long a tool call takes. The network is not
+involved: **this experiment contains no network model at all.**
 
-`lab_fast` (30 s–2 min) is the **worst** at 32.72%; `lab_slow` (20 min–4 h) is
-**better** at 43.18%. Longer gaps are not uniformly worse.
+### What the two fixes changed
 
-Crowding does not explain it: `live@req` moves only 35→51 while hit rate moves 2.4×,
-and it is *anti*-correlated (`lab_mixed` has the most competition and the best lab
-hit rate).
+| regime | v1 hit% (confounded) | v3 hit% (fixed) | Δ |
+|---|---|---|---|
+| coding | 80.13% | 79.19% | −0.9 |
+| `lab_fast` | 32.72% | **54.45%** | **+21.7** |
+| `lab_mid` | 40.62% | 49.50% | +8.9 |
+| `lab_slow` | 43.18% | 48.68% | +5.5 |
+| `lab_mixed` | 69.88% | 75.88% | +6.0 |
 
-Candidate explanation — how many requests interfere during a typical gap:
+**The `lab_fast` anomaly was largely an artifact of our own construction.** In v1 it
+looked like the worst regime by a wide margin; most of that was human pauses being
+compressed to instrument speed plus uncontrolled crowding.
 
-| regime | wall-clock | req/h | typical gap | interfering req/gap | hit rate |
-|---|---|---|---|---|---|
-| `coding` | 153.9 h | 114.5 | 2 s | **0.07** | 80.1% |
-| `lab_mixed` | 511.7 h | 34.4 | 300 s | 2.87 | 69.9% |
-| `lab_slow` | 3819.0 h | 4.6 | 3600 s | 4.61 | 43.2% |
-| `lab_fast` | 45.1 h | 391.0 | 60 s | 6.52 | 32.7% |
-| `lab_mid` | 330.8 h | 53.3 | 600 s | 8.88 | 40.6% |
+With the confounds removed, `lab_fast` (54.45%) > `lab_mid` (49.50%) > `lab_slow`
+(48.68%) decreases monotonically with gap length — which it did **not** do before.
+Longer tool calls do cost hit rate, once you stop measuring your own artifacts.
 
-Near-monotonic, and it explains `coding` cleanly: a coding session fires ~70 requests
-in quick succession, and almost nothing else runs during a 2-second gap, so its own
-prefix stays hot. But `lab_fast` and `lab_mid` invert, so this is a lead, not a
-conclusion.
+`lab_mixed` (75.88%) remains out of order: better than its mean gap length implies.
+We do not have an explanation and are not offering one. A plausible lead is that a
+mixture of timescales desynchronises sessions where a single timescale makes them
+cycle in lockstep, but that is untested.
 
 ## 6. What this means
 
-**P2's mass-movement claim is strongly supported. F2 does not apply.** The location
-of cache waste in time is transformed by the tool-call timescale alone, with the
-network untouched — this experiment contains no network model whatsoever. Whatever
-else is true, this is not a generic "caching over a slow link" result.
+**P2's mass-movement claim is supported and survived both fixes.** Where cache waste
+sits in time is transformed by the tool-call timescale alone. **F2 does not apply** —
+this is not a generic "caching over a slow link" result, because there is no link here.
 
-**The TTL finding is the most concrete thing we have.** A published, commercially
-deployed mechanism goes from provably inert (byte-identical to no TTL) to governing
-most of the waste, purely by changing how long a tool call takes. That is a specific,
-checkable instance of *"a server-only assumption that inverts at autolab timescales"*
-— and we have it before writing a line of the tier model.
+**P2 as a hit-rate claim is now materially stronger than in v1.** The ordering across
+`lab_fast` → `lab_mid` → `lab_slow` is monotonic, and the confound that made v1
+uninterpretable is gone. It is not yet *established*: one unexplained outlier remains,
+and the residual limitation in §7(a) still applies.
 
-**P2 as a statement about hit rate is not established.** The non-monotonicity is real
-and unexplained, and §7 describes a confound serious enough that we should not write
-thresholds over "tool-call duration" until it is resolved.
+**The most useful thing for F-5** is the TTL number, because it is a threshold on a
+real parameter of a deployed system rather than on a quantity we invented. "The share
+of recompute falling past a 5-minute TTL rises from 9% to 61–92%" is checkable by
+anyone with these traces, and does not depend on our tier model existing.
 
 ## 7. Limitations and threats to validity
 
-**(a) The request rate is an artifact of our design, not physics.** We hold the
-request *count* fixed and stretch wall-clock, so requests per hour fall mechanically
-as gaps lengthen — 391/h at `lab_fast` down to 4.6/h at `lab_slow`. A real laboratory
-has a fixed number of instruments and agents; its request rate is set by those, not
-by our trace length. So the regime comparison confounds gap length (what we mean to
-vary) with system-wide request rate (which we change as a side effect). **A threshold
-stated over "tool-call duration" would be partly a prediction about our own trace
-construction.** Must be fixed before F-5.
+**(a) Concurrency matching is not request-rate matching — the fix is partial.**
+`match_concurrency` equalises how many sessions are *live*, but a session sitting
+inside a four-hour gap is live and not competing for cache. So the number of sessions
+*actively issuing requests* still differs between regimes, and system-wide request
+rate is not fully controlled. This is the most likely place the `lab_mixed` outlier
+comes from. Closing it properly means making request rate an explicit E2 axis rather
+than something we hold approximately still — do that before F-5 states a threshold
+over tool-call duration.
 
-**(b) Human pauses are being retimed as if they were tool calls.** `retime_events`
-currently rescales *every* gap. Some gaps in a coding trace are humans going to lunch
-— the observed maximum is 5.7 days. Under `lab_fast` those become 30–120 s, which not
-only is unrealistic but *erases* the idle structure our assumption A2 is about, and
-is the most likely cause of `lab_fast` looking anomalous.
-`third_party/cachewise-coding-traces/tool_duration_prediction/insert_human_pauses.py`
-exists because this distinction is real; read it before fixing.
+**(b) The human-pause split is a threshold on overlapping distributions.** The
+threshold is now measured (p99 of per-round tool time = 188.4 s) rather than guessed,
+and misclassifies only 1.0% of real tool rounds. But real tool calls and human pauses
+genuinely overlap in duration, so no threshold separates them cleanly, and AgentX
+lacks the metadata for the semantic split CacheWise uses.
+
+`experiments/F3-retimed-gaps/threshold_sensitivity.txt` sweeps 0 (disabled) / 50
+(the old guess) / 188.4 (measured p99) / 300 (p99.5) / 1299 (p99.9).
+**Any conclusion that moves across that sweep is unsupported and must not enter F-5.**
 
 **(c) Retimed coding traces are not laboratory traces.** We preserve structure —
 branching, context growth, tool-call arity, prefix-reuse depth — and change only
@@ -274,28 +331,47 @@ the original number looked wrong.
 ```bash
 ./scripts/bootstrap.sh
 cd third_party/agentic-kv-cache && ./fetch_data.sh && cd ../..   # ~1.1 GB, once
-./scripts/verify_data.sh
+gh release download v0.0.2 --repo uw-syfi/TraceLab --dir data/tracelab   # 260 MB, once
+./scripts/verify_data.sh                                          # expect 0/0/0
 
+# the measured human-pause threshold
+.venv/bin/python -m edgekv.calib.tool_latency --out calibration/tool_latency.yaml
+
+# v3, the reported result
 .venv/bin/python -m edgekv.analysis.retimed_gaps --sessions 120 --cap 20000 \
-  --json-out experiments/F3-retimed-gaps/gaps_cap20000.json \
-  > experiments/F3-retimed-gaps/gaps_cap20000.txt
+  --human-pause-threshold 188.4 --match-concurrency 42 \
+  --json-out experiments/F3-retimed-gaps/gaps_fixed.json \
+  > experiments/F3-retimed-gaps/gaps_fixed.txt
 
-# control check — this must match upstream's published results/03_gap.txt
+# the control: must match upstream's committed results/03_gap.txt exactly
 .venv/bin/python -m edgekv.analysis.retimed_gaps --sessions 120 --cap 40000 --regimes coding
+
+# v1, for comparison: both confounds present
+.venv/bin/python -m edgekv.analysis.retimed_gaps --sessions 120 --cap 20000 \
+  --human-pause-threshold 0
 ```
 
-~25 minutes on 8 CPU cores. No GPU.
+~25 minutes per configuration on 8 CPU cores. No GPU, no network once data is
+fetched.
 
 ## 9. Verdict and next step
 
-| | |
+| claim | status |
 |---|---|
-| P2, mass movement | **SUPPORTED, strongly.** F2 does not apply |
-| P2, as a hit-rate claim | **NOT ESTABLISHED** — non-monotonic and confounded |
+| **P2, mass movement** (waste relocates in time with the tool-call timescale) | **SUPPORTED.** Survived both fixes. F2 does not apply |
+| **P2, as a hit-rate claim** | **SUPPORTED BUT NOT ESTABLISHED.** Monotonic across `lab_fast`→`lab_mid`→`lab_slow` once confounds are removed; one unexplained outlier (`lab_mixed`) and one residual confound remain |
+| The `lab_fast` anomaly in v1 | **EXPLAINED** — largely our own artifacts, worth +21.7 pt |
 
-**Next, before F-5 (owner: dax):** fix (a) by making request rate an explicit axis
-and reporting both; fix (b) by classifying gaps as tool vs. human and retiming only
-the tool ones. Then re-run and revisit §5. Neither fix is large — and both are far
-cheaper now than after the hypothesis is frozen, which is what F-3 was for.
+**Safe to carry into F-5:** the TTL result. It is a threshold on a real parameter of
+a deployed system, it moved from 9% to 61–92%, and it does not depend on our tier
+model existing.
+
+**Not yet safe:** any threshold stated over "tool-call duration" as such, until
+§7(a) is closed by making request rate an explicit axis.
+
+**Next (owner: dax):**
+1. Read `threshold_sensitivity.txt` when it finishes; discard anything that moves.
+2. Make request rate an explicit E2 axis (closes §7(a)).
+3. Repeat at other capacities and seeds, and on Mooncake, before citing numbers.
 
 Summary mirrored into `docs/04-experiment-log.md`.

@@ -4,3 +4,13 @@ Measured default is 188.4s (p99 of per-round tool time, calibration/tool_latency
 All runs: 120 sessions, cap 20000 blocks, concurrency matched to live@req p50 = 42.
 
 --- human-pause threshold: DISABLED (pre-fix: every gap retimed) ---
+
+=== P2 TEST: does recompute mass move out of the short buckets? ===
+      regime     <10s      >1h    >5min     hit%  live@req p50
+      coding    53.0%     2.8%     9.0%   79.19%            42
+    lab_fast     0.0%     0.0%     0.2%   32.96%            42
+     lab_mid     0.0%     0.8%    63.1%   41.18%            42
+    lab_slow     0.0%    60.3%    92.7%   43.62%            42
+   lab_mixed     0.0%    14.2%    62.0%   73.54%            42
+
+--- human-pause threshold: 50s (the earlier GUESS, from the AgentX histogram) ---
