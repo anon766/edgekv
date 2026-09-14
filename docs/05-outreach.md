@@ -16,6 +16,28 @@ assumptions.
 | 7 | TraceLab / UW SyFI | GitHub issue | Whether they have or plan non-coding agent traces | | not sent |
 | 8 | **CacheWise — LICENSE request** | GitHub issue on `cachewise-project/cachewise-coding-traces` | **The repo ships no LICENSE file.** Ask them to add one. Without it we cannot publish results derived from their traces. Small ask, usually granted, but it has a long tail — send in week 1, not week 6 | | **not sent — highest urgency** |
 
+## Ready-to-send packets
+
+`outreach/` holds one fully-written PDF per contact — see `outreach/README.md` and
+start from `outreach/00-INDEX.pdf`. Regenerate with
+`.venv/bin/python scripts/make_outreach_pdfs.py`.
+
+Verified addresses, extracted from the papers on 2026-09-14:
+
+- **UniLabOS** — `changjh@dp.tech`, `zhanglf@dp.tech`, `yanjunchi@sjtu.edu.cn`
+- **LIRA** — `aicooper@liverpool.ac.uk` (Andrew I. Cooper, Liverpool)
+- **TokenCake** — `youwei@pku.edu.cn`, `2501111907@stu.pku.edu.cn`
+
+CacheScout (Rui Zhang, Liting Hu @ UCSC; Junchen Jiang @ UChicago) and TraceLab
+(Kan Zhu, Baris Kasikci, Arvind Krishnamurthy, Stephanie Wang @ UW) publish no
+addresses — look them up on the faculty pages named in the packets, or use the
+GitHub-issue route.
+
+**Worth knowing:** the CacheScout paper states it *"will be open-sourced along with
+the benchmark suite."* If that lands before week 3 it replaces a from-prose
+reimplementation with a reference implementation — the largest available schedule win
+in Phase I. Ask early.
+
 ## Template
 
 > Subject: Trace access request — edge-server KV-cache research (Georgia Tech course project)
