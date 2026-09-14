@@ -52,6 +52,26 @@ Its `examples/multi_session_large.csv` is built so each round's `prefix_len` equ
 the prior round's full context, making the planned hit rate the true achievable rate
 — i.e. a ready-made ground-truth fixture for the E1 gate.
 
+### `TraceLab/artifacts/` — analyses that overlap ours directly
+
+Code-only in the repo (the data is the DuckDB release asset — see `data/manifest.yaml`).
+Read these before building the equivalent:
+
+| Artifact | Why it matters to us |
+|---|---|
+| `tool_calls/tool_latency_distribution` | Per-tool, per-provider latency with an explicit effective-latency precedence (`tool_internal_latency_ms` else `tool_wall_latency_ms`). **This is the empirical baseline `retime.py` rescales from** — adopt their precedence rule so our `coding` regime is their measured distribution, not our reading of it |
+| `tool_calls/claude_long_tool_calls` | The existing long-tail analysis. Our lab regimes are an extrapolation of this tail; check how far |
+| `prefix_cache/cache_hit_idle_relationship` | Hit rate vs. idle gap — the coding-regime version of exactly what P2 claims changes at lab timescales |
+| `prefix_cache/human_idle_cache_counterfactual` | A counterfactual on idle-driven cache loss. Closest published thing to our question |
+| `prefix_cache/eviction_tradeoff` | Eviction tradeoff analysis on real traces |
+| `prefix_cache/cache_replay`, `cache_hit_ratio` | Ground truth for the E1 validation gate |
+| `trace_facts/csv_export` | Emits the canonical CSV that `replay/session_runner` consumes |
+
+`prefix_cache/cache_hit_idle_relationship` and `human_idle_cache_counterfactual`
+deserve a careful read in week 1: if they already answer part of P2 in the coding
+regime, our contribution narrows to the lab timescale and the edge topology — which
+is fine, but we should know it before writing an abstract, not after.
+
 ### `cachewise-coding-traces/tool_duration_prediction/`
 Includes `extract_tool_calls.py`, `insert_human_pauses.py`, `plot_tool_aging.py`,
 and a training pipeline. Someone has already modelled tool-duration distributions and

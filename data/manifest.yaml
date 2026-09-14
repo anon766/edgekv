@@ -6,42 +6,82 @@
 #   2. ./scripts/fetch_traces.sh
 #   3. ./scripts/verify_data.sh   -> prints the actual sha256
 #   4. paste it into sha256 and commit
+#
+# NOTE ON PATHS: AgentX and Mooncake are fetched by the submodule's own fetch_data.sh
+# into third_party/agentic-kv-cache/data/, not into data/. We verify them where they
+# actually land rather than duplicating 1 GB. Paths below are repo-relative.
 
 artifacts:
+  # --- fetched by third_party/agentic-kv-cache/fetch_data.sh (via E0's run.sh) ---
   - name: agentx
-    path: agentx/
-    how: "fetched by third_party/agentic-kv-cache's own `make data` — see experiments/E0-replication/run.sh"
-    url: null
-    sha256: null
+    path: ../third_party/agentic-kv-cache/data/agentx.jsonl
+    url: https://huggingface.co/datasets/semianalysisai/cc-traces-weka-062126-256k/resolve/main/traces.jsonl
+    sha256: e39cd2ff3eba21d4a3664be51da743ac3d2149a1933898cafc7bfeac8147eeef
+    bytes: 568864747
     license: Apache-2.0
-    note: "68,266 requests / 393 Claude Code sessions, 64-tok blocks, session-local hashing"
+    verified_on: "2026-09-14"
+    note: "SemiAnalysis AgentX. 393 sessions / 68,266 requests, 64-tok blocks, session-local hashing."
 
-  - name: mooncake
-    path: mooncake/
-    how: "fetched by third_party/agentic-kv-cache's `make data`"
+  - name: agentx-pkl
+    path: ../third_party/agentic-kv-cache/data/agentx.pkl
     url: null
-    sha256: null
+    how: "derived locally by experiments/prep.py from agentx.jsonl"
+    sha256: a62e72a29f9cb9278ad5d2a02ab79d27389e12f7bfc2678f7c91abc65b42b4ac
+    bytes: 433729974
     license: Apache-2.0
-    note: "35,639 requests across 2 traces, 512-tok blocks, global hashing"
+    verified_on: "2026-09-14"
+    note: "Flattened form the simulator actually reads. Hash pinned because a silent
+           change here would alter every result while agentx.jsonl still matched."
 
+  - name: mooncake-arxiv
+    path: ../third_party/agentic-kv-cache/data/mooncake_arxiv.jsonl
+    url: https://raw.githubusercontent.com/kvcache-ai/Mooncake/main/FAST25-release/arxiv-trace/mooncake_trace.jsonl
+    sha256: b434f1816a707f4bac697235588184ebc374c9907cb981bb65fb0643471fe711
+    bytes: 4446104
+    license: Apache-2.0
+    verified_on: "2026-09-14"
+    note: "512-tok blocks, global hashing. 23,608 requests."
+
+  - name: mooncake-toolagent
+    path: ../third_party/agentic-kv-cache/data/toolagent_trace.jsonl
+    url: https://raw.githubusercontent.com/kvcache-ai/Mooncake/main/FAST25-release/traces/toolagent_trace.jsonl
+    sha256: 48a2db1a13d3bc05e6330140c64f604ba366df20d3c9e128b5c35a01c1fa5f71
+    bytes: 4415857
+    license: Apache-2.0
+    verified_on: "2026-09-14"
+
+  - name: mooncake-conversation
+    path: ../third_party/agentic-kv-cache/data/conversation_trace.jsonl
+    url: https://raw.githubusercontent.com/kvcache-ai/Mooncake/main/FAST25-release/traces/conversation_trace.jsonl
+    sha256: b8cbb061a85206d729d91cdc2981f43c9e0d99209dce588d3af5f7934408b9df
+    bytes: 3029533
+    license: Apache-2.0
+    verified_on: "2026-09-14"
+    note: "12,031 requests. Non-agentic control — useful for showing an effect is agent-specific."
+
+  # --- GitHub release assets, W2 (P3) ---
   - name: tracelab-duckdb
     path: tracelab/syfi_coding_trace.duckdb
-    how: "GitHub release asset on uw-syfi/TraceLab (tag v0.0.1 or `latest`). Pin the tag, not `latest`."
     url: null
+    how: "GitHub release asset on uw-syfi/TraceLab. PIN THE TAG (v0.0.1), not `latest`."
     sha256: null
     license: CC-BY-4.0
-    note: "357,161 LLM rounds / 432,510 tool calls. Primary tool-latency source."
+    note: "357,161 LLM rounds / 432,510 tool calls. Primary tool-latency source; feeds
+           artifacts/ analyses and replay/session_runner."
 
   - name: tracelab-jsonl
     path: tracelab/syfi_coding_trace.jsonl.gz
-    how: "GitHub release asset on uw-syfi/TraceLab"
     url: null
+    how: "GitHub release asset on uw-syfi/TraceLab, same pinned tag"
     sha256: null
     license: CC-BY-4.0
 
+  # --- submodule-resident ---
   - name: cachewise-traces
-    path: cachewise/
-    how: "git submodule third_party/cachewise-coding-traces — check its license on clone"
+    path: ../third_party/cachewise-coding-traces/raw_traces
     url: null
-    sha256: null
-    license: TBD
+    how: "git submodule; 12 projects, ~20 MB"
+    sha256: 8e1a1c85dfaef484456524daba9b6d15250c0a81cfc5768ff40ea298694def43  # tree hash
+    verified_on: "2026-09-14"
+    license: "UNLICENSED — see the warning in docs/03-workloads.md. Do not publish
+              results derived from this until the authors add a license."
