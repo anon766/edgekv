@@ -1,12 +1,48 @@
-# This laptop as an edge_cpu node. MEASURABLE LOCALLY — no GPU needed.
-# Fill with: python -m edgekv.calib.mem_bench && python -m edgekv.calib.nvme_bench
+# MEASURED — produced by edgekv.calib.mem_bench + edgekv.calib.nvme_bench.
+# Do not hand-edit; re-run the benchmarks instead.
+#
+# This laptop is a genuine CPU-only edge node (docs/01-system-model.md `edge_cpu`),
+# so these are real constants for that topology, not a stand-in for hardware we lack.
 meta:
-  measured: false          # flip to true once the benchmarks have run
-  machine: "thinkpad (tigerlake-lp, 8 cores, 15GB RAM, nvme0n1)"
-  os: "Linux 6.14.5-arch1-1"
-  measured_by: ""
-  measured_on: ""
+  measured: true
+  machine: "daxarch"
+  os: "Linux-6.14.5-arch1-1-x86_64-with-glibc2.41"
+  measured_by: "dax"
+  measured_on: "2026-09-14"
+  cpu: "Intel TigerLake-LP, 8 cores"
+  ram_gb: 15
+  storage: "nvme0n1p2, ext4"
+  o_direct: true
+  fstype: "ext4"
+
 tiers:
-  edge_dram: { capacity_bytes: null, read_bw: null, write_bw: null, latency_s: null }
-  edge_nvme: { capacity_bytes: null, read_bw: null, write_bw: null, latency_s: null,
-               read_bw_4k_random: null, write_bw_4k_random: null }
+  edge_dram:
+    capacity_bytes: 1.6e10        # 15 GiB total; the usable share is an E2 sweep axis,
+                                  # not a constant -- the tool executor competes for it
+    read_bw: 19020000000.0
+    write_bw: 38120000000.0
+    latency_s: 1e-07
+
+  edge_nvme:
+    capacity_bytes: 7.6e11        # 728 GiB free
+    read_bw: 1354000000.0                 # 1 MiB sequential, O_DIRECT
+    write_bw: 376100000.0
+    read_bw_4k_random: 62990000.0       # <-- see note
+    latency_s: 6.502e-05
+
+# NOTE FOR THE TIER MODEL (dax, W2):
+#   sequential read      1.30 GB/s
+#   4 KiB random read   63.0 MB/s     -- 20x slower
+#
+# The gap matters because KV blocks evicted to NVMe are not read back in one
+# sequential sweep; a radix cache reads scattered prefixes. calibration/
+# literature_defaults.yaml carried a single edge_nvme read_bw of 2.0e9, which is
+# 1.5x optimistic even for the sequential case and 30x optimistic for the access
+# pattern we will actually have.
+#
+# tiers.Tier currently exposes one read_bw. Decide in W2 whether to model the
+# access pattern (cost.py picks sequential vs random by run length) or to use the
+# random number throughout as the conservative default. Whichever we pick,
+# DOCUMENT IT -- this single choice moves every "is NVMe offload worth it" result,
+# and an offload policy evaluated at 1.3 GB/s when it will see 63 MB/s would look
+# good here and fail in E4.
