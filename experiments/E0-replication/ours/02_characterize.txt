@@ -1,0 +1,14 @@
+sessions=393  requests=68266
+
+session span (h):   p50=1.84 p90=28.36 max=254.8
+inter-req gap (s):  p50=2.1 p90=51.1 p99=3426.3 max=491922
+   gaps >   60s: 9.5%
+   gaps >  300s: 3.3%
+   gaps > 3600s: 1.0%
+input tokens:       p50=88768 p90=204288 max=255808
+output tokens:      p50=376 p90=1845
+requests/session:   p50=70 max=3551
+
+DUTY CYCLE (fraction of wall-clock actually executing):
+   p25=3.4%  p50=13.9%  p75=33.9%
+   sessions executing <50% of lifetime: 85.5%

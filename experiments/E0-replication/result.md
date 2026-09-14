@@ -2,10 +2,21 @@
 
 - **Run:** 2026-09-14, dax, on `daxarch` (Intel TigerLake-LP, 8 cores, 15 GB, no CUDA)
 - **Upstream pinned at:** `73e7e46807d007726e69c636deb2792439850757`
-- **Verdict so far: REPRODUCES.** Steps 1–3 are byte-identical to upstream's
-  committed `results/`. Step 4 matches on every row completed at the time of writing;
-  the only differing column is `sec` (wall-clock), which is our slower CPU and not a
-  correctness signal.
+- **Verdict: REPRODUCES EXACTLY.** All four result files are identical to upstream's
+  committed `results/` once the wall-clock `sec` column is excluded. Every `hit%`,
+  `eff cost Gtok` and `vs LRU` figure matches to the printed precision. Our `sec`
+  values run 1.5–2.7× upstream's, which is this CPU, not a correctness signal.
+
+  Verified mechanically:
+
+  ```
+  IDENTICAL  results/01_validate.txt
+  IDENTICAL  results/02_characterize.txt
+  IDENTICAL  results/03_gap.txt
+  IDENTICAL  results/04_ablation.txt
+  ```
+
+  Our copies are archived in `ours/`.
 
 ## 1. Validation gate — PASS (byte-identical)
 
@@ -72,20 +83,39 @@ Requests after a gap >5 min cause **17.5%** of all recompute tokens.
 regime is the cheapest possible first test of our thesis. See
 `experiments/E2-tier-sweep/README.md`.
 
-## 4. Policy ablation — matching so far
+## 4. Policy ablation — PASS (identical modulo wall-clock)
 
-| cache | policy | hit% | eff cost Gtok | vs LRU | ours matches upstream? |
-|---|---|---|---|---|---|
-| 8000 | LRU-leaf | 83.48 | 1.869 | +0.0% | yes |
-| 8000 | TTL-300s | 83.48 | 1.869 | +0.0% | yes |
-| 8000 | LFU-leaf | 63.61 | 4.293 | −129.7% | yes |
-| 8000 | SLICE[H] | 82.89 | 1.929 | −3.2% | yes |
-| 8000 | SLICE[HC] | 71.77 | 2.595 | −38.9% | yes |
+40 sessions / 4,751 requests / 8.3M block-refs, 2.0h window.
 
-*(remaining rows pending — SLICE[HCG] and the 20k/50k capacity groups)*
+| cache | LRU-leaf | TTL-300s | LFU-leaf | SLICE[H] | SLICE[HC] | SLICE[HCG] |
+|---|---|---|---|---|---|---|
+| **8,000** | **83.48%** | 83.48% | 63.61% | 82.89% | 71.77% | 68.63% |
+| | +0.0% | +0.0% | −129.7% | −3.2% | −38.9% | −81.0% |
+| **20,000** | **93.92%** | 93.92% | 69.96% | 93.61% | 84.86% | 78.89% |
+| | +0.0% | +0.0% | −434.3% | −4.5% | −90.4% | −207.8% |
+| **50,000** | **95.76%** | 95.76% | 79.58% | 95.68% | 94.45% | 91.40% |
+| | +0.0% | +0.0% | −447.1% | −1.0% | −15.4% | −66.8% |
 
-**TTL-300s is byte-identical to LRU-leaf**, confirming upstream's claim that the TTL
-never fires under capacity pressure. Every agentic variant is at or below LRU-leaf.
+*(hit% on the first row of each pair, eff-cost delta vs. LRU on the second)*
+
+**Nothing beats LRU-leaf at any capacity.** The best alternative is SLICE[H] at
+−1.0%. Adding mechanism makes it monotonically worse: H → HC → HCG loses more at
+every capacity.
+
+**TTL-300s is identical to LRU-leaf in every cell** — the TTL genuinely never fires
+under capacity pressure, exactly as upstream claims.
+
+### Two things here that shape E2's design
+
+1. **Pick capacities from the working set, not round numbers.** By 50k blocks LRU is
+   at 95.76% and there is almost nothing left for any policy to win — SLICE[H]'s
+   deficit shrinks from −4.5% at 20k to −1.0% at 50k purely because the cache stopped
+   being contended. A sweep that spends most of its cells there will show "no
+   difference" for reasons that have nothing to do with the edge.
+2. **The mechanism-cost gradient is the thing to watch.** HCG is 255s upstream vs.
+   6s for LRU — a 40× cost for a 81% *worse* result at 8k. Under an edge-server link
+   the calculus gets worse still, because the elaborate policies are precisely the
+   ones that move the most data. `bytes over link` should expose this directly.
 
 ## What this means for our claim
 

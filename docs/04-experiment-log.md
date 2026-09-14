@@ -23,7 +23,7 @@ notes:        <surprises, doubts, what you'd do differently>
 No experiment yet. Tree created, docs stubbed, submodules pending.
 Next: E0 replication of `agentic-kv-cache` on this laptop (CPU-only, no blockers).
 
-## 2026-09-14 — dax — E0-replication — REPRODUCES (steps 1–3 byte-identical; step 4 matching, in flight)
+## 2026-09-14 — dax — E0-replication — REPRODUCES EXACTLY (all 4 files)
 
 ```
 config:       experiments/E0-replication/config.yaml
@@ -33,10 +33,16 @@ calibration:  none (upstream accounts tokens, not wall-clock)
 ran on:       daxarch — Intel TigerLake-LP, 8 cores, 15 GB RAM, no CUDA
 ```
 
-**result:** Steps 1 (Mooncake validation), 2 (AgentX characterization) and 3 (recompute
-attribution by gap) are byte-identical to upstream's committed `results/`. Step 4
-(policy ablation) matched on every row completed; the only differing column is `sec`,
-which is our slower CPU. Trace SHA256s pinned in `data/manifest.yaml` and verified.
+**result:** All four result files identical to upstream's committed `results/` once
+the wall-clock `sec` column is excluded — verified mechanically, not by eye. Every
+`hit%`, `eff cost Gtok` and `vs LRU` figure matches to printed precision. Our `sec`
+values run 1.5–2.7x upstream's (this CPU). Trace SHA256s pinned in
+`data/manifest.yaml` and verified. Our outputs archived in
+`experiments/E0-replication/ours/`.
+
+Ablation headline: **nothing beats LRU-leaf at any of 8k/20k/50k blocks.** Best
+alternative is SLICE[H] at -1.0%; adding mechanism (H -> HC -> HCG) is monotonically
+worse. TTL-300s is identical to LRU-leaf in every cell.
 
 **verdict:** PASS — simulator trusted, proceed to W2 tier extension. Baseline for
 everything downstream is LRU-leaf (93.92% hit at 20k blocks), not a strawman.
@@ -49,9 +55,18 @@ everything downstream is LRU-leaf (93.92% hit at 20k blocks), not a strawman.
 - Only 1.0% of gaps exceed 1h, and gaps >1h are just 5.8% of recompute while gaps
   <10s are 33.1%. **This is the direct challenge to P2** and E2 must move it.
 
-Surprise: radix-leaf and flat LRU differ by ≤0.0005 on all three Mooncake traces.
+Surprise: radix-leaf and flat LRU differ by <=0.0005 on all three Mooncake traces.
 The radix structure earns its keep on AgentX, not universally — don't assume it
 carries to a new trace without checking.
+
+Two more for E2's design:
+- LRU is at 95.76% by 50k blocks, and SLICE[H]'s deficit shrinks from -4.5% (20k) to
+  -1.0% (50k) purely because the cache stopped being contended. **Pick sweep
+  capacities from the measured working set**, or most cells will show "no difference"
+  for reasons unrelated to the edge.
+- SLICE[HCG] costs 255s vs LRU's 6s upstream (40x) to be 81% worse at 8k. The
+  elaborate policies are the ones that move the most data, so an edge-server link
+  should punish them further — `bytes over link` is the metric that shows it.
 
 ## 2026-09-14 — dax — E1-calibration (partial, edge_cpu only) — MEASURED
 

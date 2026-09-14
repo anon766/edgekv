@@ -1,0 +1,11 @@
+sessions=120  cache=40000 blocks (2.6M tokens)  total recompute=0.157 Gtok
+
+gap bucket  requests  recompute Gtok  % of recompute
+      <10s     10069          0.0520           33.1%
+    10-60s       912          0.0109            7.0%
+    1-5min       701          0.0322           20.5%
+   5-30min       236          0.0135            8.6%
+  30-60min        50          0.0048            3.0%
+       >1h       123          0.0091            5.8%
+
+requests after a gap >5min (past a 5-minute TTL) cause 17.5% of all recompute tokens
