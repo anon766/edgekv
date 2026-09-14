@@ -86,19 +86,26 @@ MIXED_WEIGHTS = {"lab_fast": 0.55, "lab_mid": 0.35, "lab_slow": 0.10}
 # (t, model, in, out, hash_ids, api_time, type, ttft) -- no tool metadata -- so that
 # rule cannot be applied here and we fall back to a duration threshold.
 #
-# CHOOSING THE THRESHOLD, honestly: the AgentX gap distribution is NOT cleanly
-# bimodal. It has one dominant mode near 2 s decaying into a long tail, a shallow
-# local minimum around 50 s, and an unexplained spike near 200 s. So the default
-# below is the antimode of a shallow valley, which makes it a MODELLING CHOICE, not
-# a discovered boundary. Treat any conclusion that moves when you move this
-# threshold as unsupported -- edgekv.analysis.retimed_gaps has a sensitivity sweep
-# for exactly that reason.
+# CHOOSING THE THRESHOLD. The first version of this code read a number off the
+# AgentX gap histogram. That histogram is NOT cleanly bimodal -- one dominant mode
+# near 2 s decaying into a long tail, a shallow local minimum near 50 s -- so the
+# resulting 50 s was a guess wearing a measurement's clothes.
 #
-# To do this properly: TraceLab records real per-tool latencies with an explicit
-# effective-latency rule (artifacts/tool_calls/tool_latency_distribution). Once that
-# dataset is downloaded, set the threshold from a high percentile of measured tool
-# latency instead of from this histogram.
-HUMAN_PAUSE_THRESHOLD_S = 50.0
+# It is now MEASURED. TraceLab records 743,819 real tool calls with per-call latency,
+# so edgekv.calib.tool_latency asks the question directly and writes
+# calibration/tool_latency.yaml. The threshold is the p99 of PER-ROUND tool time --
+# per-round because a gap between two LLM requests spans every tool call in that
+# round (mean 1.30), so per-call latency would set it too low.
+#
+# Measured (TraceLab v0.0.2, 566,623 rounds): p50 0.30 s · p90 15 s · p95 30 s ·
+# p99 188 s · p99.9 1299 s. At 188 s only 1.0% of real tool rounds are misclassified
+# as human pauses, while roughly 5.8% of AgentX gaps exceed it -- i.e. a gap that
+# long is several times more likely to be a person than an instrument.
+#
+# Still a threshold on a distribution with overlap, so conclusions must be checked
+# against it: edgekv.analysis.retimed_gaps has a sensitivity sweep, and anything
+# that moves when this moves is unsupported.
+HUMAN_PAUSE_THRESHOLD_S = 188.4
 
 
 def retime(duration_s: float, regime: str, rng: random.Random) -> float:

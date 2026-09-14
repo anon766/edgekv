@@ -1,0 +1,6 @@
+Sensitivity of F-3's conclusions to the human-pause threshold.
+Measured default is 188.4s (p99 of per-round tool time, calibration/tool_latency.yaml).
+0 = disabled, i.e. retime every gap = the pre-fix behaviour.
+All runs: 120 sessions, cap 20000 blocks, concurrency matched to live@req p50 = 42.
+
+--- human-pause threshold: DISABLED (pre-fix: every gap retimed) ---

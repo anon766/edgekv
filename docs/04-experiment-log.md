@@ -173,3 +173,62 @@ while peak was 120 -- the mean was dominated by a 3819-hour tail with one stragg
 session alive alone. Replaced by request-weighted concurrency (live@req p50/p90),
 which is what the cache actually experiences. The broken field is retained and
 labelled rather than deleted, so the defect stays visible.
+
+## 2026-09-14 — dax — F-3 fixes + tool-latency calibration — CONFOUNDS REMOVED
+
+```
+config:  experiments/F3-retimed-gaps/gaps_fixed.{txt,json}
+         human-pause threshold 50s (guess), concurrency matched live@req p50 = 42
+ran on:  daxarch. Policy-independent (LRU only), pre-freeze, permitted.
+control: coding regime still reproduces upstream's published table exactly at cap 40000
+```
+
+**result:** both F-3 confounds removed. Hit rate before -> after:
+
+| regime | before | after |
+|---|---|---|
+| coding | 80.13% | 79.19% |
+| lab_fast | 32.72% | **54.45%** (+21.7 pt) |
+| lab_mid | 40.62% | 49.50% |
+| lab_slow | 43.18% | 48.68% |
+| lab_mixed | 69.88% | 75.88% |
+
+**verdict:** the lab_fast anomaly was largely an artifact of the two confounds. With
+them removed, lab_fast > lab_mid > lab_slow decreases monotonically in gap length,
+which it did not before. P2's mass-movement result is unchanged and survives both
+fixes (`<10s` 53% -> 0%; past a 5-min TTL 9% -> 61-92%).
+
+**notes:**
+- lab_mixed is still out of order -- better than its mean gap length implies. Not
+  explained; do not claim it is.
+- RESIDUAL LIMITATION: concurrency matching controls how many sessions are LIVE, not
+  how many are actively issuing requests. A session inside a 4-hour gap is live but
+  not competing for cache, so request rate is still not fully controlled. This may be
+  part of why lab_mixed is anomalous.
+
+## 2026-09-14 — dax — E1 (partial): tool-latency calibration — MEASURED
+
+```
+tool:   edgekv.calib.tool_latency
+input:  TraceLab v0.0.2 syfi_coding_trace.duckdb (CC BY 4.0), sha pinned in manifest
+output: calibration/tool_latency.yaml
+```
+
+**result:** per-ROUND total tool time across 566,623 rounds / 734,105 tool calls
+(mean 1.30 calls per round): p50 0.30s · p90 15s · p95 30s · **p99 188.4s** ·
+p99.9 1299s · max 440,698s (5.1 days).
+
+**verdict:** the human-pause threshold is now measured rather than guessed. Set to
+the p99 of per-round tool time = **188.4s**, at which only 1.0% of real tool rounds
+are misclassified as human pauses while ~5.8% of AgentX gaps exceed it -- so a gap
+that long is several times more likely to be a person than an instrument.
+
+**notes:** the earlier default of 50s came from reading the AgentX gap histogram,
+which is not cleanly bimodal; it was a guess wearing a measurement's clothes, and it
+would have misclassified 3.9% of real tool rounds. Per-ROUND rather than per-call
+matters: a gap between LLM requests spans every tool call in the round, so per-call
+latency would set the threshold too low.
+
+Incidental: TraceLab v0.0.2 is **larger than the paper describes** -- 665,453 rounds
+and 743,819 tool calls against the paper's 357,161 / 432,510. The dataset has grown
+since publication. Cite the release tag, not the paper's counts.

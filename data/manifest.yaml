@@ -62,19 +62,27 @@ artifacts:
   # --- GitHub release assets, W2 (P3) ---
   - name: tracelab-duckdb
     path: tracelab/syfi_coding_trace.duckdb
-    url: null
-    how: "GitHub release asset on uw-syfi/TraceLab. PIN THE TAG (v0.0.1), not `latest`."
-    sha256: null
+    url: https://github.com/uw-syfi/TraceLab/releases/download/v0.0.2/syfi_coding_trace.duckdb
+    how: "gh release download v0.0.2 --repo uw-syfi/TraceLab --dir data/tracelab"
+    sha256: a7bab286bc640844560850965ccf47975cf66407154132abaab90f27ec9be744
+    bytes: 160182272
     license: CC-BY-4.0
-    note: "357,161 LLM rounds / 432,510 tool calls. Primary tool-latency source; feeds
-           artifacts/ analyses and replay/session_runner."
+    verified_on: "2026-09-14"
+    note: "Tag v0.0.2, NOT v0.0.1 as an earlier draft of this manifest said. This
+           release is larger than the paper describes (665,453 rounds / 743,819 tool
+           calls vs the paper's 357,161 / 432,510) -- it has grown since publication,
+           so cite the release tag, not the paper's counts.
+           Tables: rounds, tool_calls, timing_events, trace_source.
+           Source of calibration/tool_latency.yaml."
 
   - name: tracelab-jsonl
     path: tracelab/syfi_coding_trace.jsonl.gz
-    url: null
-    how: "GitHub release asset on uw-syfi/TraceLab, same pinned tag"
-    sha256: null
+    url: https://github.com/uw-syfi/TraceLab/releases/download/v0.0.2/syfi_coding_trace.jsonl.gz
+    how: "gh release download v0.0.2 --repo uw-syfi/TraceLab --dir data/tracelab"
+    sha256: 11ce51ec0a25e3d1d95b025bca2f7d1647e47571eb7cc968acd5fc64d4b4fb65
+    bytes: 100939722
     license: CC-BY-4.0
+    verified_on: "2026-09-14"
 
   # --- submodule-resident ---
   - name: cachewise-traces

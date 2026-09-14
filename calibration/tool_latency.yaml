@@ -1,0 +1,35 @@
+# MEASURED by edgekv.calib.tool_latency from the TraceLab dataset.
+# Do not hand-edit; re-run the module.
+#
+# Per-ROUND total tool time -- the quantity an AgentX inter-request gap is
+# comparable to, since one round may contain several tool calls.
+meta:
+  measured: true
+  measured_on: "2026-09-14"
+  source: "uw-syfi/TraceLab release v0.0.2, syfi_coding_trace.duckdb"
+  source_license: "CC BY 4.0"
+  tool_calls_with_latency: 734105
+  rounds_with_tools: 566623
+  mean_tool_calls_per_round: 1.2956
+  latency_rule: "tool_internal_latency_ms if present else tool_wall_latency_ms, strictly positive (TraceLab's own precedence)"
+
+per_round_tool_seconds:
+  p50: 0.304
+  p90: 15
+  p95: 30.02
+  p99: 188.4
+  p99.5: 300
+  p99.9: 1299
+  max: 440698
+
+human_pause_threshold:
+  seconds: 188.4
+  derived_as: "p99 of per-round tool time"
+  misclassified_tool_rounds_pct: 1   # real tool rounds wrongly called human pauses
+  rationale: >-
+    Above this duration a gap is substantially more likely to be a person than
+    a single round of tool calls, so retiming it would compress human idle time
+    rather than instrument time. Chosen from measured data rather than from the
+    AgentX gap histogram, which is not cleanly bimodal and gave no natural
+    boundary. Any conclusion that changes when this moves is unsupported --
+    edgekv.analysis.retimed_gaps has a sensitivity sweep.
