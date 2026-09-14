@@ -5,6 +5,67 @@ Once frozen, this file is append-only: add a "Result" section, never edit the pr
 
 ---
 
+# FREEZE CHECKLIST
+
+Five items block the freeze. None of them require the tier model, the policy
+implementations, or GPU access — **you can freeze while the simulator is still being
+built**, and you should, because freezing after it works is not preregistration.
+
+## The rule that governs what may run first
+
+**Characterization before the freeze. Policy evaluation after.**
+
+Measuring the *workload* — working set, gap distributions, how retiming moves them —
+is descriptive and is exactly how you decide what parameter space to predict over.
+Running a *policy comparison* in the edge regime and then writing predictions is not
+preregistration, it is fitting.
+
+Upstream's `experiments/03_recompute_by_gap.py` is labelled, in its own docstring,
+`POLICY-INDEPENDENT: where does recompute actually come from?` — it uses LRU only to
+size the prize, never to rank policies. That is the line. Anything on the LRU-only,
+workload-describing side of it may run before the freeze; record in F-3 below that it
+did.
+
+| # | Item | Why it blocks | Effort | Needs |
+|---|---|---|---|---|
+| **F-1** | Fill the three "assumed" columns of `docs/02-sota-matrix.md` for TokenCake, CacheScout, CacheTTL | A1/A2/A3 are currently **our guess** about what these papers assume. Until the matrix is filled they are not claims about anything | ~1.5 d | the 3 papers + `vllm-continuum` source. Local |
+| **F-2** | Measure AgentX's working set over time → set the **capacity axis** | E0 proved this: SLICE[H]'s deficit shrank from −4.5% (20k) to −1.0% (50k) purely because the cache stopped being contended. Round-number capacities would spend most sweep cells showing "no difference" for reasons unrelated to the edge | ~0.5 d | traces already downloaded. Local |
+| **F-3** | Implement `retime_events()` and regenerate the gap-attribution table per regime → set the **tool-duration axis** | This is the axis P2 rests on, and the cheapest possible test of the whole thesis. **It can refute P2 before we build anything** | ~1.5 d | local |
+| **F-4** | Bound the **link axis** with at least one real measurement | Predicting "a region of bandwidth×RTT space" requires knowing which region is physical | ~0.5 d | `iperf3` laptop↔PACE today; Jetson↔Azure later refines it |
+| **F-5** | Write concrete numbers into P1–P4 and thresholds into F1–F4 | A prediction without a number cannot be wrong, and one that cannot be wrong is not preregistration | ~0.5 d | F-1…F-4 |
+
+## F-3 in detail — the one with a real design decision
+
+`retime_events()` cannot just rescale `api`. In upstream's event tuple
+`(t, session_id, chain, in_tokens, api)`, `t` already encodes the real within-session
+timeline, and `03_recompute_by_gap.py` computes `gap = t - (t_prev + api_prev)` — the
+*residual* idle beyond the tool call.
+
+So retiming must rebuild each session's timeline: keep the residual idle gaps, replace
+`api` with the retimed draw, and shift every later request in that session by the
+cumulative delta. That is the "agent blocks on the instrument" model, which is almost
+certainly right for an autolab — a synthesis step does not let the agent run ahead.
+
+**Write that choice and its justification into `docs/03-workloads.md` before running
+it.** It materially changes cache pressure: under `lab_slow`, sessions stretch from
+hours to days and far fewer are concurrently live, which *reduces* contention even as
+it lengthens gaps. Those two effects push in opposite directions, and which wins is
+precisely what F-3 measures.
+
+**If F-3 shows the gap distribution barely moves, F2 applies and the hypothesis must
+be rewritten before freezing — not after.** That is the system working, and it costs
+1.5 days instead of 3 weeks.
+
+## What does NOT block the freeze
+
+`tiers.py`, `radix.py`, `engine.py`, any policy implementation, every GPU calibration
+in E1, and the fork's own extension work. All of it can proceed in parallel; none of
+it may inform the predictions.
+
+---
+
+---
+
 ## H1 — the main claim
 
 > SOTA agent-aware KV-cache management is designed around a *server-only* system model.
