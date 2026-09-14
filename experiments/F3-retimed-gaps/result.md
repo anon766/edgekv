@@ -10,18 +10,17 @@ because the differences between them are the finding.
 |---|---|---|
 | v1 | every gap retimed; concurrency uncontrolled | two confounds, found in §7 of v1 |
 | v2 | human pauses split off at a **guessed** 50 s; concurrency matched | the 50 s came from a histogram that gave no clean boundary |
-| **v3** | threshold **measured** at 188.4 s from TraceLab; concurrency matched | pending — see the correction below |
+| **v3** | threshold **measured** at 188.4 s from TraceLab; concurrency matched | **current** (`gaps_v3_thr188.json`) |
 
-> **⚠ Correction, 2026-09-14.** The figures in §5 were generated with the **50 s**
-> threshold (`gaps_fixed.json` records `human_pause_threshold_s: 50.0`), not the
-> measured 188.4 s, and were briefly published under the wrong label. **They are v2.**
-> The v3 run at 188.4 s is in progress; §5 will be updated when it lands and the two
-> compared.
+> **⚠ Correction, 2026-09-14.** Figures were briefly published under the label
+> "measured 188.4 s" while actually generated at the **50 s** guess. They are now
+> correctly filed as v2 (`gaps_v2_thr50.json`, which records
+> `human_pause_threshold_s: 50.0`), and §5 below is the genuine v3 run.
 >
-> The sensitivity sweep is what caught this — the 50 s row came back byte-identical
-> to the numbers filed as "measured 188.4 s", which is only possible if they were the
-> same run. That is the argument for running the sweep rather than trusting a single
-> configuration.
+> The sensitivity sweep caught it: its 50 s row came back byte-identical to the
+> numbers filed as 188.4 s, which is only possible if they were the same run. A
+> single configuration would never have exposed it. Every result file records its own
+> parameters — check them against the claim before citing.
 
 New to the project? Read `docs/09-glossary.md` first — it defines every term used
 here. Unexplained shorthand in this file is a bug; please fix it or file it.
@@ -234,27 +233,25 @@ matters:* it is our candidate explanation for a non-monotonicity in the results.
 
 ## 5. Results
 
-All figures below are **v2**: human pauses split off at the **guessed 50 s**, every
-regime compared at `live@req` p50 = 42. See the correction in the revision history —
-these were briefly mislabelled as the measured-threshold run. The 188.4 s figures
-will replace them.
+All figures below are **v3**: human pauses split off at the measured 188.4 s, every
+regime compared at `live@req` p50 = 42.
 
 ### Recompute moves completely out of the short buckets
 
 | regime | `<10s` | `>1h` | past a 5-min TTL | hit rate | live@req p50 |
 |---|---|---|---|---|---|
 | **coding** | **53.0%** | 2.8% | **9.0%** | 79.19% | 42 |
-| `lab_fast` | 0.0% | 1.3% | 4.6% | 54.45% | 42 |
-| `lab_mid` | 0.0% | 2.1% | **61.4%** | 49.50% | 42 |
-| `lab_slow` | 0.0% | **59.3%** | **92.0%** | 48.68% | 42 |
-| `lab_mixed` | 0.0% | 15.7% | **61.4%** | 75.88% | 42 |
+| `lab_fast` | 0.0% | 1.3% | 4.5% | 54.56% | 42 |
+| `lab_mid` | 0.0% | 2.1% | **64.7%** | 48.45% | 42 |
+| `lab_slow` | 0.0% | **59.4%** | **92.6%** | 45.02% | 42 |
+| `lab_mixed` | 0.0% | 16.5% | **65.0%** | 75.28% | 42 |
 
 ### The headline number
 
 A 5-minute TTL governs **9.0%** of recompute in the coding regime — and upstream
 showed that in practice it never fires at all, because LRU evicts first, making it
-byte-identical to no TTL. At laboratory timescales the same TTL governs **61.4%**
-(`lab_mid`), **92.0%** (`lab_slow`), **61.4%** (`lab_mixed`).
+byte-identical to no TTL. At laboratory timescales the same TTL governs **64.7%**
+(`lab_mid`), **92.6%** (`lab_slow`), **65.0%** (`lab_mixed`).
 
 A published, commercially deployed mechanism goes from provably inert to governing
 most of the waste, purely by changing how long a tool call takes. The network is not
@@ -311,6 +308,68 @@ We do not have an explanation and are not offering one. A plausible lead is that
 mixture of timescales desynchronises sessions where a single timescale makes them
 cycle in lockstep, but that is untested.
 
+### Sensitivity to the human-pause threshold
+
+Five settings, all at matched concurrency. `DISABLED` retimes every gap; 1299 s
+(p99.9) classifies almost nothing as human, so it should behave like `DISABLED`.
+
+**% of recompute past a 5-minute TTL — robust**
+
+| regime | DISABLED | 50 s | **188.4 s** | 300 s | 1299 s | spread |
+|---|---|---|---|---|---|---|
+| coding | 9.0 | 9.0 | **9.0** | 9.0 | 9.0 | **0.0** |
+| `lab_fast` | 0.2 | 4.6 | **4.5** | 4.6 | 2.5 | 4.4 |
+| `lab_mid` | 63.1 | 61.4 | **64.7** | 65.8 | 65.6 | 4.4 |
+| `lab_slow` | 92.7 | 92.0 | **92.6** | 92.8 | 92.8 | **0.8** |
+| `lab_mixed` | 62.0 | 61.4 | **65.0** | 66.8 | 66.3 | 5.4 |
+
+The headline claim is threshold-independent. `lab_slow` moves 0.8 points across the
+entire sweep including the disabled case, and the coding baseline is *exactly* 9.0%
+at every setting.
+
+**Hit rate — not robust, and the failure is informative**
+
+| regime | DISABLED | 50 s | **188.4 s** | 300 s | 1299 s | spread among the four real thresholds | vs DISABLED |
+|---|---|---|---|---|---|---|---|
+| coding | 79.19 | 79.19 | **79.19** | 79.19 | 79.19 | 0.00 | 0.00 |
+| `lab_fast` | 32.96 | 54.45 | **54.56** | 54.79 | 54.40 | **0.39** | **21.83** |
+| `lab_mid` | 41.18 | 49.50 | **48.45** | 48.11 | 48.66 | 1.39 | 8.32 |
+| `lab_slow` | 43.62 | 48.68 | **45.02** | 44.06 | 43.43 | **5.25** | 5.06 |
+| `lab_mixed` | 73.54 | 75.88 | **75.28** | 75.53 | 76.38 | 1.10 | 2.84 |
+
+Two distinct sensitivities, and they are not the same thing:
+
+1. **Whether the split exists at all** dominates. For `lab_fast`, *not* splitting
+   costs 21.8 points; *where* you put the threshold, across four defensible choices,
+   costs 0.39. The modelling decision matters enormously; the parameter barely does.
+   That is the good case — a conclusion that depends on a defensible choice rather
+   than on a tuned number.
+
+2. **`lab_slow` is the exception**, moving 5.25 points across the four real
+   thresholds and monotonically downward as the threshold rises. That direction makes
+   sense: a higher threshold means fewer gaps called human, so more get stretched to
+   `lab_slow`'s 20 min–4 h, which is *longer* than most human pauses. More retiming,
+   lower hit rate. Consistent, but it means **`lab_slow`'s hit rate is not a
+   citeable number.**
+
+### The 1299 s row bounds the residual confound
+
+1299 s should behave like `DISABLED` — it reclassifies only ~1% of gaps. For
+`lab_slow` it does almost exactly that (43.43 vs 43.62, a 0.19-point gap).
+
+For `lab_fast` it does **not**: 54.40 vs 32.96, a **21.4-point gap** produced by
+reclassifying about 1% of gaps.
+
+That is a measurement of the residual confound named in §7(a), not a new puzzle.
+Those ~1% are the longest human pauses. Compressing them to instrument speed
+collapses total wall-clock, which raises system-wide request rate, which raises
+interference per gap. Concurrency matching cannot absorb it because it equalises
+*live* sessions, and a session inside a multi-day pause is live without competing.
+
+**So the request-rate confound is worth up to ~21 points of hit rate.** Section 7(a)
+previously called it a limitation; it is now a quantified one, and it is larger than
+most of the effects we would want to claim.
+
 ## 6. What this means
 
 **P2's mass-movement claim is supported and survived both fixes.** Where cache waste
@@ -329,14 +388,19 @@ anyone with these traces, and does not depend on our tier model existing.
 
 ## 7. Limitations and threats to validity
 
-**(a) Concurrency matching is not request-rate matching — the fix is partial.**
+**(a) Concurrency matching is not request-rate matching — the fix is partial, and
+the gap is worth up to ~21 points.**
 `match_concurrency` equalises how many sessions are *live*, but a session sitting
 inside a four-hour gap is live and not competing for cache. So the number of sessions
 *actively issuing requests* still differs between regimes, and system-wide request
-rate is not fully controlled. This is the most likely place the `lab_mixed` outlier
-comes from. Closing it properly means making request rate an explicit E2 axis rather
-than something we hold approximately still — do that before F-5 states a threshold
-over tool-call duration.
+rate is not fully controlled. The 1299 s sweep row measures this directly: reclassifying ~1% of gaps moves
+`lab_fast`'s hit rate by 21.4 points, because those gaps are the multi-day ones whose
+compression collapses wall-clock and inflates system-wide request rate.
+
+**Consequence: hit-rate magnitudes from this experiment are not usable in F-5.** The
+residual confound is larger than the effects we would want to claim. Closing it means
+making request rate an explicit axis — see `experiments/E2-tier-sweep/README.md` —
+not holding it approximately still.
 
 **(b) The human-pause split is a threshold on overlapping distributions.** The
 threshold is now measured (p99 of per-round tool time = 188.4 s) rather than guessed,
@@ -404,15 +468,22 @@ fetched.
 | claim | status |
 |---|---|
 | **P2, mass movement** (waste relocates in time with the tool-call timescale) | **SUPPORTED.** Survived both fixes. F2 does not apply |
-| **P2, as a hit-rate claim** | **SUPPORTED BUT NOT ESTABLISHED.** Monotonic across `lab_fast`→`lab_mid`→`lab_slow` once confounds are removed; one unexplained outlier (`lab_mixed`) and one residual confound remain |
+| **P2, as a hit-rate claim** | **NOT USABLE YET.** The ordering `lab_fast`>`lab_mid`>`lab_slow` holds at every real threshold, but only *because* human pauses are split off — at `DISABLED` the ordering inverts. Magnitudes are contaminated by a residual request-rate confound worth up to 21 points |
 | The `lab_fast` anomaly in v1 | **EXPLAINED** — largely our own artifacts, worth +21.7 pt |
 
-**Safe to carry into F-5:** the TTL result. It is a threshold on a real parameter of
-a deployed system, it moved from 9% to 61–92%, and it does not depend on our tier
-model existing.
+**Safe to carry into F-5:** the TTL result, in magnitude and direction. It is a
+threshold on a real parameter of a deployed system; it moves from 9.0% to 64.7–92.6%;
+it varies by at most 5.4 points across the entire threshold sweep including the
+disabled case; and it does not require our tier model to exist.
 
-**Not yet safe:** any threshold stated over "tool-call duration" as such, until
-§7(a) is closed by making request rate an explicit axis.
+**Safe with its dependency stated:** the ordering `lab_fast` > `lab_mid` > `lab_slow`,
+*conditional on splitting human pauses from tool calls*. Without the split it inverts.
+That is a defensible modelling choice, not a tuned parameter — across four thresholds
+spanning 50–1299 s the ordering never changes — but the condition must be stated.
+
+**Not safe:** hit-rate magnitudes, and any threshold phrased over "tool-call duration"
+as such. The residual request-rate confound is worth up to 21 points, which exceeds
+most effects we would want to claim. Close §7(a) first.
 
 **Next (owner: dax):**
 1. Read `threshold_sensitivity.txt` when it finishes; discard anything that moves.

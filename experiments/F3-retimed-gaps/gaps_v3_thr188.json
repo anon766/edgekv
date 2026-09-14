@@ -1,0 +1,296 @@
+{
+  "sessions": 120,
+  "cap_blocks": 20000,
+  "window_s": 7200.0,
+  "seed": 0,
+  "human_pause_threshold_s": 188.4,
+  "match_concurrency": 42.0,
+  "block_size": 64,
+  "results": {
+    "coding": {
+      "total_recompute_tok": 347524224,
+      "hit_rate": 0.7918735225786887,
+      "buckets": [
+        {
+          "name": "<10s",
+          "requests": 10069,
+          "recompute_tok": 184244160,
+          "pct": 53.01620643284999
+        },
+        {
+          "name": "10-60s",
+          "requests": 912,
+          "recompute_tok": 27973696,
+          "pct": 8.049423340342456
+        },
+        {
+          "name": "1-5min",
+          "requests": 701,
+          "recompute_tok": 50110272,
+          "pct": 14.419217003992216
+        },
+        {
+          "name": "5-30min",
+          "requests": 236,
+          "recompute_tok": 16966336,
+          "pct": 4.882058523782216
+        },
+        {
+          "name": "30-60min",
+          "requests": 50,
+          "recompute_tok": 4801152,
+          "pct": 1.3815301692465616
+        },
+        {
+          "name": ">1h",
+          "requests": 123,
+          "recompute_tok": 9644800,
+          "pct": 2.775288550820561
+        }
+      ],
+      "pct_past_5min_ttl": 9.038877243849338,
+      "session_stats": {
+        "n_sessions": 120,
+        "req_weighted_live_p50": 42,
+        "req_weighted_live_p90": 73,
+        "req_weighted_live_mean": 41.15338781069118,
+        "span_p50_h": 1.402646944444444,
+        "span_p90_h": 23.213582499999998,
+        "span_max_h": 152.48168916666665,
+        "wallclock_h": 153.77350066033318,
+        "peak_live_sessions": 77,
+        "mean_live_sessions": 6.974235320890163,
+        "arrival_window_s": 6676.72020816803
+      },
+      "n_requests": 17622
+    },
+    "lab_fast": {
+      "total_recompute_tok": 758759808,
+      "hit_rate": 0.5455913713574381,
+      "buckets": [
+        {
+          "name": "<10s",
+          "requests": 4,
+          "recompute_tok": 4160,
+          "pct": 0.0005482630940831278
+        },
+        {
+          "name": "10-60s",
+          "requests": 5749,
+          "recompute_tok": 291369728,
+          "pct": 38.40078572005754
+        },
+        {
+          "name": "1-5min",
+          "requests": 5906,
+          "recompute_tok": 369516928,
+          "pct": 48.7001188128299
+        },
+        {
+          "name": "5-30min",
+          "requests": 259,
+          "recompute_tok": 19856576,
+          "pct": 2.6169778354944175
+        },
+        {
+          "name": "30-60min",
+          "requests": 50,
+          "recompute_tok": 4587392,
+          "pct": 0.6045908008875451
+        },
+        {
+          "name": ">1h",
+          "requests": 123,
+          "recompute_tok": 9817856,
+          "pct": 1.2939346413035098
+        }
+      ],
+      "pct_past_5min_ttl": 4.515503277685473,
+      "session_stats": {
+        "n_sessions": 120,
+        "req_weighted_live_p50": 42,
+        "req_weighted_live_p90": 72,
+        "req_weighted_live_mean": 40.94126659856997,
+        "span_p50_h": 2.348008486540647,
+        "span_p90_h": 25.39659699442721,
+        "span_max_h": 185.63800158944258,
+        "wallclock_h": 188.4059479559277,
+        "peak_live_sessions": 79,
+        "mean_live_sessions": 6.7025145547785385,
+        "arrival_window_s": 14306.114731788635
+      },
+      "n_requests": 17622
+    },
+    "lab_mid": {
+      "total_recompute_tok": 860829504,
+      "hit_rate": 0.48446352813709287,
+      "buckets": [
+        {
+          "name": "<10s",
+          "requests": 0,
+          "recompute_tok": 0,
+          "pct": 0.0
+        },
+        {
+          "name": "10-60s",
+          "requests": 234,
+          "recompute_tok": 1819072,
+          "pct": 0.2113161771927371
+        },
+        {
+          "name": "1-5min",
+          "requests": 4451,
+          "recompute_tok": 233982848,
+          "pct": 27.18109067042386
+        },
+        {
+          "name": "5-30min",
+          "requests": 6729,
+          "recompute_tok": 496964608,
+          "pct": 57.73089859150553
+        },
+        {
+          "name": "30-60min",
+          "requests": 469,
+          "recompute_tok": 42149376,
+          "pct": 4.896367492534271
+        },
+        {
+          "name": ">1h",
+          "requests": 208,
+          "recompute_tok": 18204736,
+          "pct": 2.1147899689088723
+        }
+      ],
+      "pct_past_5min_ttl": 64.74205605294867,
+      "session_stats": {
+        "n_sessions": 120,
+        "req_weighted_live_p50": 42,
+        "req_weighted_live_p90": 88,
+        "req_weighted_live_mean": 45.30927250028374,
+        "span_p50_h": 10.476447235155593,
+        "span_p90_h": 52.108128261320736,
+        "span_max_h": 463.09243954780834,
+        "wallclock_h": 470.47330739185156,
+        "peak_live_sessions": 97,
+        "mean_live_sessions": 6.154971370425182,
+        "arrival_window_s": 38147.97261810303
+      },
+      "n_requests": 17622
+    },
+    "lab_slow": {
+      "total_recompute_tok": 917992128,
+      "hit_rate": 0.45022978340314623,
+      "buckets": [
+        {
+          "name": "<10s",
+          "requests": 0,
+          "recompute_tok": 0,
+          "pct": 0.0
+        },
+        {
+          "name": "10-60s",
+          "requests": 0,
+          "recompute_tok": 0,
+          "pct": 0.0
+        },
+        {
+          "name": "1-5min",
+          "requests": 162,
+          "recompute_tok": 967360,
+          "pct": 0.1053778099500217
+        },
+        {
+          "name": "5-30min",
+          "requests": 2397,
+          "recompute_tok": 94491072,
+          "pct": 10.293233364197215
+        },
+        {
+          "name": "30-60min",
+          "requests": 2952,
+          "recompute_tok": 209509696,
+          "pct": 22.82260267922472
+        },
+        {
+          "name": ">1h",
+          "requests": 6580,
+          "recompute_tok": 545712320,
+          "pct": 59.446296254078554
+        }
+      ],
+      "pct_past_5min_ttl": 92.56213229750048,
+      "session_stats": {
+        "n_sessions": 120,
+        "req_weighted_live_p50": 42,
+        "req_weighted_live_p90": 112,
+        "req_weighted_live_mean": 49.75065259334922,
+        "span_p50_h": 95.67277191445852,
+        "span_p90_h": 374.4757341090623,
+        "span_max_h": 3851.306195660827,
+        "wallclock_h": 3874.9245471058744,
+        "peak_live_sessions": 119,
+        "mean_live_sessions": 5.895387046756633,
+        "arrival_window_s": 122071.31237792969
+      },
+      "n_requests": 17622
+    },
+    "lab_mixed": {
+      "total_recompute_tok": 412714944,
+      "hit_rate": 0.752831884680782,
+      "buckets": [
+        {
+          "name": "<10s",
+          "requests": 0,
+          "recompute_tok": 0,
+          "pct": 0.0
+        },
+        {
+          "name": "10-60s",
+          "requests": 3293,
+          "recompute_tok": 16407616,
+          "pct": 3.975532322861563
+        },
+        {
+          "name": "1-5min",
+          "requests": 4744,
+          "recompute_tok": 82192192,
+          "pct": 19.91500264162957
+        },
+        {
+          "name": "5-30min",
+          "requests": 2735,
+          "recompute_tok": 159214016,
+          "pct": 38.57723552651391
+        },
+        {
+          "name": "30-60min",
+          "requests": 520,
+          "recompute_tok": 40948992,
+          "pct": 9.921858317783618
+        },
+        {
+          "name": ">1h",
+          "requests": 799,
+          "recompute_tok": 68165376,
+          "pct": 16.51633336543297
+        }
+      ],
+      "pct_past_5min_ttl": 65.0154272097305,
+      "session_stats": {
+        "n_sessions": 120,
+        "req_weighted_live_p50": 42,
+        "req_weighted_live_p90": 87,
+        "req_weighted_live_mean": 43.66326183180116,
+        "span_p50_h": 16.651818227523126,
+        "span_p90_h": 72.06022949115902,
+        "span_max_h": 635.7759855940913,
+        "wallclock_h": 647.5852580565901,
+        "peak_live_sessions": 91,
+        "mean_live_sessions": 6.116378694909196,
+        "arrival_window_s": 61036.156188964844
+      },
+      "n_requests": 17622
+    }
+  }
+}

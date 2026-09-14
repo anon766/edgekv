@@ -252,3 +252,44 @@ labelled as measured at the 50s threshold.
 made this diagnosable in one command. A figure whose provenance lives only in the
 filename is not evidence. Check `--json-out` metadata against the claim before
 citing, not after.
+
+## 2026-09-14 — dax — F-3 threshold sensitivity sweep — COMPLETE; splits the result in two
+
+```
+config:  experiments/F3-retimed-gaps/threshold_sensitivity.txt
+         5 thresholds (0/50/188.4/300/1299 s) x 5 regimes, cap 20000,
+         concurrency matched live@req p50 = 42
+v3:      gaps_v3_thr188.{txt,json}  (the genuine measured-threshold run)
+```
+
+**result — the TTL metric is robust:** % of recompute past a 5-minute TTL varies by
+at most 5.4 points across the whole sweep. `lab_slow` moves 0.8 points; the coding
+baseline is exactly 9.0% at every setting. The 9.0% -> 64.7-92.6% claim does not
+depend on the human-pause split at all.
+
+**result — hit rate is not:** two separate sensitivities.
+- Whether the split exists dominates: for lab_fast, not splitting costs 21.8 points,
+  while moving the threshold across four defensible choices (50-1299 s) costs 0.39.
+  Good case -- depends on a modelling decision, not on a tuned number.
+- lab_slow is the exception: 5.25 points across the four real thresholds, monotonically
+  down as the threshold rises (higher threshold -> fewer gaps called human -> more
+  stretched to 20min-4h, which is longer than most human pauses). lab_slow's hit rate
+  is not citeable.
+
+**THE IMPORTANT ONE — the residual confound is now quantified at ~21 points.**
+The 1299 s row reclassifies only ~1% of gaps and should therefore behave like
+DISABLED. For lab_slow it does (43.43 vs 43.62). For lab_fast it does NOT: 54.40 vs
+32.96, a 21.4-point swing from 1% of gaps. Those are the multi-day human pauses;
+compressing them collapses wall-clock, raising system-wide request rate and
+interference per gap. Concurrency matching cannot absorb this because it equalises
+LIVE sessions and a session inside a multi-day pause is live without competing.
+
+**verdict:**
+- TTL result: SAFE for F-5, magnitude and direction.
+- Ordering lab_fast > lab_mid > lab_slow: SAFE **conditional on the split** -- it
+  inverts at DISABLED, and holds at every real threshold.
+- Hit-rate magnitudes: NOT USABLE. The residual confound (21 pt) exceeds the effects
+  we would want to claim. Close it by making request rate an explicit E2 axis.
+
+**also:** the sweep is what caught the v2/v3 mislabelling (see the previous entry).
+Running one configuration would not have.
