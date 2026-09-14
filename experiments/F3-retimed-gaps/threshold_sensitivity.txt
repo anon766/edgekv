@@ -14,3 +14,13 @@ All runs: 120 sessions, cap 20000 blocks, concurrency matched to live@req p50 = 
    lab_mixed     0.0%    14.2%    62.0%   73.54%            42
 
 --- human-pause threshold: 50s (the earlier GUESS, from the AgentX histogram) ---
+
+=== P2 TEST: does recompute mass move out of the short buckets? ===
+      regime     <10s      >1h    >5min     hit%  live@req p50
+      coding    53.0%     2.8%     9.0%   79.19%            42
+    lab_fast     0.0%     1.3%     4.6%   54.45%            42
+     lab_mid     0.0%     2.1%    61.4%   49.50%            42
+    lab_slow     0.0%    59.3%    92.0%   48.68%            42
+   lab_mixed     0.0%    15.7%    61.4%   75.88%            42
+
+--- human-pause threshold: 188.4s (MEASURED p99 of per-round tool time) <-- default ---

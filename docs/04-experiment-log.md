@@ -232,3 +232,23 @@ latency would set the threshold too low.
 Incidental: TraceLab v0.0.2 is **larger than the paper describes** -- 665,453 rounds
 and 743,819 tool calls against the paper's 357,161 / 432,510. The dataset has grown
 since publication. Cite the release tag, not the paper's counts.
+
+## 2026-09-14 — dax — F-3 MISLABELLING, caught by the sensitivity sweep
+
+**what happened:** the figures filed as "v3, measured threshold 188.4s" were actually
+run at the earlier **50s** guess. `gaps_fixed.json` records
+`human_pause_threshold_s: 50.0`. The run predated the TraceLab calibration; the
+default in the code changed afterwards, the result file did not.
+
+**how it was caught:** the sweep's 50s row came back byte-identical to the numbers
+filed as 188.4s, which is only possible if they were the same run. A single
+configuration would not have exposed this.
+
+**fixed:** files renamed `gaps_v2_thr50.*`, result.md relabelled with an explicit
+correction notice, v3 pending. The fix-decomposition table is still valid but is
+labelled as measured at the 50s threshold.
+
+**lesson, worth keeping:** the result file records its own parameters -- that is what
+made this diagnosable in one command. A figure whose provenance lives only in the
+filename is not evidence. Check `--json-out` metadata against the claim before
+citing, not after.

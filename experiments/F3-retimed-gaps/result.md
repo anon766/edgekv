@@ -10,7 +10,18 @@ because the differences between them are the finding.
 |---|---|---|
 | v1 | every gap retimed; concurrency uncontrolled | two confounds, found in §7 of v1 |
 | v2 | human pauses split off at a **guessed** 50 s; concurrency matched | the 50 s came from a histogram that gave no clean boundary |
-| **v3** | threshold **measured** at 188.4 s from TraceLab; concurrency matched | current |
+| **v3** | threshold **measured** at 188.4 s from TraceLab; concurrency matched | pending — see the correction below |
+
+> **⚠ Correction, 2026-09-14.** The figures in §5 were generated with the **50 s**
+> threshold (`gaps_fixed.json` records `human_pause_threshold_s: 50.0`), not the
+> measured 188.4 s, and were briefly published under the wrong label. **They are v2.**
+> The v3 run at 188.4 s is in progress; §5 will be updated when it lands and the two
+> compared.
+>
+> The sensitivity sweep is what caught this — the 50 s row came back byte-identical
+> to the numbers filed as "measured 188.4 s", which is only possible if they were the
+> same run. That is the argument for running the sweep rather than trusting a single
+> configuration.
 
 New to the project? Read `docs/09-glossary.md` first — it defines every term used
 here. Unexplained shorthand in this file is a bug; please fix it or file it.
@@ -223,8 +234,10 @@ matters:* it is our candidate explanation for a non-monotonicity in the results.
 
 ## 5. Results
 
-All figures below are **v3**: human pauses split off at the measured 188.4 s, and
-every regime compared at `live@req` p50 = 42.
+All figures below are **v2**: human pauses split off at the **guessed 50 s**, every
+regime compared at `live@req` p50 = 42. See the correction in the revision history —
+these were briefly mislabelled as the measured-threshold run. The 188.4 s figures
+will replace them.
 
 ### Recompute moves completely out of the short buckets
 
@@ -249,7 +262,7 @@ involved: **this experiment contains no network model at all.**
 
 ### What the two fixes changed
 
-| regime | v1 hit% (confounded) | v3 hit% (fixed) | Δ |
+| regime | v1 hit% (confounded) | v2 hit% (fixed, 50 s) | Δ |
 |---|---|---|---|
 | coding | 80.13% | 79.19% | −0.9 |
 | `lab_fast` | 32.72% | **54.45%** | **+21.7** |
@@ -264,7 +277,7 @@ The sensitivity sweep lets us attribute that to each fix separately — threshol
 with concurrency matched isolates fix 1, and the change from there to 188.4 s
 isolates fix 2:
 
-| regime | v1 | + fix 1 (concurrency) | + fix 2 (human pauses) | **fix 1** | **fix 2** |
+| regime | v1 | + fix 1 (concurrency) | + fix 2 (@ 50 s) | **fix 1** | **fix 2** |
 |---|---|---|---|---|---|
 | coding | 80.13 | 79.19 | 79.19 | −0.94 | 0.00 |
 | `lab_fast` | 32.72 | 32.96 | **54.45** | +0.24 | **+21.49** |
@@ -274,6 +287,8 @@ isolates fix 2:
 
 **It is almost entirely fix 2.** Compressing human pauses to instrument speed was
 worth −21.5 points on `lab_fast` on its own; equalising concurrency was worth +0.24.
+(Fix 2 measured here at the 50 s threshold; the 188.4 s figure will differ, and a
+large difference would itself be a finding about threshold sensitivity.)
 An earlier draft of this document attributed the correction to "the two confounds"
 jointly, which overstated fix 1 — the decomposition says otherwise.
 
@@ -363,11 +378,15 @@ gh release download v0.0.2 --repo uw-syfi/TraceLab --dir data/tracelab   # 260 M
 # the measured human-pause threshold
 .venv/bin/python -m edgekv.calib.tool_latency --out calibration/tool_latency.yaml
 
-# v3, the reported result
+# v2, the figures currently in section 5 (note: 50, not 188.4)
+.venv/bin/python -m edgekv.analysis.retimed_gaps --sessions 120 --cap 20000 \
+  --human-pause-threshold 50 --match-concurrency 42 \
+  --json-out experiments/F3-retimed-gaps/gaps_v2_thr50.json
+
+# v3, the measured threshold
 .venv/bin/python -m edgekv.analysis.retimed_gaps --sessions 120 --cap 20000 \
   --human-pause-threshold 188.4 --match-concurrency 42 \
-  --json-out experiments/F3-retimed-gaps/gaps_fixed.json \
-  > experiments/F3-retimed-gaps/gaps_fixed.txt
+  --json-out experiments/F3-retimed-gaps/gaps_v3_thr188.json
 
 # the control: must match upstream's committed results/03_gap.txt exactly
 .venv/bin/python -m edgekv.analysis.retimed_gaps --sessions 120 --cap 40000 --regimes coding
