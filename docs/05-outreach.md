@@ -14,6 +14,7 @@ assumptions.
 | 5 | CacheScout authors (arXiv 2608.14624) | corresponding author | Same as above | | not sent |
 | 6 | SDL / autolab community: ORNL autonomous labs, Bluesky/Ophyd (NSLS-II), ChemOS 2.0 | mailing lists, GitHub | Any agent- or orchestration-level traces with instrument action durations | | not sent |
 | 7 | TraceLab / UW SyFI | GitHub issue | Whether they have or plan non-coding agent traces | | not sent |
+| 8 | **CacheWise — LICENSE request** | GitHub issue on `cachewise-project/cachewise-coding-traces` | **The repo ships no LICENSE file.** Ask them to add one. Without it we cannot publish results derived from their traces. Small ask, usually granted, but it has a long tail — send in week 1, not week 6 | | **not sent — highest urgency** |
 
 ## Template
 

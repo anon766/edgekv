@@ -10,11 +10,55 @@ week 2** (P3) — these numbers are what `labgen` must later match structurally.
 | **AgentX** | SemiAnalysis, via `agentic-kv-cache` | 68,266 requests / 393 Claude Code sessions | 64 tok | session-local | Apache-2.0 | Our E0 replication target |
 | **Mooncake** | via `agentic-kv-cache` | 35,639 requests (2 traces) | 512 tok | global | Apache-2.0 | Different block size and hashing — good robustness check |
 | **TraceLab** | [uw-syfi/TraceLab](https://github.com/uw-syfi/TraceLab) | 357,161 LLM rounds / 432,510 tool calls, 43 developers | — | — | code Apache-2.0, data CC-BY-4.0 | **Primary source of tool-latency distributions.** Has per-round cache-prefix token splits |
-| **CacheWise traces** | [cachewise-project](https://github.com/cachewise-project/cachewise-coding-traces) | — | — | — | *check on clone* | Third independent coding-agent trace |
+| **CacheWise traces** | [cachewise-project](https://github.com/cachewise-project/cachewise-coding-traces) | 12 projects, 20 MB raw | — | — | **NONE — see warning below** | Third independent coding-agent trace. Ships `tool_duration_prediction/` — see below |
 | **lmcache-agentic-traces** | [HF](https://huggingface.co/datasets/sammshen/lmcache-agentic-traces) | — | — | — | *check* | Replayable against an inference API without an agent harness |
 
 Three independent coding-agent traces is the point: a result that holds on one is a
 result about that trace.
+
+## ⚠ CacheWise has no license file
+
+Checked on clone (2026-09-14): `third_party/cachewise-coding-traces` contains **no
+LICENSE file** and the README states no terms. Absent an explicit grant, we have no
+right to redistribute or build published results on it.
+
+**Action (P3, week 1):** ask the authors to add a license — this is item 8 in
+`docs/05-outreach.md`, and it is a one-line ask that is usually granted. Until they
+do:
+
+- do not include CacheWise-derived numbers in anything we publish or submit;
+- keep it as a submodule (linking is fine) but do not vendor its data;
+- if no answer by week 6, drop it and report on two traces, noting why.
+
+Do not let this slide to week 12. Discovering it then would mean pulling a result.
+
+## Tooling already in the submodules — reuse before rebuilding
+
+Two things we would otherwise have written ourselves:
+
+### `TraceLab/replay/` — `session_runner` (Rust)
+A **session-aware closed-loop workload runner** for OpenAI-compatible servers (vLLM
+today, SGLang via a pluggable backend). It replays trace-derived sessions as ordered
+chains of rounds, preserving `prefix_len`, appended input length, decode length,
+session order and arrival — and crucially `tool_wait_after_ms`, the inter-round sleep.
+It builds prompts from a synthetic corpus, so no private prompt text is replayed.
+
+This is the harness for **both** the E1 validation gate and E4, and it means our
+retiming knob maps onto real hardware trivially: scaling `tool_wait_after_ms` in its
+input CSV *is* `retime.py` applied to a live serving stack. Use it; do not write a
+replay client.
+
+Its `examples/multi_session_large.csv` is built so each round's `prefix_len` equals
+the prior round's full context, making the planned hit rate the true achievable rate
+— i.e. a ready-made ground-truth fixture for the E1 gate.
+
+### `cachewise-coding-traces/tool_duration_prediction/`
+Includes `extract_tool_calls.py`, `insert_human_pauses.py`, `plot_tool_aging.py`,
+and a training pipeline. Someone has already modelled tool-duration distributions and
+human pauses on coding traces. Read it before writing `retime.py`'s W2 half: it is
+the closest existing prior art to our tool-duration axis, and if their distributions
+disagree with ours that disagreement is worth understanding rather than ignoring.
+(Blocked on the license question above for anything published.)
 
 ## Canonical schema (`src/edgekv/traces/schema.py`)
 
