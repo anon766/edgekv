@@ -21,11 +21,50 @@ Where in the edge-server parameter space does each SOTA policy lose to LRU-leaf?
 
 | Axis | Values | Tests |
 |---|---|---|
-| edge capacity | 0 / 8 / 16 / 24 / 64 / 80 GB | A1, A3 — really the ratio `working_set / capacity` |
+| edge capacity × **session count** | see below | A1, A3 |
 | link bandwidth × RTT | `calibration/link_profiles.yaml` | A1 |
 | edge DRAM contention | tool executor takes 0–80% | A1 — SOTA assumes the DRAM it offloads into is idle |
 | **tool-call duration** | `coding` / `lab_fast` / `lab_mid` / `lab_slow` / `lab_mixed` | **A2 — the autolab axis, and what P2 rests on** |
 | link availability | continuous → intermittent | untested by anything in the matrix |
+
+### Capacity is a ratio, not a number — F-2's requirement
+
+F-2 measured the miss-ratio curve and found the knee moves with concurrency: ~20,000
+blocks at 40 sessions, ~30,000 at 120. "Contended" is `working_set / capacity`, and
+working set grows with the number of live sessions.
+
+This matters directly for the hypothesis. An edge node serving one laboratory has
+**fewer** concurrent sessions than a multi-tenant server, but **far less** memory.
+Which effect dominates is the question, not an assumption — so capacity and session
+count must be swept **jointly**, as `(device capacity, n_sessions)` pairs. Fixing
+session count at a convenient value would quietly decide the thing we are trying to
+measure.
+
+State capacities as **real devices**, from F-2's byte conversion (128 KB/token,
+Llama-3.1-8B — E1 will replace this with a measured value):
+
+| device | KV budget after weights | ≈ blocks |
+|---|---|---|
+| Jetson Orin 8 GB (shared) | ~4 GB | ~500 |
+| RTX 3090, 24 GB | ~8 GB | ~950 |
+| Jetson AGX Orin 64 GB (shared) | ~40 GB | ~4,800 |
+| A100 / H100, 80 GB | ~64 GB | ~7,600 |
+| 8×A100, 640 GB | ~560 GB | ~67,000 |
+
+Every one of these except the last sits below F-2's knee, so the contended regime is
+not a modelling choice — it is where edge hardware lives. Stating the axis this way
+also pre-answers "does this regime actually occur?"
+
+### Request rate must be an explicit axis — F-3's requirement
+
+F-3 found that retiming changes system-wide request rate as a side effect of holding
+request count fixed while stretching wall-clock. `match_concurrency` only partly
+controls this: it equalises *live* sessions, but a session inside a four-hour gap is
+live without competing for cache.
+
+**Make request rate a first-class axis here** rather than something inherited from
+trace construction. Until that is done, no E2 conclusion may be stated over
+"tool-call duration" as such.
 
 ## Deliverable
 

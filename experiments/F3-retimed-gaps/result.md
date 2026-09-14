@@ -258,8 +258,34 @@ involved: **this experiment contains no network model at all.**
 | `lab_mixed` | 69.88% | 75.88% | +6.0 |
 
 **The `lab_fast` anomaly was largely an artifact of our own construction.** In v1 it
-looked like the worst regime by a wide margin; most of that was human pauses being
-compressed to instrument speed plus uncontrolled crowding.
+looked like the worst regime by a wide margin.
+
+The sensitivity sweep lets us attribute that to each fix separately — threshold 0
+with concurrency matched isolates fix 1, and the change from there to 188.4 s
+isolates fix 2:
+
+| regime | v1 | + fix 1 (concurrency) | + fix 2 (human pauses) | **fix 1** | **fix 2** |
+|---|---|---|---|---|---|
+| coding | 80.13 | 79.19 | 79.19 | −0.94 | 0.00 |
+| `lab_fast` | 32.72 | 32.96 | **54.45** | +0.24 | **+21.49** |
+| `lab_mid` | 40.62 | 41.18 | 49.50 | +0.56 | +8.32 |
+| `lab_slow` | 43.18 | 43.62 | 48.68 | +0.44 | +5.06 |
+| `lab_mixed` | 69.88 | 73.54 | 75.88 | **+3.66** | +2.34 |
+
+**It is almost entirely fix 2.** Compressing human pauses to instrument speed was
+worth −21.5 points on `lab_fast` on its own; equalising concurrency was worth +0.24.
+An earlier draft of this document attributed the correction to "the two confounds"
+jointly, which overstated fix 1 — the decomposition says otherwise.
+
+Two things follow. First, the *semantic* question (which gaps are even tool calls?)
+mattered far more than the *statistical* one (how crowded is the cache?), which is an
+argument for prioritising the CacheWise-style semantic split over further concurrency
+control. Second, `lab_mixed` is the **only** regime where fix 1 dominated (+3.66 vs
++2.34) — and it is also the unexplained outlier. That is a lead worth following.
+
+Sanity check embedded in the table: the `coding` row is identical at both thresholds,
+which it must be, since the control regime is returned unmodified and the threshold
+cannot touch it.
 
 With the confounds removed, `lab_fast` (54.45%) > `lab_mid` (49.50%) > `lab_slow`
 (48.68%) decreases monotonically with gap length — which it did **not** do before.
