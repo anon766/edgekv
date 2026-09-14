@@ -1,7 +1,7 @@
 sessions=120  requests=17622  cap=20000 blocks (1.3M tokens)  seed=0
 
 === coding ===
-  span p50=1.40h p90=23.21h  wallclock=153.9h  live sessions mean=7.0 peak=76
+  span p50=1.40h p90=23.21h  wallclock=153.9h  live@req p50=42 p90=70 (wallclock-mean=7.0, misleading -- see retime.session_stats)
   hit rate 80.13%   recompute 0.332 Gtok
       bucket  requests  recompute Gtok  % recompute
         <10s     10069          0.1718        51.8%
@@ -13,7 +13,7 @@ sessions=120  requests=17622  cap=20000 blocks (1.3M tokens)  seed=0
   past a 5-min TTL: 9.6% of recompute
 
 === lab_fast ===
-  span p50=1.24h p90=4.55h  wallclock=45.1h  live sessions mean=6.1 peak=82
+  span p50=1.24h p90=4.55h  wallclock=45.1h  live@req p50=35 p90=74 (wallclock-mean=6.1, misleading -- see retime.session_stats)
   hit rate 32.72%   recompute 1.123 Gtok
       bucket  requests  recompute Gtok  % recompute
         <10s         4          0.0004         0.0%
@@ -24,3 +24,48 @@ sessions=120  requests=17622  cap=20000 blocks (1.3M tokens)  seed=0
          >1h         0          0.0000         0.0%
   past a 5-min TTL: 0.2% of recompute
 
+=== lab_mid ===
+  span p50=8.57h p90=32.34h  wallclock=330.8h  live@req p50=42 p90=114 (wallclock-mean=6.0, misleading -- see retime.session_stats)
+  hit rate 40.62%   recompute 0.992 Gtok
+      bucket  requests  recompute Gtok  % recompute
+        <10s         0          0.0000         0.0%
+      10-60s       250          0.0044         0.4%
+      1-5min      4526          0.2976        30.0%
+     5-30min      6787          0.5702        57.5%
+    30-60min       441          0.0418         4.2%
+         >1h        87          0.0080         0.8%
+  past a 5-min TTL: 62.5% of recompute
+
+=== lab_slow ===
+  span p50=99.27h p90=371.06h  wallclock=3819.0h  live@req p50=45 p90=119 (wallclock-mean=6.0, misleading -- see retime.session_stats)
+  hit rate 43.18%   recompute 0.949 Gtok
+      bucket  requests  recompute Gtok  % recompute
+        <10s         0          0.0000         0.0%
+      10-60s         0          0.0000         0.0%
+      1-5min        38          0.0003         0.0%
+     5-30min      2274          0.0981        10.3%
+    30-60min      3022          0.2174        22.9%
+         >1h      6757          0.5650        59.6%
+  past a 5-min TTL: 92.8% of recompute
+
+=== lab_mixed ===
+  span p50=13.73h p90=51.92h  wallclock=511.7h  live@req p50=51 p90=108 (wallclock-mean=6.1, misleading -- see retime.session_stats)
+  hit rate 69.88%   recompute 0.503 Gtok
+      bucket  requests  recompute Gtok  % recompute
+        <10s         0          0.0000         0.0%
+      10-60s      3458          0.0306         6.1%
+      1-5min      4837          0.1373        27.3%
+     5-30min      2593          0.1791        35.6%
+    30-60min       494          0.0436         8.7%
+         >1h       709          0.0635        12.6%
+  past a 5-min TTL: 56.9% of recompute
+
+=== P2 TEST: does recompute mass move out of the short buckets? ===
+      regime     <10s      >1h    >5min     hit%  live@req p50
+      coding    51.8%     2.9%     9.6%   80.13%            42
+    lab_fast     0.0%     0.0%     0.2%   32.72%            35
+     lab_mid     0.0%     0.8%    62.5%   40.62%            42
+    lab_slow     0.0%    59.6%    92.8%   43.18%            45
+   lab_mixed     0.0%    12.6%    56.9%   69.88%            51
+
+wrote experiments/F3-retimed-gaps/gaps_cap20000.json

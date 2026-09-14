@@ -1,0 +1,153 @@
+{
+  "sessions": 120,
+  "window_s": 7200.0,
+  "block_size": 64,
+  "n_requests": 17622,
+  "distinct_blocks": 1036657,
+  "mrc": [
+    {
+      "cap_blocks": 1000,
+      "cap_tokens": 64000,
+      "hit_rate": 0.20522972169420406,
+      "evictions": 9043937,
+      "blocked": 10695,
+      "sec": 26.3
+    },
+    {
+      "cap_blocks": 2000,
+      "cap_tokens": 128000,
+      "hit_rate": 0.333062286706491,
+      "evictions": 13177814,
+      "blocked": 4935,
+      "sec": 51.0
+    },
+    {
+      "cap_blocks": 4000,
+      "cap_tokens": 256000,
+      "hit_rate": 0.46576054431426456,
+      "evictions": 13934426,
+      "blocked": 0,
+      "sec": 59.4
+    },
+    {
+      "cap_blocks": 6000,
+      "cap_tokens": 384000,
+      "hit_rate": 0.5487928389417307,
+      "evictions": 11766095,
+      "blocked": 0,
+      "sec": 53.5
+    },
+    {
+      "cap_blocks": 8000,
+      "cap_tokens": 512000,
+      "hit_rate": 0.607517023044112,
+      "evictions": 10231968,
+      "blocked": 0,
+      "sec": 48.8
+    },
+    {
+      "cap_blocks": 12000,
+      "cap_tokens": 768000,
+      "hit_rate": 0.6916285342455116,
+      "evictions": 8033480,
+      "blocked": 0,
+      "sec": 39.2
+    },
+    {
+      "cap_blocks": 16000,
+      "cap_tokens": 1024000,
+      "hit_rate": 0.7558598773134242,
+      "evictions": 6353670,
+      "blocked": 0,
+      "sec": 33.5
+    },
+    {
+      "cap_blocks": 20000,
+      "cap_tokens": 1280000,
+      "hit_rate": 0.80129157199199,
+      "evictions": 5164347,
+      "blocked": 0,
+      "sec": 28.8
+    },
+    {
+      "cap_blocks": 30000,
+      "cap_tokens": 1920000,
+      "hit_rate": 0.8721565880121679,
+      "evictions": 3305463,
+      "blocked": 0,
+      "sec": 21.8
+    },
+    {
+      "cap_blocks": 50000,
+      "cap_tokens": 3200000,
+      "hit_rate": 0.922786743631388,
+      "evictions": 1964511,
+      "blocked": 0,
+      "sec": 15.2
+    },
+    {
+      "cap_blocks": 80000,
+      "cap_tokens": 5120000,
+      "hit_rate": 0.9435938873958221,
+      "evictions": 1391648,
+      "blocked": 0,
+      "sec": 11.6
+    }
+  ],
+  "knee": [
+    {
+      "from": 1000,
+      "to": 2000,
+      "d_hit_per_doubling": 0.12783256501228696
+    },
+    {
+      "from": 2000,
+      "to": 4000,
+      "d_hit_per_doubling": 0.13269825760777354
+    },
+    {
+      "from": 4000,
+      "to": 6000,
+      "d_hit_per_doubling": 0.1419446452124741
+    },
+    {
+      "from": 6000,
+      "to": 8000,
+      "d_hit_per_doubling": 0.14149127296790928
+    },
+    {
+      "from": 8000,
+      "to": 12000,
+      "d_hit_per_doubling": 0.14378957813142695
+    },
+    {
+      "from": 12000,
+      "to": 16000,
+      "d_hit_per_doubling": 0.15476033654674323
+    },
+    {
+      "from": 16000,
+      "to": 20000,
+      "d_hit_per_doubling": 0.14112373352956856
+    },
+    {
+      "from": 20000,
+      "to": 30000,
+      "d_hit_per_doubling": 0.12114454504829589
+    },
+    {
+      "from": 30000,
+      "to": 50000,
+      "d_hit_per_doubling": 0.06870084033773986
+    },
+    {
+      "from": 50000,
+      "to": 80000,
+      "d_hit_per_doubling": 0.03068574823340848
+    }
+  ],
+  "kv_bytes_per_token": {
+    "llama-3.1-8b (GQA, fp16)": 131072,
+    "qwen2.5-7b (GQA, fp16)": 57344
+  }
+}

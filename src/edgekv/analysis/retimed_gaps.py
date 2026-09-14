@@ -95,7 +95,8 @@ def main() -> None:
         print(f"=== {regime} ===")
         print(f"  span p50={st['span_p50_h']:.2f}h p90={st['span_p90_h']:.2f}h  "
               f"wallclock={st['wallclock_h']:.1f}h  "
-              f"live sessions mean={st['mean_live_sessions']:.1f} peak={st['peak_live_sessions']}")
+              f"live@req p50={st['req_weighted_live_p50']} p90={st['req_weighted_live_p90']} "
+              f"(wallclock-mean={st['mean_live_sessions']:.1f}, misleading -- see retime.session_stats)")
         print(f"  hit rate {100*r['hit_rate']:.2f}%   "
               f"recompute {r['total_recompute_tok']/1e9:.3f} Gtok")
         print(f"  {'bucket':>10}{'requests':>10}{'recompute Gtok':>16}{'% recompute':>13}")
@@ -106,12 +107,12 @@ def main() -> None:
 
     # The headline comparison: does the mass actually move?
     print("=== P2 TEST: does recompute mass move out of the short buckets? ===")
-    print(f"{'regime':>12}{'<10s':>9}{'>1h':>9}{'>5min':>9}{'hit%':>9}{'live sess':>11}")
+    print(f"{'regime':>12}{'<10s':>9}{'>1h':>9}{'>5min':>9}{'hit%':>9}{'live@req p50':>14}")
     for regime, r in results.items():
         short = next(b["pct"] for b in r["buckets"] if b["name"] == "<10s")
         long_ = next(b["pct"] for b in r["buckets"] if b["name"] == ">1h")
         print(f"{regime:>12}{short:>8.1f}%{long_:>8.1f}%{r['pct_past_5min_ttl']:>8.1f}%"
-              f"{100*r['hit_rate']:>8.2f}%{r['session_stats']['mean_live_sessions']:>11.1f}")
+              f"{100*r['hit_rate']:>8.2f}%{r['session_stats']['req_weighted_live_p50']:>14}")
 
     if a.json_out:
         with open(a.json_out, "w") as f:

@@ -99,3 +99,77 @@ at 0.9 µs/op — DRAM speed under an NVMe label, with `o_direct: true` and no e
 Plausible-looking and wrong. `nvme_bench` now refuses tmpfs/ramfs unless
 `--allow-ram-fs` is passed, and records `fstype` and `device_backed` in its output.
 Worth internalizing: nothing about that first result looked wrong.
+
+## 2026-09-14 — dax — F-2 working set — MEASURED; knee at ~30k blocks (120 sessions)
+
+```
+config:  experiments/F2-working-set/  (mrc.txt, mrc.json)
+ran on:  daxarch, LRU-leaf only, policy-independent, pre-freeze (permitted)
+```
+
+**result:** Footprint 1,036,657 distinct blocks (66.3M tok). MRC near-linear in
+log-capacity at +12-15 pt/doubling from 1k to 30k blocks; knee at ~30k
+(30k->50k = +6.87, 50k->80k = +3.07).
+
+**verdict:** PASS. E2's capacity axis belongs in 1k-30k blocks at this session count.
+
+**notes:** The byte conversion is the finding. At 128 KB/token for Llama-3.1-8B,
+8,000 blocks = 67 GB. A100 (80 GB - weights) ~= 7,600 blocks ~= 60% hit; Jetson Orin
+8 GB ~= 500 blocks ~= <20%. **Every realistic device sits in the steep region** --
+the contended regime is not a modelling choice, it is where edge hardware lives.
+State the axis in real device capacities, not round numbers.
+
+Caveat with teeth: at 40 sessions the knee was ~20k; at 120 it is ~30k. "Contended"
+is a RATIO. An edge node has fewer concurrent sessions but far less memory, and which
+dominates is an E2 question. Session count must therefore be an E2 axis, not a fixed
+convenience -- the capacity axis is specified as (capacity, n_sessions) pairs.
+
+## 2026-09-14 — dax — F-3 retimed gaps — P2 mass-movement SUPPORTED; two confounds found
+
+```
+config:  experiments/F3-retimed-gaps/  (gaps_cap20000.txt/.json), cap 20000, seed 0
+ran on:  daxarch, LRU-leaf only, policy-independent, pre-freeze (permitted)
+control: `coding` row reproduces upstream's published table exactly at cap 40000
+```
+
+**result:** Recompute mass moves completely out of the short buckets.
+`<10s` goes 51.8% -> 0.0% in every lab regime. Past a 5-minute TTL: 9.6% (coding) ->
+62.5% (lab_mid), 92.8% (lab_slow), 56.9% (lab_mixed).
+
+**The quotable one:** upstream showed a 5-min TTL NEVER fires under capacity pressure
+(byte-identical to LRU). At lab timescales that same TTL governs 62-93% of all
+recompute. CacheTTL's core mechanism goes from provably irrelevant to dominant purely
+by moving the tool-call timescale.
+
+**verdict:** P2 mass-movement SUPPORTED -- F2 does not apply, this is not a
+bandwidth-only story. P2 as a HIT-RATE claim: NOT established.
+
+**notes / two problems found, both cheap to fix now and expensive later:**
+
+1. Hit rate is NON-MONOTONIC in gap length: lab_fast (30s-2min) is worst at 32.7%,
+   lab_slow (20min-4h) better at 43.2%. Concurrency does not explain it -- corrected
+   request-weighted concurrency moves only 35->51 and is anti-correlated with hit
+   rate. Leading explanation is interfering requests per gap (gap x request_rate),
+   which is near-monotonic across regimes (coding 0.07, lab_mixed 2.87, lab_slow
+   4.61, lab_fast 6.52, lab_mid 8.88) but inverts for lab_fast/lab_mid, so it is not
+   the whole story.
+
+2. **The request rate is an artifact of our design, not physics.** We hold request
+   COUNT fixed and stretch wall-clock, so req/h falls mechanically as gaps grow
+   (391/h lab_fast -> 4.6/h lab_slow). A real lab's request rate is set by its
+   instruments. Any F-5 threshold stated over "tool-call duration" would therefore be
+   partly a prediction about our own trace construction. MUST be resolved before
+   F-5: make request rate an explicit E2 axis and report both.
+
+3. Human pauses are currently retimed as if they were tool calls (a 5.7-day human
+   gap becomes 30-120s under lab_fast). This erases the idle structure A2 is about
+   and is the likely cause of lab_fast's anomaly. CacheWise's
+   tool_duration_prediction/insert_human_pauses.py exists for exactly this reason --
+   read it, then classify gaps as tool vs human and retime only the tool ones.
+
+**METRIC DEFECT, found and fixed in the same session:** session_stats() originally
+reported `mean_live_sessions` averaged over wall-clock, which gave 6.0 for lab_slow
+while peak was 120 -- the mean was dominated by a 3819-hour tail with one straggler
+session alive alone. Replaced by request-weighted concurrency (live@req p50/p90),
+which is what the cache actually experiences. The broken field is retained and
+labelled rather than deleted, so the defect stays visible.

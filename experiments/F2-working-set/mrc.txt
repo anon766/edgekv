@@ -5,3 +5,38 @@ distinct blocks (infinite-cache footprint) = 1,036,657 = 66.3M tokens
   cap=    2000     0.1M tok  hit= 33.31%  evict= 13177814   51.0s
   cap=    4000     0.3M tok  hit= 46.58%  evict= 13934426   59.4s
   cap=    6000     0.4M tok  hit= 54.88%  evict= 11766095   53.5s
+  cap=    8000     0.5M tok  hit= 60.75%  evict= 10231968   48.8s
+  cap=   12000     0.8M tok  hit= 69.16%  evict=  8033480   39.2s
+  cap=   16000     1.0M tok  hit= 75.59%  evict=  6353670   33.5s
+  cap=   20000     1.3M tok  hit= 80.13%  evict=  5164347   28.8s
+  cap=   30000     1.9M tok  hit= 87.22%  evict=  3305463   21.8s
+  cap=   50000     3.2M tok  hit= 92.28%  evict=  1964511   15.2s
+  cap=   80000     5.1M tok  hit= 94.36%  evict=  1391648   11.6s
+
+    from ->       to   d(hit)/doubling
+    1000 ->     2000   +12.78 pt
+    2000 ->     4000   +13.27 pt
+    4000 ->     6000   +14.19 pt
+    6000 ->     8000   +14.15 pt
+    8000 ->    12000   +14.38 pt
+   12000 ->    16000   +15.48 pt
+   16000 ->    20000   +14.11 pt
+   20000 ->    30000   +12.11 pt
+   30000 ->    50000    +6.87 pt
+   50000 ->    80000    +3.07 pt
+
+capacity in bytes (KV geometry config-derived, not yet measured):
+  llama-3.1-8b (GQA, fp16)
+        1000 blocks =     8.4 GB -> hit 20.52%
+        2000 blocks =    16.8 GB -> hit 33.31%
+        4000 blocks =    33.6 GB -> hit 46.58%
+        6000 blocks =    50.3 GB -> hit 54.88%
+        8000 blocks =    67.1 GB -> hit 60.75%
+       12000 blocks =   100.7 GB -> hit 69.16%
+       16000 blocks =   134.2 GB -> hit 75.59%
+       20000 blocks =   167.8 GB -> hit 80.13%
+       30000 blocks =   251.7 GB -> hit 87.22%
+       50000 blocks =   419.4 GB -> hit 92.28%
+       80000 blocks =   671.1 GB -> hit 94.36%
+
+wrote experiments/F2-working-set/mrc.json

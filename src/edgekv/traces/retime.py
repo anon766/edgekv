@@ -152,7 +152,18 @@ def retime_events(events, regime: str, seed: int = 0, keep_session_starts: bool 
 
 
 def session_stats(events) -> dict:
-    """Concurrency and span diagnostics, so retiming's effect is measured not assumed."""
+    """Concurrency and span diagnostics, so retiming's effect is measured not assumed.
+
+    KNOWN DEFECT (found 2026-09-14, fix before F-5 uses these numbers):
+    `mean_live_sessions` is averaged over WALL-CLOCK, which a single straggler session
+    dominates. Under lab_slow it reports 6.0 while `peak_live_sessions` is 120 and the
+    wallclock is 3819 h -- almost all of that span has one session alive alone, and the
+    mean says nothing about pressure during the part of the trace where the work is.
+
+    Use `req_weighted_live` instead: concurrency sampled at each request, which is
+    what the cache actually experiences. `mean_live_sessions` is kept only so the
+    defect is visible rather than silently corrected away.
+    """
     by_session: dict = {}
     for (t, si, _c, _i, api) in events:
         lo, hi = by_session.get(si, (t, t))
@@ -178,8 +189,25 @@ def session_stats(events) -> dict:
     def pct(xs, q):
         return xs[min(len(xs) - 1, int(q * len(xs)))] if xs else 0.0
 
+    # Request-weighted concurrency: how many sessions were live at each request.
+    # This is what the cache experiences; the wall-clock mean above is not.
+    bounds = sorted(by_session.values())
+    starts = sorted(lo for lo, _ in by_session.values())
+    ends = sorted(hi for _, hi in by_session.values())
+    import bisect
+    live_at_req = []
+    for (t, _si, _c, _i, _a) in events:
+        live_at_req.append(bisect.bisect_right(starts, t) - bisect.bisect_right(ends, t))
+    live_at_req.sort()
+
+    def _pct(xs, q):
+        return xs[min(len(xs) - 1, int(q * len(xs)))] if xs else 0
+
     return {
         "n_sessions": len(by_session),
+        "req_weighted_live_p50": _pct(live_at_req, 0.5),
+        "req_weighted_live_p90": _pct(live_at_req, 0.9),
+        "req_weighted_live_mean": sum(live_at_req) / max(1, len(live_at_req)),
         "span_p50_h": pct(spans, 0.5) / 3600.0,
         "span_p90_h": pct(spans, 0.9) / 3600.0,
         "span_max_h": (spans[-1] if spans else 0) / 3600.0,
