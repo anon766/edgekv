@@ -21,7 +21,8 @@ import collections
 import json
 
 from ..traces.agentx_bridge import load_events, upstream_cache
-from ..traces.retime import retime_events, session_stats
+from ..traces.retime import (HUMAN_PAUSE_THRESHOLD_S, match_concurrency,
+                             retime_events, session_stats)
 
 BUCKETS = [(0, 10, "<10s"), (10, 60, "10-60s"), (60, 300, "1-5min"),
            (300, 1800, "5-30min"), (1800, 3600, "30-60min"), (3600, 1e18, ">1h")]
@@ -77,19 +78,35 @@ def main() -> None:
     ap.add_argument("--window", type=float, default=7200.0)
     ap.add_argument("--seed", type=int, default=0)
     ap.add_argument("--regimes", default=",".join(REGIMES))
+    ap.add_argument("--human-pause-threshold", type=float, default=HUMAN_PAUSE_THRESHOLD_S,
+                    help="gaps longer than this are human pauses, left un-retimed. "
+                         "0 disables the split (retime every gap -- the pre-fix behaviour)")
+    ap.add_argument("--match-concurrency", type=float, default=None, metavar="LIVE",
+                    help="repack session arrivals so request-weighted concurrency equals "
+                         "LIVE in every regime, removing the request-rate confound")
     ap.add_argument("--json-out", default=None)
     a = ap.parse_args()
 
     base, bs = load_events(a.sessions, a.window)
+    thr = a.human_pause_threshold if a.human_pause_threshold > 0 else None
     print(f"sessions={a.sessions}  requests={len(base)}  cap={a.cap} blocks "
-          f"({a.cap*bs/1e6:.1f}M tokens)  seed={a.seed}\n")
+          f"({a.cap*bs/1e6:.1f}M tokens)  seed={a.seed}")
+    print(f"human-pause threshold: "
+          f"{'DISABLED (every gap retimed)' if thr is None else f'{thr:.0f}s (longer gaps left as collected)'}")
+    print(f"concurrency: "
+          f"{'as produced by retiming (CONFOUNDED with request rate)' if a.match_concurrency is None else f'matched to live@req p50 = {a.match_concurrency:.0f}'}\n")
 
     results = {}
     for regime in a.regimes.split(","):
-        ev = retime_events(base, regime, seed=a.seed)
+        ev = retime_events(base, regime, seed=a.seed, human_pause_threshold_s=thr)
+        window = None
+        if a.match_concurrency is not None:
+            ev, window, _live = match_concurrency(ev, a.match_concurrency, seed=a.seed)
         st = session_stats(ev)
+        st["arrival_window_s"] = window
         r = attribute(ev, bs, a.cap)
         r["session_stats"] = st
+        r["n_requests"] = len(ev)
         results[regime] = r
 
         print(f"=== {regime} ===")
@@ -118,6 +135,8 @@ def main() -> None:
         with open(a.json_out, "w") as f:
             json.dump({"sessions": a.sessions, "cap_blocks": a.cap,
                        "window_s": a.window, "seed": a.seed,
+                       "human_pause_threshold_s": thr,
+                       "match_concurrency": a.match_concurrency,
                        "block_size": bs, "results": results}, f, indent=2)
         print(f"\nwrote {a.json_out}")
 

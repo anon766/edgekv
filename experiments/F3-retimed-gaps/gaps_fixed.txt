@@ -1,0 +1,16 @@
+sessions=120  requests=17622  cap=20000 blocks (1.3M tokens)  seed=0
+human-pause threshold: 50s (longer gaps left as collected)
+concurrency: matched to live@req p50 = 42
+
+=== coding ===
+  span p50=1.40h p90=23.21h  wallclock=153.8h  live@req p50=42 p90=73 (wallclock-mean=7.0, misleading -- see retime.session_stats)
+  hit rate 79.19%   recompute 0.348 Gtok
+      bucket  requests  recompute Gtok  % recompute
+        <10s     10069          0.1842        53.0%
+      10-60s       912          0.0280         8.0%
+      1-5min       701          0.0501        14.4%
+     5-30min       236          0.0170         4.9%
+    30-60min        50          0.0048         1.4%
+         >1h       123          0.0096         2.8%
+  past a 5-min TTL: 9.0% of recompute
+

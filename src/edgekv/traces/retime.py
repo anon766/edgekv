@@ -74,6 +74,32 @@ REGIMES: dict[str, Regime] = {
 # be an easier target than reality and could manufacture our own result.
 MIXED_WEIGHTS = {"lab_fast": 0.55, "lab_mid": 0.35, "lab_slow": 0.10}
 
+# --- tool gaps vs human pauses -----------------------------------------------
+# Not every gap between requests is a tool call. Some are a person reading the
+# output and deciding what to say next; the longest observed in AgentX is 5.7 days.
+# Retiming those as if they were tool calls would compress human idle time down to
+# seconds, erasing exactly the idle structure assumption A2 is about.
+#
+# CacheWise solves this SEMANTICALLY: a gap is a human pause if the preceding LLM
+# call made no tool call (third_party/cachewise-coding-traces/tool_duration_
+# prediction/shared/human_pauses.py). AgentX's released fields are only
+# (t, model, in, out, hash_ids, api_time, type, ttft) -- no tool metadata -- so that
+# rule cannot be applied here and we fall back to a duration threshold.
+#
+# CHOOSING THE THRESHOLD, honestly: the AgentX gap distribution is NOT cleanly
+# bimodal. It has one dominant mode near 2 s decaying into a long tail, a shallow
+# local minimum around 50 s, and an unexplained spike near 200 s. So the default
+# below is the antimode of a shallow valley, which makes it a MODELLING CHOICE, not
+# a discovered boundary. Treat any conclusion that moves when you move this
+# threshold as unsupported -- edgekv.analysis.retimed_gaps has a sensitivity sweep
+# for exactly that reason.
+#
+# To do this properly: TraceLab records real per-tool latencies with an explicit
+# effective-latency rule (artifacts/tool_calls/tool_latency_distribution). Once that
+# dataset is downloaded, set the threshold from a high percentile of measured tool
+# latency instead of from this histogram.
+HUMAN_PAUSE_THRESHOLD_S = 50.0
+
 
 def retime(duration_s: float, regime: str, rng: random.Random) -> float:
     """Map one as-collected tool-call duration onto `regime`.
@@ -94,7 +120,64 @@ def retime(duration_s: float, regime: str, rng: random.Random) -> float:
     return REGIMES[regime].sample(rng)
 
 
-def retime_events(events, regime: str, seed: int = 0, keep_session_starts: bool = True):
+def rescale_arrivals(events, window_s: float, seed: int = 0):
+    """Re-lay session start times uniformly over `window_s`, preserving each session's
+    internal timing exactly.
+
+    Concurrency is what a cache actually competes over, and it is a function of how
+    tightly sessions are packed. Making the packing adjustable lets us compare
+    regimes at MATCHED concurrency instead of at whatever concurrency retiming
+    happened to produce -- see match_concurrency().
+    """
+    by_session: dict = {}
+    for ev in events:
+        by_session.setdefault(ev[1], []).append(ev)
+
+    rng = random.Random(seed)
+    out = []
+    for si in sorted(by_session):
+        evs = sorted(by_session[si], key=lambda e: e[0])
+        t0 = evs[0][0]
+        shift = rng.uniform(0.0, window_s) - t0
+        out.extend((t + shift, sid, chain, intok, api) for (t, sid, chain, intok, api) in evs)
+    out.sort(key=lambda e: e[0])
+    return out
+
+
+def match_concurrency(events, target_live: float, seed: int = 0,
+                      lo: float = 1.0, hi: float = 1e9, iters: int = 40):
+    """Find the arrival window giving request-weighted concurrency ~= `target_live`.
+
+    WHY THIS EXISTS (F-3 fix 1). Retiming stretches session lifetimes while the
+    request COUNT stays fixed, so system-wide request rate falls mechanically as gaps
+    grow -- 391/h at lab_fast down to 4.6/h at lab_slow. That is an artifact of how we
+    built the trace, not physics: a real laboratory's request rate is set by how many
+    instruments it has. Comparing regimes without controlling it confounds gap length
+    (what we mean to vary) with request rate (which we changed by accident).
+
+    Packing sessions more tightly raises concurrency monotonically, so a binary search
+    on the arrival window matches it across regimes. Cheap: session_stats needs no
+    cache replay.
+
+    -> (events_at_matched_concurrency, window_s, achieved_live)
+    """
+    best = None
+    for _ in range(iters):
+        mid = (lo + hi) / 2
+        ev = rescale_arrivals(events, mid, seed)
+        live = session_stats(ev)["req_weighted_live_p50"]
+        best = (ev, mid, live)
+        if live > target_live:      # too crowded -> spread further
+            lo = mid
+        elif live < target_live:    # too sparse -> pack tighter
+            hi = mid
+        else:
+            break
+    return best
+
+
+def retime_events(events, regime: str, seed: int = 0, keep_session_starts: bool = True,
+                  human_pause_threshold_s: float | None = HUMAN_PAUSE_THRESHOLD_S):
     """Retime upstream-format events `(t, session_id, chain, in_tokens, api)`.
 
     Rebuilds each session's timeline:
@@ -109,6 +192,11 @@ def retime_events(events, regime: str, seed: int = 0, keep_session_starts: bool 
     later request in that session back by the same amount. For an autolab this is
     clearly right -- a synthesis step does not let the agent run ahead. It is
     recorded in docs/03-workloads.md as an assumption, not buried here.
+
+    `human_pause_threshold_s` splits gaps into tool calls (retimed) and human pauses
+    (left exactly as collected). Pass None to retime every gap -- the pre-fix
+    behaviour, kept only so the two can be compared. See HUMAN_PAUSE_THRESHOLD_S for
+    why the default is a modelling choice rather than a measured boundary.
 
     `keep_session_starts=True` holds each session's arrival fixed, so the session
     arrival RATE is unchanged and only session LIFETIME grows. By Little's law
@@ -140,9 +228,17 @@ def retime_events(events, regime: str, seed: int = 0, keep_session_starts: bool 
                 t_new = t
             else:
                 gap = t - (t_prev + api_prev)
-                # Clamp: overlapping/concurrent sub-requests can make this negative.
-                # Those are not tool calls, so pass them through untouched.
-                gap_new = retime(gap, regime, rng) if gap > 0 else gap
+                if gap <= 0:
+                    # Overlapping/concurrent sub-requests. Not a tool call; leave it.
+                    gap_new = gap
+                elif (human_pause_threshold_s is not None
+                      and gap > human_pause_threshold_s):
+                    # A human pause, not an instrument. A lab agent still waits on
+                    # people; compressing these would erase the idle structure A2 is
+                    # about and would be the opposite of conservative.
+                    gap_new = gap
+                else:
+                    gap_new = retime(gap, regime, rng)
                 t_new = t_new_prev + api_prev + gap_new
             out.append((t_new, sid, chain, intok, api))
             t_prev, api_prev, t_new_prev = t, api, t_new
