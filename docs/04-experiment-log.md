@@ -293,3 +293,28 @@ LIVE sessions and a session inside a multi-day pause is live without competing.
 
 **also:** the sweep is what caught the v2/v3 mislabelling (see the previous entry).
 Running one configuration would not have.
+
+## 2026-09-14 — dax — F-4 blocked: PACE unreachable off-campus; link_bench.sh fixed
+
+**result:** F-4 cannot run from a home network. Verified: `github.com:22` OPEN,
+`login-ice.pace.gatech.edu:22` and `login-phoenix.pace.gatech.edu:22` both
+BLOCKED, no VPN interface present. ICMP to PACE is blocked entirely (3/3 packets
+lost), so `ping`-based RTT is useless there. GT VPN (GlobalProtect) required.
+
+**two script bugs found before anyone wasted cluster time on them:**
+1. `scripts/remote/link_bench.sh` depended on `/usr/bin/time`, which is **not
+   installed on Arch by default**. The script would have died on its first timing
+   call. Replaced with bash `date +%s%N`.
+2. RTT was measured with `ping`. PACE blocks ICMP, so it would have silently fallen
+   back to timing SSH handshakes -- which includes crypto negotiation and badly
+   overestimates. Replaced with a TCP handshake to port 22 (~1 RTT, no extra tools).
+
+Also added a preflight that fails fast with the VPN instructions instead of hanging,
+and an `over_vpn` field in the emitted profile, since a tunnelled measurement includes
+tunnel overhead and must not be cited as a bare network path.
+
+**verdict:** BLOCKED on VPN, not on the script. Runbook in
+`experiments/E1-calibration/README.md`.
+
+**note:** neither bug would have appeared in review -- both needed the script to
+actually be run. Worth remembering for the remote benchmarks P2 has yet to write.

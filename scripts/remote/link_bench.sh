@@ -1,53 +1,90 @@
 #!/usr/bin/env bash
-# F-4: measure a real edge<->server link and emit a link_profiles.yaml entry.
+# F-4: measure a real edge<->server link and emit a calibration/link_profiles.yaml entry.
 #
 #   ./scripts/remote/link_bench.sh <ssh-host> <profile-name> [size-MB]
-#   ./scripts/remote/link_bench.sh dax@login-ice.pace.gatech.edu campus_wan 256
+#   ./scripts/remote/link_bench.sh dax@login-ice.pace.gatech.edu campus_wan_ice 256
 #
-# WHY NOT PLAIN iperf3: university clusters firewall inbound connections, so an
-# iperf3 server on PACE is usually unreachable and an iperf3 server on a NAT'd laptop
-# is unreachable from PACE. SSH is the one channel that reliably works in both
-# directions, so we measure through it and declare the caveat rather than reporting a
-# number we could not actually obtain.
+# WHY NOT iperf3: university clusters firewall inbound connections, so an iperf3
+# server on PACE is unreachable from a laptop and one on a NAT'd laptop is
+# unreachable from PACE. SSH is the channel that works in both directions, so we
+# measure through it and declare the caveat rather than reporting a number we could
+# not actually obtain.
 #
-# CAVEAT, recorded in the output: SSH throughput is bounded by cipher CPU cost as well
-# as by the network. Use a fast AEAD cipher (done below) and treat the result as a
-# LOWER BOUND on link bandwidth. For KV transfer that is arguably the more honest
-# number -- a real deployment would encrypt too -- but do not call it line rate.
+# CAVEAT, recorded in the output: SSH throughput is bounded by cipher CPU as well as
+# by the network. A fast AEAD cipher is selected below, and the result is a LOWER
+# BOUND on link bandwidth. For KV transfer that is arguably the more honest number --
+# a real deployment would encrypt too -- but it is not line rate.
+#
+# PORTABILITY NOTES (both found the hard way on this project's own laptop):
+#   * /usr/bin/time is NOT installed on Arch by default. We time with bash + date.
+#   * ICMP to PACE is blocked, so `ping` reports 100% loss. RTT is measured with a
+#     TCP handshake to the SSH port instead, which is ~1 RTT and needs no extra tools.
 set -euo pipefail
 
 HOST="${1:?usage: link_bench.sh <ssh-host> <profile-name> [size-MB]}"
-NAME="${2:?profile name, e.g. campus_wan}"
+NAME="${2:?profile name, e.g. campus_wan_ice}"
 MB="${3:-256}"
-CIPHER="aes128-gcm@openssh.com"    # AES-NI accelerated; minimizes the crypto bottleneck
-
-echo "==> RTT to $HOST"
+CIPHER="aes128-gcm@openssh.com"   # AES-NI accelerated
 HOSTNAME_ONLY="${HOST#*@}"
-PING=$(ping -c 20 -i 0.2 -q "$HOSTNAME_ONLY" 2>/dev/null | tail -1) || PING=""
-if [ -n "$PING" ]; then
-    RTT_MS=$(echo "$PING" | awk -F'/' '{print $5}')
-    RTT_SRC="ping (20 packets, min/avg/max/mdev = $(echo "$PING" | awk -F'= ' '{print $2}'))"
-else
-    echo "    ICMP blocked; timing an SSH round trip instead"
-    T0=$(date +%s.%N)
-    for _ in $(seq 5); do ssh -o BatchMode=yes "$HOST" true; done
-    T1=$(date +%s.%N)
-    RTT_MS=$(echo "($T1 - $T0) / 5 * 1000" | bc -l)
-    RTT_SRC="5x SSH connection setup / 5 -- INCLUDES handshake, so an OVERESTIMATE"
+PORT=22
+
+die() { echo "ERROR: $*" >&2; exit 1; }
+now_ns() { date +%s%N; }
+
+# --- preflight: fail fast and usefully -------------------------------------
+echo "==> preflight"
+if ! timeout 5 bash -c "exec 3<>/dev/tcp/$HOSTNAME_ONLY/$PORT" 2>/dev/null; then
+    cat >&2 <<MSG
+ERROR: cannot reach $HOSTNAME_ONLY:$PORT
+
+  Georgia Tech PACE (both Phoenix and ICE) is not reachable from off campus
+  without the GT VPN. Connect GlobalProtect (vpn.gatech.edu) and retry.
+
+  Check with:
+    ip -br addr | grep -E 'tun|gpd'                       # a VPN interface should appear
+    timeout 5 bash -c 'exec 3<>/dev/tcp/$HOSTNAME_ONLY/22' && echo reachable
+
+  NOTE FOR THE WRITE-UP: if you measure over the VPN, the number includes tunnel
+  overhead. Record that in the profile -- it is arguably more representative of a
+  real lab-to-cluster link, but it must not be labelled as a bare network path.
+MSG
+    exit 1
 fi
+ssh -o BatchMode=yes -o ConnectTimeout=10 "$HOST" true 2>/dev/null \
+    || die "SSH to $HOST failed with BatchMode (needs working key auth, no password prompt)"
+echo "    reachable, key auth OK"
+
+# --- RTT: TCP handshake, since ICMP is commonly blocked ---------------------
+echo "==> RTT (TCP handshake to :$PORT, 9 samples)"
+samples=()
+for _ in $(seq 9); do
+    t0=$(now_ns)
+    timeout 5 bash -c "exec 3<>/dev/tcp/$HOSTNAME_ONLY/$PORT" 2>/dev/null || continue
+    t1=$(now_ns)
+    samples+=( $(( (t1 - t0) / 1000 )) )   # microseconds
+done
+[ "${#samples[@]}" -gt 0 ] || die "no successful TCP connects"
+RTT_MS=$(printf '%s\n' "${samples[@]}" | sort -n | awk '{a[NR]=$1} END{printf "%.3f", a[int(NR/2)+1]/1000}')
+RTT_SRC="median of ${#samples[@]} TCP handshakes to :$PORT (ICMP is blocked on PACE)"
 echo "    RTT ~= ${RTT_MS} ms"
 
+# --- throughput ------------------------------------------------------------
 echo "==> downstream (server -> edge), ${MB} MB"
-DOWN=$( { /usr/bin/time -f %e ssh -c "$CIPHER" -o BatchMode=yes "$HOST" \
-          "dd if=/dev/zero bs=1M count=$MB 2>/dev/null" > /dev/null ; } 2>&1 )
-DOWN_BPS=$(echo "$MB * 1048576 * 8 / $DOWN" | bc -l)
-echo "    ${DOWN}s  ->  $(echo "$DOWN_BPS/1e6" | bc -l | cut -c1-6) Mb/s"
+t0=$(now_ns)
+ssh -c "$CIPHER" -o BatchMode=yes "$HOST" "dd if=/dev/zero bs=1M count=$MB 2>/dev/null" > /dev/null
+t1=$(now_ns)
+DOWN_BPS=$(awk -v mb="$MB" -v ns="$((t1-t0))" 'BEGIN{printf "%.6g", mb*1048576*8/(ns/1e9)}')
+echo "    $(awk -v b="$DOWN_BPS" 'BEGIN{printf "%.1f", b/1e6}') Mb/s"
 
 echo "==> upstream (edge -> server), ${MB} MB"
-UP=$( { /usr/bin/time -f %e sh -c \
-        "dd if=/dev/zero bs=1M count=$MB 2>/dev/null | ssh -c '$CIPHER' -o BatchMode=yes '$HOST' 'cat > /dev/null'" ; } 2>&1 )
-UP_BPS=$(echo "$MB * 1048576 * 8 / $UP" | bc -l)
-echo "    ${UP}s  ->  $(echo "$UP_BPS/1e6" | bc -l | cut -c1-6) Mb/s"
+t0=$(now_ns)
+dd if=/dev/zero bs=1M count="$MB" 2>/dev/null | ssh -c "$CIPHER" -o BatchMode=yes "$HOST" "cat > /dev/null"
+t1=$(now_ns)
+UP_BPS=$(awk -v mb="$MB" -v ns="$((t1-t0))" 'BEGIN{printf "%.6g", mb*1048576*8/(ns/1e9)}')
+echo "    $(awk -v b="$UP_BPS" 'BEGIN{printf "%.1f", b/1e6}') Mb/s"
+
+VPN="no"
+ip -br addr 2>/dev/null | grep -qE '^(tun|gpd|ppp)' && VPN="yes"
 
 cat <<YAML
 
@@ -56,12 +93,13 @@ cat <<YAML
     measured: true
     measured_on: "$(date +%Y-%m-%d)"
     measured_by: ""
-    endpoint_a: "$(hostname) ($(ip route get 1.1.1.1 2>/dev/null | awk '{print $5; exit}'))"
+    endpoint_a: "$(hostname)"
     endpoint_b: "$HOST"
-    method: "ssh dd, $MB MB, cipher $CIPHER -- LOWER BOUND, cipher-limited"
+    over_vpn: $VPN          # true => the number INCLUDES tunnel overhead; say so when citing
+    method: "ssh dd, ${MB} MB, cipher $CIPHER -- LOWER BOUND, cipher-limited"
     rtt_source: "$RTT_SRC"
-    bandwidth_bps: $(printf '%.4g' "$DOWN_BPS")        # server -> edge (the direction that matters for KV fetch)
-    bandwidth_up_bps: $(printf '%.4g' "$UP_BPS")       # edge -> server (KV offload)
-    rtt_s: $(printf '%.4g' "$(echo "$RTT_MS / 1000" | bc -l)")
+    bandwidth_bps: $DOWN_BPS        # server -> edge: the direction that matters for KV fetch
+    bandwidth_up_bps: $UP_BPS       # edge -> server: KV offload
+    rtt_s: $(awk -v m="$RTT_MS" 'BEGIN{printf "%.6g", m/1000}')
     availability: 1.0
 YAML
