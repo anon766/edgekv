@@ -1,0 +1,14 @@
+sessions=120  requests=17622  cap=20000 blocks (1.3M tokens)  seed=0
+
+=== coding ===
+  span p50=1.40h p90=23.21h  wallclock=153.9h  live sessions mean=7.0 peak=76
+  hit rate 80.13%   recompute 0.332 Gtok
+      bucket  requests  recompute Gtok  % recompute
+        <10s     10069          0.1718        51.8%
+      10-60s       912          0.0276         8.3%
+      1-5min       701          0.0493        14.9%
+     5-30min       236          0.0175         5.3%
+    30-60min        50          0.0048         1.4%
+         >1h       123          0.0096         2.9%
+  past a 5-min TTL: 9.6% of recompute
+

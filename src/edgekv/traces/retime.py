@@ -1,5 +1,22 @@
 """Rescale tool-call durations from the coding-agent regime onto autolab timescales.
 
+WHAT "TOOL-CALL DURATION" IS IN THIS TRACE -- read before editing:
+
+AgentX events are `(t, session_id, chain, in_tokens, api)` where `t` is the request
+arrival and `api` is the LLM call duration (upstream's prep.py reads it from the
+trace field `api_time`). The TOOL CALL is therefore NOT `api` -- it is the gap
+between one response finishing and the next request arriving:
+
+    gap_i = t_i - (t_{i-1} + api_{i-1})
+
+which is exactly what upstream's 03_recompute_by_gap.py measures. That gap is tool
+execution plus any human pause. `api` is a property of the model and the serving
+stack, not of the laboratory, so retiming MUST leave it alone and rescale the gap.
+
+Getting this backwards would rescale inference time while leaving tool time at
+coding-agent speed -- the exact opposite of the intended experiment, and it would
+still produce plausible-looking output.
+
 This is Phase I's autolab workload test and the axis prediction P2 rests on
 (docs/00-hypothesis.md).
 
@@ -77,17 +94,96 @@ def retime(duration_s: float, regime: str, rng: random.Random) -> float:
     return REGIMES[regime].sample(rng)
 
 
-def retime_events(events, regime: str, seed: int = 0):
-    """Retime upstream-format events `(t, session_id, chain, input_tokens, api_s)`.
+def retime_events(events, regime: str, seed: int = 0, keep_session_starts: bool = True):
+    """Retime upstream-format events `(t, session_id, chain, in_tokens, api)`.
 
-    Rescaling a stall shifts every later arrival in that session, so arrival times are
-    rebuilt per session rather than patched in place. Getting this wrong would silently
-    compress the very gaps the experiment is about.
+    Rebuilds each session's timeline:
 
-    TODO(P3, W2): the current sketch retimes `api` only. Decide and DOCUMENT whether
-    downstream arrivals shift by the same delta (agent blocks on the instrument --
-    almost certainly right for an autolab) or whether sessions interleave differently
-    once stalls are hours long. That choice materially changes cache pressure, so it
-    belongs in docs/03-workloads.md with a justification, not in a code comment.
+        gap_i     = t_i - (t_{i-1} + api_{i-1})      # the tool call, as collected
+        gap'_i    = retime(gap_i, regime)            # the same call, at lab timescale
+        t'_i      = t'_{i-1} + api_{i-1} + gap'_i
+
+    `api` is never modified. The first request of a session keeps its arrival time.
+
+    MODEL: the agent blocks on the instrument, so a longer tool call pushes every
+    later request in that session back by the same amount. For an autolab this is
+    clearly right -- a synthesis step does not let the agent run ahead. It is
+    recorded in docs/03-workloads.md as an assumption, not buried here.
+
+    `keep_session_starts=True` holds each session's arrival fixed, so the session
+    arrival RATE is unchanged and only session LIFETIME grows. By Little's law
+    (L = lambda*W) that raises the number of concurrently-live sessions, which
+    pushes cache pressure UP at the same time as longer gaps push hit rate DOWN.
+    Both effects are real and they are not separable by assertion -- F-3 measures
+    them. Do not claim a direction in the writeup that this function's output does
+    not show.
+
+    Returns a new sorted event list; the input is not modified.
     """
-    raise NotImplementedError("W2 — P3")
+    if regime == "coding":
+        return list(events)
+
+    by_session: dict = {}
+    for ev in events:
+        by_session.setdefault(ev[1], []).append(ev)
+
+    out = []
+    for si, evs in by_session.items():
+        evs.sort(key=lambda e: e[0])
+        # Per-session RNG stream keyed by session id: adding or dropping a session
+        # must not change any other session's draws, or runs stop being comparable.
+        rng = random.Random((seed, si).__hash__())
+        t_prev = api_prev = None
+        t_new_prev = None
+        for (t, sid, chain, intok, api) in evs:
+            if t_prev is None:
+                t_new = t
+            else:
+                gap = t - (t_prev + api_prev)
+                # Clamp: overlapping/concurrent sub-requests can make this negative.
+                # Those are not tool calls, so pass them through untouched.
+                gap_new = retime(gap, regime, rng) if gap > 0 else gap
+                t_new = t_new_prev + api_prev + gap_new
+            out.append((t_new, sid, chain, intok, api))
+            t_prev, api_prev, t_new_prev = t, api, t_new
+
+    out.sort(key=lambda e: e[0])
+    return out
+
+
+def session_stats(events) -> dict:
+    """Concurrency and span diagnostics, so retiming's effect is measured not assumed."""
+    by_session: dict = {}
+    for (t, si, _c, _i, api) in events:
+        lo, hi = by_session.get(si, (t, t))
+        by_session[si] = (min(lo, t), max(hi, t + api))
+
+    spans = sorted(hi - lo for lo, hi in by_session.values())
+    # Sweep the arrival/departure points to get concurrently-live sessions.
+    points = []
+    for lo, hi in by_session.values():
+        points.append((lo, 1))
+        points.append((hi, -1))
+    points.sort()
+    live = peak = 0
+    area = 0.0
+    prev_t = points[0][0] if points else 0.0
+    for t, d in points:
+        area += live * (t - prev_t)
+        prev_t = t
+        live += d
+        peak = max(peak, live)
+    total_t = (points[-1][0] - points[0][0]) if points else 1.0
+
+    def pct(xs, q):
+        return xs[min(len(xs) - 1, int(q * len(xs)))] if xs else 0.0
+
+    return {
+        "n_sessions": len(by_session),
+        "span_p50_h": pct(spans, 0.5) / 3600.0,
+        "span_p90_h": pct(spans, 0.9) / 3600.0,
+        "span_max_h": (spans[-1] if spans else 0) / 3600.0,
+        "wallclock_h": total_t / 3600.0,
+        "peak_live_sessions": peak,
+        "mean_live_sessions": area / max(total_t, 1e-9),
+    }
