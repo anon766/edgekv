@@ -58,6 +58,29 @@ Every experiment lives in `experiments/<name>/` and contains at minimum:
 - `README.md` — what question this answers, and what result would mean what
 - `config.yaml` — every parameter, including which `calibration/*.yaml` it used
 - `run.sh` — reproduces the result from a clean checkout
+- `result.md` — **written from `experiments/TEMPLATE.md`**
+
+### Write-ups are for someone who joined this morning
+
+`experiments/TEMPLATE.md` is the required structure, and it is not bureaucracy. In
+week 12 somebody will need to reconstruct why a number is what it is, and that
+somebody is usually you. A write-up that only makes sense to whoever was in the room
+is a write-up we will not be able to use.
+
+Every `result.md` must cover, in order: **why we ran it** (the project in plain terms,
+the specific question, which decision it changes) · **inputs** (data with provenance,
+license and checksum; code with paths and pinned SHAs; every config parameter) ·
+**what we did** (enough to repeat without reading the code, with modelling choices
+stated so a reader can disagree) · **metrics** (each one defined, in units, with what
+it means *in this project* and what a change would imply) · **results** · **what it
+means** · **limitations and threats to validity** (mandatory — an empty section means
+it was not thought about) · **how to reproduce** · **verdict and next step**.
+
+Expand every internal label the first time it appears. Not "P2 holds" but "P2 — our
+prediction that the autolab timescale, not just bandwidth, is what breaks existing
+systems — holds." Link `docs/09-glossary.md` for shared vocabulary.
+
+`E0-replication`, `F2-working-set` and `F3-retimed-gaps` are the worked examples.
 
 Every results file embeds `git_sha` (parent repo) and `calibration_sha`. A plot
 without those is not evidence.
