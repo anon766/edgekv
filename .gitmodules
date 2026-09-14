@@ -1,0 +1,15 @@
+[submodule "third_party/agentic-kv-cache"]
+	path = third_party/agentic-kv-cache
+	url = https://github.com/gauravapiscean/agentic-kv-cache.git
+[submodule "third_party/TraceLab"]
+	path = third_party/TraceLab
+	url = https://github.com/uw-syfi/TraceLab.git
+[submodule "third_party/cachewise-coding-traces"]
+	path = third_party/cachewise-coding-traces
+	url = https://github.com/cachewise-project/cachewise-coding-traces.git
+[submodule "third_party/LMCache"]
+	path = third_party/LMCache
+	url = https://github.com/LMCache/LMCache.git
+[submodule "third_party/Uni-Lab-OS"]
+	path = third_party/Uni-Lab-OS
+	url = https://github.com/deepmodeling/Uni-Lab-OS.git

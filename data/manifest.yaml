@@ -1,0 +1,47 @@
+# Every input artifact, with a pinned SHA256.
+# data/ is gitignored; THIS FILE is the committed record of what we ran on.
+#
+# Workflow for a new artifact:
+#   1. add an entry with url + path, leave sha256 empty
+#   2. ./scripts/fetch_traces.sh
+#   3. ./scripts/verify_data.sh   -> prints the actual sha256
+#   4. paste it into sha256 and commit
+
+artifacts:
+  - name: agentx
+    path: agentx/
+    how: "fetched by third_party/agentic-kv-cache's own `make data` — see experiments/E0-replication/run.sh"
+    url: null
+    sha256: null
+    license: Apache-2.0
+    note: "68,266 requests / 393 Claude Code sessions, 64-tok blocks, session-local hashing"
+
+  - name: mooncake
+    path: mooncake/
+    how: "fetched by third_party/agentic-kv-cache's `make data`"
+    url: null
+    sha256: null
+    license: Apache-2.0
+    note: "35,639 requests across 2 traces, 512-tok blocks, global hashing"
+
+  - name: tracelab-duckdb
+    path: tracelab/syfi_coding_trace.duckdb
+    how: "GitHub release asset on uw-syfi/TraceLab (tag v0.0.1 or `latest`). Pin the tag, not `latest`."
+    url: null
+    sha256: null
+    license: CC-BY-4.0
+    note: "357,161 LLM rounds / 432,510 tool calls. Primary tool-latency source."
+
+  - name: tracelab-jsonl
+    path: tracelab/syfi_coding_trace.jsonl.gz
+    how: "GitHub release asset on uw-syfi/TraceLab"
+    url: null
+    sha256: null
+    license: CC-BY-4.0
+
+  - name: cachewise-traces
+    path: cachewise/
+    how: "git submodule third_party/cachewise-coding-traces — check its license on clone"
+    url: null
+    sha256: null
+    license: TBD

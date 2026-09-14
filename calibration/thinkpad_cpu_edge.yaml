@@ -1,0 +1,12 @@
+# This laptop as an edge_cpu node. MEASURABLE LOCALLY — no GPU needed.
+# Fill with: python -m edgekv.calib.mem_bench && python -m edgekv.calib.nvme_bench
+meta:
+  measured: false          # flip to true once the benchmarks have run
+  machine: "thinkpad (tigerlake-lp, 8 cores, 15GB RAM, nvme0n1)"
+  os: "Linux 6.14.5-arch1-1"
+  measured_by: ""
+  measured_on: ""
+tiers:
+  edge_dram: { capacity_bytes: null, read_bw: null, write_bw: null, latency_s: null }
+  edge_nvme: { capacity_bytes: null, read_bw: null, write_bw: null, latency_s: null,
+               read_bw_4k_random: null, write_bw_4k_random: null }

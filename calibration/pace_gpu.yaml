@@ -1,0 +1,9 @@
+# REQUIRES GPU ACCESS — P2, week 2. See docs/01-system-model.md.
+meta:
+  measured: false
+  machine: "pace_gpu"
+  measured_by: ""
+  measured_on: ""
+models: {}      # kv_bytes_per_token measured from a live engine
+tiers: {}       # hbm, dram, nvme
+prefill: {}     # fitted curve: t = a * n^b, with the raw points kept alongside

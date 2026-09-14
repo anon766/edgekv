@@ -1,0 +1,12 @@
+# E0 runs the submodule's own pipeline unmodified — that is the point of a
+# replication. Parameters below are upstream's Makefile defaults, recorded here so
+# the run is self-describing.
+experiment: E0-replication
+topology: server_only          # upstream models a single flat cache
+calibration: null              # none needed: upstream accounts tokens, not wall-clock
+upstream:
+  repo: third_party/agentic-kv-cache
+  pinned_sha: null             # filled by run.sh bookkeeping / git submodule status
+  targets: [validate, characterize, gap, ablation]
+  gap_args: [120, 40000, 7200]                 # bins, cap_blocks, arrival_window_s
+  ablation_args: [40, 7200, "8000,20000,50000"]  # sessions, window_s, cap sweep

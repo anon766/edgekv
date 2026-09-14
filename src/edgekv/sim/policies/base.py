@@ -1,0 +1,92 @@
+"""The Policy contract. Everything -- LRU, Belady, every reimplemented SOTA system,
+and our Phase II design -- implements exactly this interface.
+
+WHY THIS MATTERS: the comparison is apples-to-apples by construction. When a reviewer
+asks "did you tune yours and not theirs?", the structural answer is that all of them
+see the same events through the same interface on the same harness.
+
+RELATION TO UPSTREAM: third_party/agentic-kv-cache's `replay.Base` has four hooks
+(on_insert / on_touch / on_drop / on_becomes_leaf) plus `evict(cache, t)`. That is a
+single-tier, recency-shaped interface. We extend it in three ways, one per assumption
+in docs/00-hypothesis.md:
+
+  A1  evict() -> place()      : the decision is not "drop or keep" but "which tier",
+                                and "across the link" is one of the options, priced.
+  A2  on_tool_call_start/end  : upstream never surfaces the stall. TokenCake's entire
+                                temporal scheduler lives inside it, so a policy that
+                                cannot see the stall cannot be reimplemented at all.
+  A3  tier-aware promote      : residency alone is no longer the state; location is.
+
+If a SOTA mechanism cannot be expressed through these hooks, DO NOT quietly bend the
+policy to fit. Record the mismatch in docs/02-sota-matrix.md -- an interface a
+published mechanism cannot fit is itself a finding about that mechanism's assumptions.
+"""
+from __future__ import annotations
+
+from abc import ABC, abstractmethod
+from dataclasses import dataclass
+
+
+@dataclass
+class Decision:
+    """What a policy wants done with a block.
+
+    action:
+      "keep"   - leave it where it is
+      "demote" - move to `tier` (may cross the link; cost comes from TierStack)
+      "drop"   - evict entirely, accept recompute on next use
+
+    "drop" is a first-class choice, not a failure. Every system in the SOTA matrix
+    treats eviction as loss to be minimized; the edge-regime claim is that under a
+    slow link and hour-long stalls, dropping is sometimes correct.
+    """
+    action: str
+    tier: str | None = None
+
+
+class Policy(ABC):
+    """Base class for every cache management policy.
+
+    Implementations must be deterministic given (trace, config, seed) -- results are
+    compared across machines and a nondeterministic policy is not reproducible.
+    """
+
+    name: str = "unnamed"
+
+    # --- residency events (upstream-compatible) ---------------------------
+    def on_insert(self, cache, block, t: float) -> None: ...
+    def on_touch(self, cache, block, t: float) -> None: ...
+    def on_drop(self, cache, block, node) -> None: ...
+    def on_becomes_leaf(self, cache, block) -> None: ...
+
+    # --- tool-call stalls: the A2 axis ------------------------------------
+    def on_tool_call_start(self, cache, session_id, t: float, expected_duration: float | None) -> None:
+        """A session has stalled on a tool call.
+
+        `expected_duration` is None when the policy may not peek at ground truth.
+        A policy that predicts stall length must do so from observed history --
+        passing the real value is how we run an oracle ablation, and conflating the
+        two would be cheating. Keep them separate in configs.
+        """
+
+    def on_tool_call_end(self, cache, session_id, t: float) -> None:
+        """The stall ended; this session's KV is about to be needed again."""
+
+    # --- placement: the A1/A3 axis ----------------------------------------
+    @abstractmethod
+    def place(self, cache, block, t: float, stack) -> Decision:
+        """Where should `block` go when its current tier is over capacity?
+
+        Replaces upstream's boolean evict(). Returning Decision("drop") reproduces
+        upstream behavior exactly, which is how LRULeaf stays a faithful baseline.
+        """
+
+    def on_prefetch_tick(self, cache, t: float, stack) -> list:
+        """Optional: blocks to promote toward faster tiers, off the critical path.
+
+        Prefetch is where CacheScout and TokenCake's predictive upload live. Over a
+        slow link a wrong prefetch is not merely wasted -- it consumes the bandwidth
+        a correct one needed. `bytes over link` in the metrics is what exposes that,
+        and it is a number the server-only literature never has to report.
+        """
+        return []

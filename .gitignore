@@ -1,0 +1,33 @@
+# Data: fetched via scripts/fetch_traces.sh, never committed
+data/*
+!data/manifest.yaml
+!data/README.md
+
+# Results: raw runs are large; curated figures/tables are committed explicitly
+results/raw/
+*.duckdb
+*.duckdb.wal
+*.jsonl.gz
+*.parquet
+
+# Python
+.venv/
+venv/
+__pycache__/
+*.py[cod]
+.pytest_cache/
+.ruff_cache/
+*.egg-info/
+dist/
+build/
+
+# Models / weights
+*.pt
+*.bin
+*.safetensors
+
+# Editor / OS
+.vscode/
+.idea/
+.DS_Store
+*.swp
