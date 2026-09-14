@@ -4,3 +4,4 @@ distinct blocks (infinite-cache footprint) = 1,036,657 = 66.3M tokens
   cap=    1000     0.1M tok  hit= 20.52%  evict=  9043937   26.3s
   cap=    2000     0.1M tok  hit= 33.31%  evict= 13177814   51.0s
   cap=    4000     0.3M tok  hit= 46.58%  evict= 13934426   59.4s
+  cap=    6000     0.4M tok  hit= 54.88%  evict= 11766095   53.5s

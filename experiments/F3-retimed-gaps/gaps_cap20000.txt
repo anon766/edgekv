@@ -12,3 +12,15 @@ sessions=120  requests=17622  cap=20000 blocks (1.3M tokens)  seed=0
          >1h       123          0.0096         2.9%
   past a 5-min TTL: 9.6% of recompute
 
+=== lab_fast ===
+  span p50=1.24h p90=4.55h  wallclock=45.1h  live sessions mean=6.1 peak=82
+  hit rate 32.72%   recompute 1.123 Gtok
+      bucket  requests  recompute Gtok  % recompute
+        <10s         4          0.0004         0.0%
+      10-60s      6024          0.4944        44.0%
+      1-5min      6040          0.5409        48.1%
+     5-30min        23          0.0020         0.2%
+    30-60min         0          0.0000         0.0%
+         >1h         0          0.0000         0.0%
+  past a 5-min TTL: 0.2% of recompute
+
