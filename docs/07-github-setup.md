@@ -56,9 +56,21 @@ direct pushes to `main`).
 
 ## 3. Protect `main`
 
-Branch protection on a **private** repo needs GitHub Pro/Team. If the API call below
-fails with 403, skip it — the rule in `CONTRIBUTING.md` is the fallback, and it
-becomes enforceable the moment the repo goes public.
+**Attempted 2026-09-14 — 403:** *"Upgrade to GitHub Pro or make this repository
+public to enable this feature."* Branch protection on a private repo needs Pro/Team.
+
+Three ways out, in order of preference:
+
+1. **GitHub Student Developer Pack** — a `@gatech.edu` address qualifies, and it
+   includes Pro at no cost. Apply at <https://education.github.com/pack>, then re-run
+   the call below. This is the only option that keeps the repo private *and* enforces
+   the rule.
+2. Go public later (`gh repo edit ... --visibility public`) — protection turns on free.
+3. Until then the `CONTRIBUTING.md` rule is honour-system. It is the actual fallback
+   we are running on; say so at the kickoff so nobody assumes the server is enforcing
+   PRs.
+
+Once Pro is active:
 
 ```bash
 gh api -X PUT "repos/daxdelvira/edgekv/branches/main/protection" \
@@ -78,6 +90,9 @@ JSON
 
 We fork this one because we extend its engine substantially — the "forked" kind in
 `CONTRIBUTING.md`. The other four stay read-only upstream pins.
+
+**Done 2026-09-14** — fork lives at <https://github.com/daxdelvira/agentic-kv-cache>,
+submodule repointed, pin `73e7e46` verified reachable on the fork.
 
 ```bash
 cd ~/daxwork/courses/cs6222/edgekv

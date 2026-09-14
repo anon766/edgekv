@@ -1,6 +1,6 @@
 [submodule "third_party/agentic-kv-cache"]
 	path = third_party/agentic-kv-cache
-	url = https://github.com/gauravapiscean/agentic-kv-cache.git
+	url = git@github.com:daxdelvira/agentic-kv-cache.git
 [submodule "third_party/TraceLab"]
 	path = third_party/TraceLab
 	url = https://github.com/uw-syfi/TraceLab.git
