@@ -214,7 +214,7 @@ what vLLM reported per request (`prompt_tokens_details.cached_tokens`); "sim" is
 | `slice_kv8g` | our slice, 16 sessions | 149,792 | 373 | 93.06% | **92.35%** | **92.35%** | **−0.002 pt** | **365 / 373** | 370 | 91,511 |
 | `slice_kv6.5g` (H100) | our slice, 114,688-token window | 121,696 | 373 | 93.06% | **92.35%** | **92.35%** | **−0.002 pt** | **365 / 373** | 370 | 93,267 |
 | `slice_kv22g` | our slice | 421,088 | 373 | 93.06% | **92.35%** | **92.35%** | **−0.002 pt** | **365 / 373** | 370 | 74,555 |
-| `slice_kv8g_c4` (A100) | our slice, **4 sessions in flight** | 149,792 | *203 so far* | 93.06% | **16.52%** | **16.53%** | **+0.01 pt** | **163 / 203** | 166 | — |
+| `slice_kv8g_c4` (A100) | our slice, **4 sessions in flight** | 149,792 | 373 | 93.06% | **16.82%** | **16.78%** | **−0.03 pt** | **260 / 373** | 267 | 982k (3 vLLM preemptions) |
 | `slice_kv6.5g_c4` (A100) | our slice, 4 in flight, 114,688 window | 121,696 | *running* | 93.06% | *pending* | | | | | |
 
 A 4 GiB run was refused by vLLM: the cache must hold one request at the context
@@ -233,16 +233,20 @@ same cache) are what test that.
 
 **Four sessions in flight: the cache thrashes, and the model follows it.** With four
 100k-context sessions sharing 150k tokens of cache, vLLM's hit rate collapses from
-92% to **16.5%** (interim, 203 rounds) — TraceLab-shaped agent sessions at the
-concurrency of a small lab are already far past the knee of an 8 GiB cache. The
-timestamp-replayed model tracks it to **+0.01 points**, exact on 163 of 203
-rounds, once one thing is right: *when* the hit is computed. A request's hit is
+92.35% to **16.82%**, TTFT p50 goes from 0.4 s to **20.8 s** (p90 41 s, max 186 s),
+and the whole slice takes 3.8 GPU-hours instead of 1.3 — TraceLab-shaped agent
+sessions at the concurrency of a small lab are already far past the knee of an
+8 GiB cache. The timestamp-replayed model tracks it to **−0.03 points**, exact on
+260 of 373 rounds (267 within a block), once one thing is right: *when* the hit is
+computed. A request's hit is
 evaluated when vLLM schedules it, and the server log shows requests waiting for the
 chunked-prefill token budget ("Running 1, Waiting 3, KV usage 23%"), not for blocks.
 Computing hits at arrival over-predicted by 10 points; at the first-token time
 (the runner logs it) the error is a hundredth of a point. A physically motivated
-"first token minus prefill time at 7k tok/s" was worse (+0.36 pt). The remaining
-40 inexact rounds are timing jitter in the reconstruction plus the corpus artefact.
+"first token minus prefill time at 7k tok/s" was worse (+0.36 pt at 203 rounds).
+The remaining inexact rounds are timing jitter in the reconstruction (the model
+preempted 56 times where vLLM preempted 3: when it admits a request a little early
+it runs out of blocks that vLLM had not yet allocated) plus the corpus artefact.
 This is the number the tiered simulator's *scheduler* has to hit, not just its
 cache; E2 runs sessions concurrently.
 

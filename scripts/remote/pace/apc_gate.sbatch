@@ -65,7 +65,13 @@ metrics() { curl -s "http://127.0.0.1:$PORT/metrics" | grep -E '^vllm:(prefix_ca
 run_one() {  # $1 = run name, $2 = trace csv, $3 = kv-cache bytes, [$4 = max-model-len], [$5 = active sessions]
     local name=$1 trace=$2 kv=$3 dir=$OUTROOT/$1 maxlen=${4:-$MAXLEN} active=${5:-1}
     if [ -f "$dir/summary.json" ]; then echo "== skip $name (done)"; return 0; fi
+    if [ -f "$dir/owner.job" ] && squeue -h -j "$(cat "$dir/owner.job")" 2>/dev/null | grep -q .; then
+        # another job is mid-run here; starting a second server would truncate its
+        # server.log (it did, once: job 13279242 vs 13280119, slice_kv6.5g_c4)
+        echo "== skip $name (job $(cat "$dir/owner.job") is running it)"; return 0
+    fi
     mkdir -p "$dir"
+    echo "$SLURM_JOB_ID" > "$dir/owner.job"
     echo "== $(date -Is) run $name  trace=$trace  kv_cache_memory_bytes=$kv"
     serve "$kv" "$dir/server.log" "$maxlen" || return 1
     grep -E "GPU KV cache size|Maximum concurrency|num_gpu_blocks|KV cache" "$dir/server.log" | head -5

@@ -423,3 +423,58 @@ round by round. With the caveat that this validates a model of *vLLM's* cache, n
   preflight probe (496 tokens), so either counter can be cited.
 - TTFT on the 8 GiB run: p50 0.40 s, p90 1.5 s, max 16.7 s (a 90k-token recompute
   after the cache turned over) — the shape E2 is about, seen on real hardware.
+
+## 2026-09-17 — claude (PACE session, for dax) — E1 task 4 addendum — all capacities, and four sessions in flight
+
+```
+config:       scripts/remote/pace/apc_gate.sbatch, jobs 13276373 (slice 22 GiB), 13278195 (slice 6.5 GiB, H100),
+              13279242 (slice 8 GiB, 4 sessions, A100), 13280119 (slice 6.5 GiB, 4 sessions, A100)
+git_sha:      16d0c12 (apc_sim with --concurrent)
+ran on:       PACE Phoenix, L40S / H100 / A100 as noted, embers QOS
+```
+
+**result:**
+
+| run | GPU | KV tokens | in flight | server | sim | Δ | exact |
+|---|---|---|---|---|---|---|---|
+| slice, 22 GiB | L40S | 421,088 | 1 | 92.35% | 92.35% | −0.002 pt | 365/373 |
+| slice, 8 GiB | L40S | 149,792 | 1 | 92.35% | 92.35% | −0.002 pt | 365/373 |
+| slice, 6.5 GiB, 114,688 window | H100 | 121,696 | 1 | 92.35% | 92.35% | −0.002 pt | 365/373 |
+| **slice, 8 GiB, 4 sessions** | A100 | 149,792 | **4** | **16.82%** | **16.78%** | **−0.03 pt** | 260/373 |
+| slice, 6.5 GiB, 4 sessions | A100 | 121,696 | 4 | *running — see the next entry* | | | |
+
+- **Single session: capacity never bound.** 22, 8 and 6.5 GiB give byte-identical
+  server totals (17,399,680 / 18,841,446). Each session's footprint fits, sessions
+  share nothing, so LRU never evicts anything a later request wants. Those runs
+  validate hashing and the hit rules, not eviction order. A 4 GiB run was refused
+  (vLLM needs 7 GiB to hold one 131k request); 6.5 GiB with a 114,688 window is the
+  floor for this slice.
+- **Four sessions: hit rate 92% → 17%, TTFT p50 0.4 s → 20.8 s (p90 41 s, max 186 s).**
+  This is the first measured thrash on this project's own workload shape, and it is at
+  a concurrency of four. vLLM preempted 3 requests.
+- The model needs the *admission time* to follow it: hits computed at arrival
+  over-predict by 10 points; at the runner's first-token time the error is −0.03 points
+  with 260/373 rounds exact. The server log explains why: requests queue for the
+  chunked-prefill token budget ("Running 1, Waiting 3, KV usage 23%"), so a hit is
+  evaluated well after arrival.
+
+**verdict:** PASS on every run, now including eviction order under real contention.
+The gate's "within ~5 points" is met by two orders of magnitude when the request
+schedule is known. **What the tiered simulator inherits from this:** its cache can be
+exact; its *scheduler* (admission timing, chunked prefill, preemption) is what will set
+its error bar under concurrency, and E2 runs sessions concurrently.
+
+**notes:**
+- **Mislabelled-run near miss, recorded per rule 6.** Job 13279242's RUNS list still
+  contained `slice_small_c4` after that run had been handed to job 13280119; when
+  13279242 reached it, its `vllm serve` truncated the live run's `server.log` (the
+  `GPU KV cache size` line is gone; the value is 121,696, identical to the sequential
+  6.5 GiB run with the same settings). `rounds.jsonl`, `runner.stderr` and the
+  metrics scrapes were not touched; 13279242 was cancelled within a minute. The
+  script now writes `owner.job` and skips a directory whose owner is still running.
+- The model preempts 56 times where vLLM preempted 3: a slightly-early admission
+  runs it out of blocks vLLM had not yet allocated. Those are among the 106 inexact
+  rounds; the aggregate is unaffected.
+- Three GPU types served this gate (L40S, H100, A100); cache behaviour is identical
+  across them, wall-clock is not (6.5 GiB single-session: 77 min on the L40S-class
+  pace, 22 min on the H100).
