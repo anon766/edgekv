@@ -62,8 +62,8 @@ serve() {  # $1 = kv-cache bytes, $2 = server log, $3 = max-model-len
 }
 metrics() { curl -s "http://127.0.0.1:$PORT/metrics" | grep -E '^vllm:(prefix_cache_(queries|hits)|num_preemptions|gpu_cache_usage_perc)' ; }
 
-run_one() {  # $1 = run name, $2 = trace csv, $3 = kv-cache bytes, [$4 = max-model-len]
-    local name=$1 trace=$2 kv=$3 dir=$OUTROOT/$1 maxlen=${4:-$MAXLEN}
+run_one() {  # $1 = run name, $2 = trace csv, $3 = kv-cache bytes, [$4 = max-model-len], [$5 = active sessions]
+    local name=$1 trace=$2 kv=$3 dir=$OUTROOT/$1 maxlen=${4:-$MAXLEN} active=${5:-1}
     if [ -f "$dir/summary.json" ]; then echo "== skip $name (done)"; return 0; fi
     mkdir -p "$dir"
     echo "== $(date -Is) run $name  trace=$trace  kv_cache_memory_bytes=$kv"
@@ -71,7 +71,7 @@ run_one() {  # $1 = run name, $2 = trace csv, $3 = kv-cache bytes, [$4 = max-mod
     grep -E "GPU KV cache size|Maximum concurrency|num_gpu_blocks|KV cache" "$dir/server.log" | head -5
     metrics > "$dir/metrics_before.txt"
     "$SESSION_RUNNER" --trace "$trace" --text-file "$TEXT" --tokenizer "$SNAP/tokenizer.json" \
-        --model qwen --base-url "http://127.0.0.1:$PORT/v1" --max-active-sessions 1 \
+        --model qwen --base-url "http://127.0.0.1:$PORT/v1" --max-active-sessions "$active" \
         --max-model-len "$maxlen" --fail-on-context-overflow --stream-idle-timeout-secs 1800 \
         --summary-path "$dir/summary.json" --log-path "$dir/rounds.jsonl" 2> "$dir/runner.stderr"
     local rc=$?
@@ -80,7 +80,7 @@ run_one() {  # $1 = run name, $2 = trace csv, $3 = kv-cache bytes, [$4 = max-mod
     kv_tokens=$(grep -oE "GPU KV cache size: [0-9,]+ tokens" "$dir/server.log" | head -1 | tr -d ',' | grep -oE "[0-9]+")
     cat > "$dir/run.json" <<J
 {"run": "$name", "trace": "$trace", "kv_cache_memory_bytes": $kv, "kv_cache_size_tokens": ${kv_tokens:-null},
- "block_size": 16, "model": "$MODEL", "max_model_len": $maxlen, "max_active_sessions": 1,
+ "block_size": 16, "model": "$MODEL", "max_model_len": $maxlen, "max_active_sessions": $active,
  "gpu": "$(nvidia-smi --query-gpu=name --format=csv,noheader | head -1)", "slurm_job": "$SLURM_JOB_ID",
  "node": "$(hostname)", "vllm": "$($PY -c 'import vllm;print(vllm.__version__)')", "runner_rc": $rc}
 J
@@ -97,6 +97,10 @@ SLICE=experiments/E1-calibration/apc_slice.csv
 # (the slice's largest prompt is 100,492 tokens; 4 GiB was refused for a 131k window), so
 # the window is cut to 114,688 and the cache to 6.5 GiB = ~113k tokens: one session's
 # context, and nothing else survives across sessions.
+# *_c4: four sessions in flight. With one session in flight every session's footprint
+# fits the cache and LRU never has to choose; with four, sessions compete and the
+# eviction ORDER is what gets tested. Request order is then nondeterministic, so the
+# simulator side replays the log by timestamp (apc_sim --concurrent).
 RUNS=${RUNS:-"fixture slice_large slice_8g slice_small"}
 for r in $RUNS; do
     case $r in
@@ -106,6 +110,8 @@ for r in $RUNS; do
         slice_large) run_one "slice_kv${LARGE_G}g"   "$SLICE" "$LARGE" ;;
         slice_8g)    run_one slice_kv8g              "$SLICE" $((8*GiB)) ;;
         slice_small) run_one slice_kv6.5g            "$SLICE" $((13*GiB/2)) 114688 ;;
+        slice_8g_c4)    run_one slice_kv8g_c4         "$SLICE" $((8*GiB))    "$MAXLEN" 4 ;;
+        slice_small_c4) run_one slice_kv6.5g_c4       "$SLICE" $((13*GiB/2)) 114688   4 ;;
         *) echo "unknown run $r" ;;
     esac
 done
