@@ -1,0 +1,92 @@
+#!/usr/bin/env bash
+# E1 task 4 -- the APC validation gate, server side. One GPU.
+#
+# For each (trace, KV capacity) run: start `vllm serve` with prefix caching and
+# prompt-token details on, replay the trace through TraceLab's session_runner with
+# ONE active session, scrape vLLM's prefix-cache counters before/after, save the
+# per-round JSONL + summary + server log under results/raw/pace/apc/<run>/.
+# Restartable: a run whose summary.json exists is skipped (embers preempts).
+#
+#   sbatch scripts/remote/pace/apc_gate.sbatch
+#   then, on a login node:  scripts/remote/pace/apc_gate_sim.sh   (simulator side)
+#
+#SBATCH --job-name=edgekv-apc
+#SBATCH --account=gts-ag117
+#SBATCH --qos=embers
+#SBATCH --partition=gpu-h100,gpu-h200,gpu-a100,gpu-l40s
+#SBATCH --gres=gpu:1
+#SBATCH --cpus-per-task=8
+#SBATCH --mem=96G
+#SBATCH --time=05:00:00
+#SBATCH --requeue
+#SBATCH --output=results/raw/pace/slurm-%j.out
+set -uo pipefail
+cd "${SLURM_SUBMIT_DIR:-$(dirname "$0")/../../..}"
+source scripts/remote/pace/env.sh
+
+MODEL=${MODEL:-Qwen/Qwen2.5-7B-Instruct}
+SNAP=$(ls -d "$HF_HOME"/hub/models--${MODEL//\//--}/snapshots/* | head -1)
+TEXT=/storage/scratch1/7/avandevoorde3/edgekv_data/enwik9
+PORT=$(( 20000 + SLURM_JOB_ID % 20000 ))
+MAXLEN=131072
+OUTROOT=results/raw/pace/apc
+mkdir -p "$OUTROOT"
+GiB=$((1024*1024*1024))
+
+echo "== $(date -Is) job $SLURM_JOB_ID on $(hostname) $SLURM_JOB_PARTITION"
+nvidia-smi --query-gpu=name,memory.total --format=csv
+
+serve() {  # $1 = kv-cache bytes, $2 = server log
+    "$VLLM_ENV/bin/vllm" serve "$MODEL" --port "$PORT" --served-model-name qwen \
+        --enable-prefix-caching --enable-prompt-tokens-details --block-size 16 \
+        --max-model-len $MAXLEN --max-num-seqs 8 --gpu-memory-utilization 0.9 --seed 0 \
+        --hf-overrides '{"rope_scaling":{"rope_type":"yarn","factor":4.0,"original_max_position_embeddings":32768}}' \
+        --kv-cache-memory-bytes "$1" --disable-log-requests > "$2" 2>&1 &
+    SERVER_PID=$!
+    for _ in $(seq 1 240); do
+        curl -sf "http://127.0.0.1:$PORT/health" >/dev/null 2>&1 && return 0
+        kill -0 $SERVER_PID 2>/dev/null || { echo "server died"; tail -30 "$2"; return 1; }
+        sleep 5
+    done
+    echo "server did not come up in 20 min"; return 1
+}
+metrics() { curl -s "http://127.0.0.1:$PORT/metrics" | grep -E '^vllm:(prefix_cache_(queries|hits)|num_preemptions|gpu_cache_usage_perc)' ; }
+
+run_one() {  # $1 = run name, $2 = trace csv, $3 = kv-cache bytes
+    local name=$1 trace=$2 kv=$3 dir=$OUTROOT/$1
+    if [ -f "$dir/summary.json" ]; then echo "== skip $name (done)"; return 0; fi
+    mkdir -p "$dir"
+    echo "== $(date -Is) run $name  trace=$trace  kv_cache_memory_bytes=$kv"
+    serve "$kv" "$dir/server.log" || return 1
+    grep -E "GPU KV cache size|Maximum concurrency|num_gpu_blocks|KV cache" "$dir/server.log" | head -5
+    metrics > "$dir/metrics_before.txt"
+    "$SESSION_RUNNER" --trace "$trace" --text-file "$TEXT" --tokenizer "$SNAP/tokenizer.json" \
+        --model qwen --base-url "http://127.0.0.1:$PORT/v1" --max-active-sessions 1 \
+        --max-model-len $MAXLEN --fail-on-context-overflow --stream-idle-timeout-secs 1800 \
+        --summary-path "$dir/summary.json" --log-path "$dir/rounds.jsonl" 2> "$dir/runner.stderr"
+    local rc=$?
+    metrics > "$dir/metrics_after.txt"
+    tail -3 "$dir/runner.stderr"
+    kv_tokens=$(grep -oE "GPU KV cache size: [0-9,]+ tokens" "$dir/server.log" | head -1 | tr -d ',' | grep -oE "[0-9]+")
+    cat > "$dir/run.json" <<J
+{"run": "$name", "trace": "$trace", "kv_cache_memory_bytes": $kv, "kv_cache_size_tokens": ${kv_tokens:-null},
+ "block_size": 16, "model": "$MODEL", "max_model_len": $MAXLEN, "max_active_sessions": 1,
+ "gpu": "$(nvidia-smi --query-gpu=name --format=csv,noheader | head -1)", "slurm_job": "$SLURM_JOB_ID",
+ "node": "$(hostname)", "vllm": "$($PY -c 'import vllm;print(vllm.__version__)')", "runner_rc": $rc}
+J
+    kill $SERVER_PID 2>/dev/null; wait $SERVER_PID 2>/dev/null
+    [ $rc -eq 0 ] || { echo "runner failed rc=$rc"; rm -f "$dir/summary.json"; }
+    sleep 5
+    return $rc
+}
+
+FIX=third_party/TraceLab/replay/examples/multi_session_large.csv
+SLICE=experiments/E1-calibration/apc_slice.csv
+
+# 1. ground-truth fixture, capacity >> footprint: server must reproduce the planned rate
+run_one fixture_kv32g   "$FIX"   $((32*GiB))
+# 2. TraceLab slice, three capacities: no pressure -> heavy pressure
+run_one slice_kv32g     "$SLICE" $((32*GiB))
+run_one slice_kv8g      "$SLICE" $((8*GiB))
+run_one slice_kv4g      "$SLICE" $((4*GiB))
+echo "== $(date -Is) done"

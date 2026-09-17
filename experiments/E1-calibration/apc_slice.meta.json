@@ -1,0 +1,45 @@
+{
+ "source_csv": "/storage/scratch1/7/avandevoorde3/edgekv_data/tracelab_coding_trace_full.csv",
+ "seed": 0,
+ "n_sessions": 16,
+ "filters": {
+  "ctx": [
+   30000,
+   120000
+  ],
+  "rounds": [
+   15,
+   60
+  ]
+ },
+ "candidates": 2112,
+ "rounds": 373,
+ "source_session_ids": [
+  7015,
+  4991,
+  6116,
+  2777,
+  4426,
+  2000,
+  4696,
+  4117,
+  1714,
+  645,
+  297,
+  1841,
+  3286,
+  3599,
+  3635,
+  5365
+ ],
+ "max_prompt_len": 100492,
+ "total_input_tokens": 1307427,
+ "total_output_len_target": 175027,
+ "total_prefix_tokens": 17534019,
+ "planned_prefix_hit_rate": 0.9306089882910261,
+ "changes": [
+  "tool_wait_after_ms := 0",
+  "arrival_time := 0",
+  "ids renumbered 0..n-1"
+ ]
+}
