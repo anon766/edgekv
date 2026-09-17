@@ -478,3 +478,20 @@ its error bar under concurrency, and E2 runs sessions concurrently.
 - Three GPU types served this gate (L40S, H100, A100); cache behaviour is identical
   across them, wall-clock is not (6.5 GiB single-session: 77 min on the L40S-class
   pace, 22 min on the H100).
+
+## 2026-09-17 — claude (PACE session, for dax) — E1 task 4, last row — slice, 6.5 GiB, four sessions: 16.31% vs 16.31%
+
+```
+config:       scripts/remote/pace/apc_gate.sbatch RUNS=slice_small_c4 (job 13280119), git 19413b8
+ran on:       PACE Phoenix atl1-1-01-002-28-0, gpu-a100, NVIDIA A100 80GB, embers
+```
+
+**result:** server 16.31% (3,072,576 / 18,841,446 cached prompt tokens), model 16.31%,
+**Δ +0.004 pt, 340/373 rounds exact, 348 within a block.** vLLM preempted 1 request, the
+model 3. TTFT p50 25.0 s, p90 52 s, max 231 s; 4.07 GPU-hours for the slice. Prometheus
+`prefix_cache_hits_total` 3,073,072 vs Σ`cached_tokens` 3,072,576 (probe: 496).
+`kv_cache_size_tokens` for this run's `run.json` is taken from the identical-settings
+sequential run (121,696) because this run's `server.log` was truncated by job 13279242
+(previous entry); the model's 340/373 agreement with that value is the confirmation.
+
+**verdict:** PASS. Gate closed on all six runs. E1 is complete for Qwen2.5-7B.

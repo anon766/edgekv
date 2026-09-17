@@ -235,8 +235,9 @@ and byte-identical to each other (capacity never bound with one session). Slice,
 hit at the request's admission time (the runner's first-token timestamp) rather than
 at arrival. Two vLLM rules had to be learnt from the server (final sampled token is
 never cached; admission waits on the chunked-prefill budget); both are in `apc_sim`.
-Table and analysis in `experiments/E1-calibration/result.md` §5.4; the 6.5 GiB
-four-session run was still going at hand-off (log has the interim).
+At 6.5 GiB with four
+sessions: **16.31% vs 16.31%, Δ +0.004 pt, 340/373 exact.** Table and analysis in
+`experiments/E1-calibration/result.md` §5.4.
 
 **Left for the next session / dax**
 - Decide the prefill cost-model shape (above). Three-line change in `cost.py`.

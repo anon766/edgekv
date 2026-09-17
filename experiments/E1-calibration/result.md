@@ -2,8 +2,7 @@
 
 **Run:** 2026-09-16/17 · Claude Code session on PACE Phoenix, for dax · `embers` QOS
 **Verdict:** PASS. Tasks 1–3 measured (§5.1–5.3); the APC gate (§5.4) passes on every run, including four sessions in flight. Task 2 exposes a shape error in the cost model — see §6 and §9.
-**Status:** complete except the 6.5 GiB four-session row in §5.4, which was still running
-at hand-off and is filled in by the log's last entry.
+**Status:** complete.
 
 New to the project? Read `docs/09-glossary.md` first — it defines every term used
 here. Unexplained shorthand in this file is a bug; please fix it or file it.
@@ -215,7 +214,7 @@ what vLLM reported per request (`prompt_tokens_details.cached_tokens`); "sim" is
 | `slice_kv6.5g` (H100) | our slice, 114,688-token window | 121,696 | 373 | 93.06% | **92.35%** | **92.35%** | **−0.002 pt** | **365 / 373** | 370 | 93,267 |
 | `slice_kv22g` | our slice | 421,088 | 373 | 93.06% | **92.35%** | **92.35%** | **−0.002 pt** | **365 / 373** | 370 | 74,555 |
 | `slice_kv8g_c4` (A100) | our slice, **4 sessions in flight** | 149,792 | 373 | 93.06% | **16.82%** | **16.78%** | **−0.03 pt** | **260 / 373** | 267 | 982k (3 vLLM preemptions) |
-| `slice_kv6.5g_c4` (A100) | our slice, 4 in flight, 114,688 window | 121,696 | *running* | 93.06% | *pending* | | | | | |
+| `slice_kv6.5g_c4` (A100) | our slice, 4 in flight, 114,688 window | 121,696 | 373 | 93.06% | **16.31%** | **16.31%** | **+0.004 pt** | **340 / 373** | 348 | 989k (1 vLLM preemption) |
 
 A 4 GiB run was refused by vLLM: the cache must hold one request at the context
 window (7 GiB at 131k). 6.5 GiB with a 114,688-token window is the tightest setting
@@ -236,7 +235,8 @@ same cache) are what test that.
 92.35% to **16.82%**, TTFT p50 goes from 0.4 s to **20.8 s** (p90 41 s, max 186 s),
 and the whole slice takes 3.8 GPU-hours instead of 1.3 — TraceLab-shaped agent
 sessions at the concurrency of a small lab are already far past the knee of an
-8 GiB cache. The timestamp-replayed model tracks it to **−0.03 points**, exact on
+8 GiB cache. At 6.5 GiB the same four sessions hit 16.31% (TTFT p50 25 s) and the
+model is within +0.004 points, exact on 340 of 373 rounds. The timestamp-replayed model tracks it to **−0.03 points**, exact on
 260 of 373 rounds (267 within a block), once one thing is right: *when* the hit is
 computed. A request's hit is
 evaluated when vLLM schedules it, and the server log shows requests waiting for the
