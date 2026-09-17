@@ -212,8 +212,39 @@ what vLLM reported per request (`prompt_tokens_details.cached_tokens`); "sim" is
 |---|---|---|---|---|---|---|---|---|---|---|
 | `fixture_kv22g` | TraceLab fixture, 48 sessions | 421,088 | 303 | 81.66% | **81.47%** | **81.47%** | **0.000 pt** | **303 / 303** | 303 | 0 |
 | `slice_kv8g` | our slice, 16 sessions | 149,792 | 373 | 93.06% | **92.35%** | **92.35%** | **−0.002 pt** | **365 / 373** | 370 | 91,511 |
-| `slice_kv22g` | our slice | 421,088 | 373 | 93.06% | *pending* | | | | | |
-| `slice_kv4g` | our slice | ~74,900 | ≤373 | 93.06% | *pending (partial: job time limit)* | | | | | |
+| `slice_kv6.5g` (H100) | our slice, 114,688-token window | 121,696 | 373 | 93.06% | **92.35%** | **92.35%** | **−0.002 pt** | **365 / 373** | 370 | 93,267 |
+| `slice_kv22g` | our slice | 421,088 | 373 | 93.06% | **92.35%** | **92.35%** | **−0.002 pt** | **365 / 373** | 370 | 74,555 |
+| `slice_kv8g_c4` (A100) | our slice, **4 sessions in flight** | 149,792 | *203 so far* | 93.06% | **16.52%** | **16.53%** | **+0.01 pt** | **163 / 203** | 166 | — |
+| `slice_kv6.5g_c4` (A100) | our slice, 4 in flight, 114,688 window | 121,696 | *running* | 93.06% | *pending* | | | | | |
+
+A 4 GiB run was refused by vLLM: the cache must hold one request at the context
+window (7 GiB at 131k). 6.5 GiB with a 114,688-token window is the tightest setting
+the slice's 100,492-token largest prompt allows.
+
+**The 22, 8 and 6.5 GiB runs have identical totals** (17,399,680 cached of 18,841,446),
+though their sessions ran in different orders (all arrive at t=0; the runner's task
+scheduling picks). That is not a coincidence, and it is the important caveat on the
+single-session runs: with one session in flight and each session's whole footprint
+(final context plus the dead tails its truncations leave) below 121k tokens, LRU
+never has to evict anything a later request will ask for. These runs validate
+hashing, hit rules and the final-token rule under real slot recycling (93k
+recycles), **not eviction order**. The `_c4` runs (four sessions competing for the
+same cache) are what test that.
+
+**Four sessions in flight: the cache thrashes, and the model follows it.** With four
+100k-context sessions sharing 150k tokens of cache, vLLM's hit rate collapses from
+92% to **16.5%** (interim, 203 rounds) — TraceLab-shaped agent sessions at the
+concurrency of a small lab are already far past the knee of an 8 GiB cache. The
+timestamp-replayed model tracks it to **+0.01 points**, exact on 163 of 203
+rounds, once one thing is right: *when* the hit is computed. A request's hit is
+evaluated when vLLM schedules it, and the server log shows requests waiting for the
+chunked-prefill token budget ("Running 1, Waiting 3, KV usage 23%"), not for blocks.
+Computing hits at arrival over-predicted by 10 points; at the first-token time
+(the runner logs it) the error is a hundredth of a point. A physically motivated
+"first token minus prefill time at 7k tok/s" was worse (+0.36 pt). The remaining
+40 inexact rounds are timing jitter in the reconstruction plus the corpus artefact.
+This is the number the tiered simulator's *scheduler* has to hit, not just its
+cache; E2 runs sessions concurrently.
 
 Prometheus agrees with the per-request sums: over the 8 GiB run
 `vllm:prefix_cache_hits_total` = 17,400,176 blocks·16 vs Σ`cached_tokens` = 17,399,680;

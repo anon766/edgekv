@@ -219,7 +219,7 @@ def replay(records: list[dict], num_blocks: int, bs: int) -> dict:
 
 
 def replay_concurrent(records: list[dict], num_blocks: int, bs: int,
-                      prefill_tok_s: float = 7000.0) -> dict:
+                      prefill_tok_s: float = float("inf")) -> dict:
     """Several requests in flight. What the sequential replay gets for free -- WHEN a
     request's hit is computed and when its blocks are live -- now has to be
     reconstructed from the runner's client-side timestamps:
@@ -232,9 +232,12 @@ def replay_concurrent(records: list[dict], num_blocks: int, bs: int,
       decode   = output blocks allocated linearly over [first_token, complete]
       end      = hash + free at complete_timestamp.
 
-    `prefill_tok_s` is the server's prompt throughput (its log prints it; ~7k tok/s
-    for Qwen2.5-7B on an A100 with 8192-token chunks). The uncached count used for
-    timing is the server's own, so this is a timing model, not a hit model. vLLM's
+    `prefill_tok_s` places admission before the first token. The default, infinity,
+    admits AT the first token: on the 4-session run that matched the server on
+    163/203 rounds (+0.01 pt) against 155/203 (+0.36 pt) for the physically
+    motivated 7,000 tok/s, so the first-token time is the better proxy for when
+    vLLM's scheduler actually computed the hit. The uncached count used for timing
+    is the server's own, so this is a timing model, not a hit model. vLLM's
     preemptions are modelled the way V1 does them: when a block is needed and none is
     free, the latest-admitted other request is preempted (its computed blocks stay
     cached, its slots are freed) and re-admitted at its next event."""
@@ -341,8 +344,8 @@ def main() -> None:
     ap.add_argument("--out", default="", help="write the full result JSON here")
     ap.add_argument("--concurrent", action="store_true",
                     help="requests overlap (runner --max-active-sessions > 1): replay by timestamp")
-    ap.add_argument("--prefill-tok-s", type=float, default=7000.0,
-                    help="server prompt throughput used to place admission before first token")
+    ap.add_argument("--prefill-tok-s", type=float, default=float("inf"),
+                    help="admission = first_token - uncached/this; default inf = at first token")
     a = ap.parse_args()
     with open(a.log) as f:
         recs = [json.loads(line) for line in f if line.strip()]
