@@ -27,6 +27,11 @@ python -m pytest            # sanity
 Everything in Phase I weeks 1 and 4 runs on a CPU laptop. See
 [`docs/01-system-model.md`](docs/01-system-model.md) for what needs a GPU and where.
 
+## New here, or a new Claude session?
+
+`CLAUDE.md` is the durable context and is loaded automatically by Claude Code.
+`docs/10-handoff.md` is where things stand right now and what to do next.
+
 ## Map
 
 | Path | What |
