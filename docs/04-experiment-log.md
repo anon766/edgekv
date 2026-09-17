@@ -318,3 +318,58 @@ tunnel overhead and must not be cited as a bare network path.
 
 **note:** neither bug would have appeared in review -- both needed the script to
 actually be run. Worth remembering for the remote benchmarks P2 has yet to write.
+
+## 2026-09-16 — claude (PACE session, for dax) — E1 tasks 1–3 — GPU constants measured on an L40S
+
+```
+config:       scripts/remote/pace/calib_gpu.sbatch (job 13275671; a first attempt, 13275576, died on a YAML
+              serialisation bug before measuring anything and is recorded in results/raw/pace/slurm-13275576.out)
+git_sha:      66b4edf (benchmarks) — calibration written at that sha, refit at the sha of this entry
+calibration:  calibration/pace_gpu.yaml  (measured: true; sha in git)
+ran on:       PACE Phoenix atl1-1-01-004-31-0, gpu-l40s, NVIDIA L40S 46 GB, driver 595.71, embers QOS
+              vllm 0.29.0 / torch 2.13.0+cu130 / python 3.12.8; model Qwen/Qwen2.5-7B-Instruct (bf16)
+```
+
+**result:**
+- *Task 1, KV bytes/token* (`edgekv.calib.kv_bench`): the engine reserves **57,344 B/token**
+  for Qwen2.5-7B — identical to the config arithmetic `2·28·4·128·2`, and the capacity
+  cross-check (bytes set aside ÷ tokens the engine says fit) gives 57,344.2. No KV
+  quantisation, no page padding; 16-token blocks of 917,504 B. **Not Llama-3.1-8B:** gated on
+  HF, no token on this account. Llama's config-derived 131,072 is unverified but the mechanism
+  that could have broken it (padding/quantisation) did not appear here, so it is likely exact
+  too. F-2's byte table assumed 128 KB/token; for Qwen it is 2.29× smaller.
+- *Task 3, HBM↔DRAM* (`edgekv.calib.hbm_bench`, 1 GiB, best of 7): **pinned H2D 27.0 GB/s,
+  D2H 26.4 GB/s; pageable H2D 10.8, D2H 13.8 GB/s.** Flat from 64 MiB to 1 GiB. The
+  literature default was 20 GB/s "PCIe 4 pinned"; the L40S is PCIe 4 x16 and pinned copies
+  beat the guess, pageable copies are 2–2.5× slower than it. Pinned is what the tier uses.
+- *Task 2, prefill* (`edgekv.calib.prefill_bench`, prefix caching off, 5 reps, median):
+
+  | n | 1k | 2k | 4k | 8k | 16k | 32k | 64k | 128k | 200k |
+  |---|---|---|---|---|---|---|---|---|---|
+  | t (s) | 0.076 | 0.145 | 0.306 | 0.664 | 1.52 | 3.62 | 9.57 | 28.6 | 61.2 |
+  | k tok/s | 13.5 | 14.1 | 13.4 | 12.3 | 10.8 | 9.0 | 6.8 | 4.6 | 3.3 |
+
+  Power law as `cost.recompute_time()` wants it: **t = 9.28e-6 · n^1.259** (r² 0.993 in
+  log-log). But the residuals are systematic, not noise: −25% at 1k, +24% at 16–32k, **−26% at
+  200k**. A linear-plus-quadratic form **t = −4.4e-4 + 7.16e-5·n + 1.13e-9·n²** fits every
+  point within **4%**: 13,970 tok/s in the linear regime, attention overtaking at ~63k tokens.
+  The literature default (a=2.5e-6, b=1.15, "A100") predicts 1.9 s at 128k; the L40S measures
+  28.6 s.
+
+**verdict:** PASS for tasks 1 and 3 (numbers replace the guesses). Task 2 is measured but
+**the cost model's shape is wrong for it**: a single power law under-charges 200k-token
+recomputes by a quarter and over-charges 16–32k ones by a quarter, on the same GPU. Both fits
+and the raw points are in the YAML (`prefill.server_gpu.fit_quadratic`); which one
+`recompute_time()` consumes is dax's call (simulator owner). Recommendation: the quadratic.
+
+**notes:**
+- Three literature blocks deleted from `literature_defaults.yaml` (rule: no stale duplicates):
+  `models.qwen2.5-7b`, `tiers.server_dram`, `prefill.server_gpu`. `llama-3.1-8b` stays.
+- The prefill fits were re-derived on the login node from the raw points
+  (`experiments/E1-calibration/prefill_raw_qwen2.5-7b_l40s.json`, `prefill_bench --refit`)
+  after the GPU run, to add the quadratic; the raw points are the measurement, the fit is
+  arithmetic. `meta.runs.prefill_bench.refit: true` records this.
+- This is an L40S, not the A100/H100 the plan assumed — it is what embers handed out at
+  23:36. The YAML names the GPU. A100/H100 runs are one `sbatch --partition=gpu-h100` away.
+- 200k tokens needed YaRN (factor 6.26) past Qwen's 32k window; timing-valid, output-invalid.
+- Chunked prefill was on at vLLM's default 8,192-token chunks; recorded in the YAML.

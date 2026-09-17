@@ -24,12 +24,7 @@ models:
     head_dim: 128
     kv_dtype_bytes: 2      # fp16
     kv_bytes_per_token: 131072   # = 2*32*8*128*2 ; CONFIRM empirically
-  qwen2.5-7b:
-    n_layers: 28
-    n_kv_heads: 4
-    head_dim: 128
-    kv_dtype_bytes: 2
-    kv_bytes_per_token: 57344    # = 2*28*4*128*2 ; CONFIRM empirically
+  # qwen2.5-7b: MEASURED 2026-09-16 -> calibration/pace_gpu.yaml (57,344 B/token, engine == config)
 
 # --- Tier bandwidths ---------------------------------------------------------
 # UNVERIFIED. Order-of-magnitude placeholders from vendor specs and the DUAL-BLADE /
@@ -37,7 +32,7 @@ models:
 # materially lower — that is exactly why these must be replaced.
 tiers:
   server_hbm:   { capacity_bytes: 80e9, read_bw: 2.0e12, write_bw: 2.0e12, latency_s: 0.0 }   # A100/H100 class
-  server_dram:  { capacity_bytes: 512e9, read_bw: 2.0e10, write_bw: 2.0e10, latency_s: 1e-6 } # over PCIe 4 x16, pinned
+  # server_dram: MEASURED 2026-09-16 -> calibration/pace_gpu.yaml (L40S, pinned 27 GB/s; capacity is per-node)
   server_nvme:  { capacity_bytes: 4e12,  read_bw: 6.0e9,  write_bw: 4.0e9,  latency_s: 1e-4 }
   edge_hbm:     { capacity_bytes: 16e9,  read_bw: 2.0e11, write_bw: 2.0e11, latency_s: 0.0 }  # Jetson Orin class, LPDDR5 shared
   edge_dram:    { capacity_bytes: 16e9,  read_bw: 1.0e10, write_bw: 1.0e10, latency_s: 1e-6 }
@@ -49,6 +44,6 @@ tiers:
 # calibration must fit the measured curve, not a single tok/s number.
 # These placeholders are a crude power-law: t = a * n^b seconds.
 prefill:
-  server_gpu: { a: 2.5e-6, b: 1.15, note: "A100-class, 8B model, fp16 — PLACEHOLDER" }
+  # server_gpu: MEASURED 2026-09-16 -> calibration/pace_gpu.yaml (L40S; NOTE the power law misfits, see fit_quadratic there)
   edge_gpu:   { a: 4.0e-5, b: 1.20, note: "Jetson Orin-class — PLACEHOLDER" }
   rtx3090:    { a: 6.0e-6, b: 1.15, note: "PLACEHOLDER" }

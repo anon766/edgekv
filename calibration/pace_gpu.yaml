@@ -1,9 +1,240 @@
-# REQUIRES GPU ACCESS — P2, week 2. See docs/01-system-model.md.
+# MEASURED on PACE Phoenix by edgekv.calib.{kv_bench,prefill_bench,hbm_bench}.
+# Do not hand-edit; re-run the benchmark (scripts/remote/pace/calib_gpu.sbatch).
+# meta.runs records which benchmark wrote which section, and when.
 meta:
-  measured: false
-  machine: "pace_gpu"
-  measured_by: ""
-  measured_on: ""
-models: {}      # kv_bytes_per_token measured from a live engine
-tiers: {}       # hbm, dram, nvme
-prefill: {}     # fitted curve: t = a * n^b, with the raw points kept alongside
+  measured: true
+  machine: pace_gpu
+  measured_by: avandevoorde3
+  measured_on: '2026-09-17'
+  slurm_job: ''
+  node: login-phoenix-gnr-2.pace.gatech.edu
+  git_sha: 66b4edf
+  runs:
+    hbm_bench:
+      measured_on: '2026-09-16'
+      method: best-of-7 torch.Tensor.copy_ on a 1024 MiB uint8 buffer, cuda:0 <-> host, torch.cuda.synchronize()
+        bracketed
+      gpu: NVIDIA L40S
+      torch: 2.13.0+cu130
+      cuda: '13.0'
+      node: atl1-1-01-004-31-0.pace.gatech.edu
+    kv_bench:
+      measured_on: '2026-09-16'
+      model: Qwen/Qwen2.5-7B-Instruct
+      max_model_len: 8192
+      vllm: 0.29.0
+      torch: 2.13.0+cu130
+      cuda: '13.0'
+      gpu: NVIDIA L40S
+      node: atl1-1-01-004-31-0.pace.gatech.edu
+      slurm_job: '13275671'
+    prefill_bench:
+      measured_on: '2026-09-17'
+      model: Qwen/Qwen2.5-7B-Instruct
+      reps: 5
+      refit: true
+      gpu: NVIDIA L40S
+      vllm: 0.29.0
+      torch: null
+      cuda: null
+      node: null
+      slurm_job: null
+models:
+  qwen2.5-7b:
+    hf_id: Qwen/Qwen2.5-7B-Instruct
+    kv_bytes_per_token: 57344
+    source: vLLM KVCacheSpec.page_size_bytes summed over attention layers / block_size
+    n_layers: 28
+    n_kv_heads: 4
+    head_dim: 128
+    kv_dtype_bytes: 2
+    kv_cache_dtype: auto
+    config_derived_kv_bytes_per_token: 57344
+    ratio_engine_over_config: 1.0
+    engine:
+      block_size_tokens: 16
+      page_size_bytes_per_layer: 32768
+      unpadded_page_size_bytes_per_layer: 32768
+      attention_layers: 28
+      layer_kinds:
+      - FullAttentionSpec
+      num_gpu_blocks: 11170
+      kv_cache_size_tokens: 178720
+      available_kv_bytes: 10248552756
+      capacity_cross_check_bytes_per_token: 57344.2
+    note: 'engine/config ratio = 1.0000. Engine agrees with the config-derived figure: no KV quantisation,
+      no page padding, plain GQA.'
+tiers:
+  server_dram:
+    read_bw: 27030000000.0
+    write_bw: 26390000000.0
+    latency_s: 1.0e-05
+    pinned: true
+    pageable_read_bw: 10800000000.0
+    pageable_write_bw: 13780000000.0
+    raw_bytes_per_s:
+    - mb: 64
+      d2h_pinned: 26240000000.0
+      h2d_pinned: 26870000000.0
+      d2h_pageable: 13710000000.0
+      h2d_pageable: 10920000000.0
+    - mb: 256
+      d2h_pinned: 26360000000.0
+      h2d_pinned: 27000000000.0
+      d2h_pageable: 13770000000.0
+      h2d_pageable: 10810000000.0
+    - mb: 1024
+      d2h_pinned: 26390000000.0
+      h2d_pinned: 27030000000.0
+      d2h_pageable: 13780000000.0
+      h2d_pageable: 10800000000.0
+prefill:
+  server_gpu:
+    a: 9.278e-06
+    b: 1.259
+    r2_loglog: 0.99263
+    fit: least squares on log(median_s) vs log(n) over the raw points; t includes one decode step + engine
+      overhead, as a real recompute does
+    max_abs_residual_pct: 26.6
+    fit_minus_overhead:
+      a: 5.26e-06
+      b: 1.31
+      r2_loglog: 0.99634
+      overhead_s: 0.02223
+    fit_quadratic:
+      c0: -0.0004367
+      c1: 7.156e-05
+      c2: 1.128e-09
+      form: t = c0 + c1*n + c2*n^2 (seconds); 1/c1 = linear-regime tok/s; c1/c2 = length where attention
+        cost equals the linear cost
+      linear_regime_tok_per_s: 13970.0
+      crossover_n: 63460.0
+      max_abs_residual_pct: 3.99
+    which_fit: cost.recompute_time() consumes a,b. If max_abs_residual_pct of the power law is large and
+      the quadratic's is small, the power law is misspecified for this GPU and the cost model should take
+      the quadratic -- a decision for the simulator owner, recorded here.
+    gpu: NVIDIA L40S
+    model: Qwen/Qwen2.5-7B-Instruct
+    vllm: 0.29.0
+    method: LLM.generate, one request, max_tokens=1, prefix caching OFF, median of 5 reps with fresh random
+      token ids per rep
+    chunked_prefill_max_num_batched_tokens: 8192
+    native_max_position_embeddings: 32768
+    hf_overrides:
+      rope_scaling:
+        rope_type: yarn
+        factor: 6.26
+        original_max_position_embeddings: 32768
+        rope_theta: 1000000
+    note_on_overrides: Prompts beyond the model's native window use YaRN rope scaling so the engine accepts
+      them. Prefill FLOPs and memory traffic are identical under any rope scaling, so the timing is valid;
+      the generated token is not meaningful and is discarded.
+    raw_points:
+    - n: 1024
+      median_s: 0.075769
+      min_s: 0.071267
+      reps_s:
+      - 0.071267
+      - 0.074262
+      - 0.075769
+      - 0.076357
+      - 0.076507
+      tok_per_s: 13515.0
+      resid_powerlaw_pct: -24.7
+      resid_quadratic_pct: -2.3
+    - n: 2048
+      median_s: 0.14506
+      min_s: 0.14304
+      reps_s:
+      - 0.14304
+      - 0.14424
+      - 0.14566
+      - 0.14506
+      - 0.14839
+      tok_per_s: 14118.0
+      resid_powerlaw_pct: -5.84
+      resid_quadratic_pct: 3.99
+    - n: 4096
+      median_s: 0.30611
+      min_s: 0.30501
+      reps_s:
+      - 0.30611
+      - 0.30689
+      - 0.30501
+      - 0.30519
+      - 0.30749
+      tok_per_s: 13381.0
+      resid_powerlaw_pct: 6.76
+      resid_quadratic_pct: 1.79
+    - n: 8192
+      median_s: 0.66373
+      min_s: 0.65487
+      reps_s:
+      - 0.65846
+      - 0.66436
+      - 0.66373
+      - 0.67976
+      - 0.65487
+      tok_per_s: 12342.0
+      resid_powerlaw_pct: 17.8
+      resid_quadratic_pct: -0.341
+    - n: 16384
+      median_s: 1.5188
+      min_s: 1.4887
+      reps_s:
+      - 1.4887
+      - 1.7283
+      - 1.5024
+      - 1.5464
+      - 1.5188
+      tok_per_s: 10787.0
+      resid_powerlaw_pct: 23.2
+      resid_quadratic_pct: -2.9
+    - n: 32768
+      median_s: 3.6239
+      min_s: 3.6056
+      reps_s:
+      - 3.6239
+      - 3.6262
+      - 3.6056
+      - 3.6222
+      - 3.6334
+      tok_per_s: 9042.3
+      resid_powerlaw_pct: 23.6
+      resid_quadratic_pct: -1.89
+    - n: 65536
+      median_s: 9.5695
+      min_s: 9.5233
+      reps_s:
+      - 9.5233
+      - 9.551
+      - 9.5695
+      - 9.6018
+      - 9.7096
+      tok_per_s: 6848.4
+      resid_powerlaw_pct: 12.0
+      resid_quadratic_pct: -0.383
+    - n: 131072
+      median_s: 28.627
+      min_s: 28.553
+      reps_s:
+      - 28.668
+      - 28.655
+      - 28.627
+      - 28.597
+      - 28.553
+      tok_per_s: 4578.6
+      resid_powerlaw_pct: -10.5
+      resid_quadratic_pct: 0.44
+    - n: 204800
+      median_s: 61.209
+      min_s: 61.19
+      reps_s:
+      - 61.282
+      - 61.225
+      - 61.209
+      - 61.19
+      - 61.201
+      tok_per_s: 3345.9
+      resid_powerlaw_pct: -26.6
+      resid_quadratic_pct: 1.22

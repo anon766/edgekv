@@ -16,8 +16,8 @@ def env_provenance() -> dict:
 
     return {
         "vllm": vllm.__version__,
-        "torch": torch.__version__,
-        "cuda": torch.version.cuda,
+        "torch": str(torch.__version__),
+        "cuda": str(torch.version.cuda),
         "gpu": torch.cuda.get_device_name(0) if torch.cuda.is_available() else "none",
         "node": platform.node(),
         "slurm_job": os.environ.get("SLURM_JOB_ID", ""),

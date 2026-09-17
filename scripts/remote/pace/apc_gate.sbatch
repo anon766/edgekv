@@ -15,9 +15,10 @@
 #SBATCH --qos=embers
 #SBATCH --partition=gpu-h100,gpu-h200,gpu-a100,gpu-l40s
 #SBATCH --gres=gpu:1
-#SBATCH --cpus-per-task=8
-#SBATCH --mem=96G
-#SBATCH --time=05:00:00
+#SBATCH --constraint="H100|H200|A100|L40S"   # PACE silently appends gpu-v100 to the partition list; V100 (sm70) cannot run vLLM 0.29
+#SBATCH --cpus-per-task=4
+#SBATCH --mem=64G
+#SBATCH --time=04:00:00
 #SBATCH --requeue
 #SBATCH --output=results/raw/pace/slurm-%j.out
 set -uo pipefail
@@ -32,6 +33,12 @@ MAXLEN=131072
 OUTROOT=results/raw/pace/apc
 mkdir -p "$OUTROOT"
 GiB=$((1024*1024*1024))
+# "no pressure" capacity: 32 GiB, or what fits beside ~17 GiB of weights+activations on a
+# smaller GPU (L40S 46 GB -> ~22 GiB). The embers queue picks the GPU; run.json records it.
+GPU_MIB=$(nvidia-smi --query-gpu=memory.total --format=csv,noheader,nounits | head -1)
+LARGE=$(( (GPU_MIB * 9 / 10 - 18 * 1024) * 1024 * 1024 ))
+[ "$LARGE" -gt $((32 * GiB)) ] && LARGE=$((32 * GiB))
+LARGE_G=$(( LARGE / GiB ))
 
 echo "== $(date -Is) job $SLURM_JOB_ID on $(hostname) $SLURM_JOB_PARTITION"
 nvidia-smi --query-gpu=name,memory.total --format=csv
@@ -41,7 +48,7 @@ serve() {  # $1 = kv-cache bytes, $2 = server log
         --enable-prefix-caching --enable-prompt-tokens-details --block-size 16 \
         --max-model-len $MAXLEN --max-num-seqs 8 --gpu-memory-utilization 0.9 --seed 0 \
         --hf-overrides '{"rope_scaling":{"rope_type":"yarn","factor":4.0,"original_max_position_embeddings":32768}}' \
-        --kv-cache-memory-bytes "$1" --disable-log-requests > "$2" 2>&1 &
+        --kv-cache-memory-bytes "$1" > "$2" 2>&1 &
     SERVER_PID=$!
     for _ in $(seq 1 240); do
         curl -sf "http://127.0.0.1:$PORT/health" >/dev/null 2>&1 && return 0
@@ -84,9 +91,9 @@ FIX=third_party/TraceLab/replay/examples/multi_session_large.csv
 SLICE=experiments/E1-calibration/apc_slice.csv
 
 # 1. ground-truth fixture, capacity >> footprint: server must reproduce the planned rate
-run_one fixture_kv32g   "$FIX"   $((32*GiB))
+run_one "fixture_kv${LARGE_G}g" "$FIX"   "$LARGE"
 # 2. TraceLab slice, three capacities: no pressure -> heavy pressure
-run_one slice_kv32g     "$SLICE" $((32*GiB))
+run_one "slice_kv${LARGE_G}g"   "$SLICE" "$LARGE"
 run_one slice_kv8g      "$SLICE" $((8*GiB))
 run_one slice_kv4g      "$SLICE" $((4*GiB))
 echo "== $(date -Is) done"

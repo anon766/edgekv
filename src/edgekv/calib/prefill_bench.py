@@ -57,6 +57,19 @@ def fit_power_law(ns: list[float], ts: list[float]) -> tuple[float, float, float
     return math.exp(la), b, 1 - ss_res / ss_tot if ss_tot else 1.0
 
 
+def fit_quadratic(ns: list[float], ts: list[float]) -> tuple[float, float, float]:
+    """t = c0 + c1*n + c2*n^2, least squares weighted by 1/t so every decade counts
+    equally. Physically: c1 is the linear (MLP + KV write) cost per token, c2 the
+    attention cost per token pair; c1/c2 is the length at which they are equal."""
+    import numpy as np
+    n = np.asarray(ns, float)
+    t = np.asarray(ts, float)
+    A = np.stack([np.ones_like(n), n, n * n], 1)
+    w = 1 / t
+    c, *_ = np.linalg.lstsq(A * w[:, None], t * w, rcond=None)
+    return float(c[0]), float(c[1]), float(c[2])
+
+
 def _time_one(llm, ids: list[int], sp) -> float:
     from vllm import TokensPrompt
     t0 = time.perf_counter()
@@ -114,18 +127,39 @@ def run(a) -> dict:
             with open(a.progress, "w") as f:
                 json.dump(progress, f, indent=1)
 
+    progress["native_max_pos"] = native
+    progress["overrides"] = overrides
+    progress["max_num_batched_tokens"] = int(sched.max_num_batched_tokens)
+    progress["max_num_seqs"] = int(sched.max_num_seqs)
+    progress["env"] = env_provenance()
+    if a.progress:
+        with open(a.progress, "w") as f:
+            json.dump(progress, f, indent=1)
+    return fits_from_progress(progress)
+
+
+def fits_from_progress(progress: dict) -> dict:
+    """Everything derived from the raw points. `--refit` re-runs only this."""
     pts = sorted(progress["points"].values(), key=lambda p: p["n"])
     ns = [p["n"] for p in pts]
     ts = [p["median_s"] for p in pts]
+    ovh = progress["overhead_s"]
     a_raw, b_raw, r2_raw = fit_power_law(ns, ts)
     ts_c = [max(t - ovh, 1e-6) for t in ts]
     a_c, b_c, r2_c = fit_power_law(ns, ts_c)
+    c0, c1, c2 = fit_quadratic(ns, ts)
+    for p_, n, t in zip(pts, ns, ts, strict=True):
+        p_["resid_powerlaw_pct"] = (a_raw * n ** b_raw / t - 1) * 100
+        p_["resid_quadratic_pct"] = ((c0 + c1 * n + c2 * n * n) / t - 1) * 100
     return {
         "points": pts, "overhead_s": ovh,
         "fit_raw": (a_raw, b_raw, r2_raw), "fit_minus_overhead": (a_c, b_c, r2_c),
-        "native_max_pos": native, "overrides": overrides,
-        "max_num_batched_tokens": int(sched.max_num_batched_tokens),
-        "max_num_seqs": int(sched.max_num_seqs), "env": env_provenance(),
+        "fit_quadratic": (c0, c1, c2),
+        "max_abs_resid_powerlaw_pct": max(abs(p_["resid_powerlaw_pct"]) for p_ in pts),
+        "max_abs_resid_quadratic_pct": max(abs(p_["resid_quadratic_pct"]) for p_ in pts),
+        "native_max_pos": progress.get("native_max_pos"), "overrides": progress.get("overrides"),
+        "max_num_batched_tokens": progress.get("max_num_batched_tokens"),
+        "max_num_seqs": progress.get("max_num_seqs"), "env": progress.get("env", {}),
     }
 
 
@@ -143,6 +177,8 @@ def main() -> None:
     ap.add_argument("--progress", default="", help="JSON checkpoint for restartability")
     ap.add_argument("--out", default="-", help="YAML path to MERGE into, or - for stdout")
     ap.add_argument("--dry-run", action="store_true", help="print the plan and exit (no GPU)")
+    ap.add_argument("--refit", action="store_true",
+                    help="no GPU: rebuild the YAML section from the raw points in --progress")
     a = ap.parse_args()
 
     if a.dry_run:
@@ -151,19 +187,49 @@ def main() -> None:
         print(f"rope overrides for {max(sizes)+64}: {rope_overrides(native_max_pos(a.model), max(sizes)+64)}")
         return
 
-    r = run(a)
+    if a.refit:
+        with open(a.progress) as f:
+            progress = json.load(f)
+        if "env" not in progress and a.out != "-" and os.path.exists(a.out):
+            # raw points written by an earlier version of this tool: take the run's
+            # provenance from the section it wrote, so the refit cites the same GPU run
+            import yaml
+            with open(a.out) as f:
+                old = (yaml.safe_load(f) or {}).get("prefill", {}).get(a.device, {})
+            progress["env"] = {"gpu": old.get("gpu"), "vllm": old.get("vllm"),
+                               "torch": None, "cuda": None, "node": None, "slurm_job": None}
+            progress["native_max_pos"] = old.get("native_max_position_embeddings")
+            progress["overrides"] = old.get("hf_overrides")
+            progress["max_num_batched_tokens"] = old.get("chunked_prefill_max_num_batched_tokens")
+        r = fits_from_progress(progress)
+    else:
+        r = run(a)
     ar, br, r2r = r["fit_raw"]
+    c0, c1, c2 = r["fit_quadratic"]
     ac, bc, r2c = r["fit_minus_overhead"]
     doc = {
-        "meta": run_meta("prefill_bench", model=a.model, reps=a.reps, **r["env"]),
+        "meta": run_meta("prefill_bench", model=a.model, reps=a.reps, refit=a.refit, **r["env"]),
         "prefill": {
             a.device: {
                 "a": float(f"{ar:.4g}"), "b": float(f"{br:.4g}"), "r2_loglog": float(f"{r2r:.5f}"),
                 "fit": "least squares on log(median_s) vs log(n) over the raw points; "
                        "t includes one decode step + engine overhead, as a real recompute does",
+                "max_abs_residual_pct": float(f"{r['max_abs_resid_powerlaw_pct']:.3g}"),
                 "fit_minus_overhead": {"a": float(f"{ac:.4g}"), "b": float(f"{bc:.4g}"),
                                        "r2_loglog": float(f"{r2c:.5f}"),
                                        "overhead_s": float(f"{r['overhead_s']:.4g}")},
+                "fit_quadratic": {
+                    "c0": float(f"{c0:.4g}"), "c1": float(f"{c1:.4g}"), "c2": float(f"{c2:.4g}"),
+                    "form": "t = c0 + c1*n + c2*n^2 (seconds); 1/c1 = linear-regime tok/s; "
+                            "c1/c2 = length where attention cost equals the linear cost",
+                    "linear_regime_tok_per_s": float(f"{1 / c1:.4g}") if c1 > 0 else None,
+                    "crossover_n": float(f"{c1 / c2:.4g}") if c2 > 0 else None,
+                    "max_abs_residual_pct": float(f"{r['max_abs_resid_quadratic_pct']:.3g}"),
+                },
+                "which_fit": ("cost.recompute_time() consumes a,b. If max_abs_residual_pct of the "
+                              "power law is large and the quadratic's is small, the power law is "
+                              "misspecified for this GPU and the cost model should take the "
+                              "quadratic -- a decision for the simulator owner, recorded here."),
                 "gpu": r["env"]["gpu"], "model": a.model, "vllm": r["env"]["vllm"],
                 "method": f"LLM.generate, one request, max_tokens=1, prefix caching OFF, "
                           f"median of {a.reps} reps with fresh random token ids per rep",
@@ -178,15 +244,21 @@ def main() -> None:
                 "raw_points": [{"n": p["n"], "median_s": float(f"{p['median_s']:.5g}"),
                                 "min_s": float(f"{p['min_s']:.5g}"),
                                 "reps_s": [float(f"{x:.5g}") for x in p["reps_s"]],
-                                "tok_per_s": float(f"{p['n']/p['median_s']:.5g}")}
+                                "tok_per_s": float(f"{p['n']/p['median_s']:.5g}"),
+                                "resid_powerlaw_pct": float(f"{p['resid_powerlaw_pct']:.3g}"),
+                                "resid_quadratic_pct": float(f"{p['resid_quadratic_pct']:.3g}")}
                                for p in r["points"]],
             }
         },
     }
     merge_into_yaml(a.out, doc, section_comment=(
         f"# prefill.{a.device} MEASURED by edgekv.calib.prefill_bench -- do not hand-edit."))
-    print(f"# fit raw: t = {ar:.4g} * n^{br:.4f}  (r2 {r2r:.4f});  "
-          f"minus overhead {r['overhead_s']*1e3:.1f} ms: t = {ac:.4g} * n^{bc:.4f} (r2 {r2c:.4f})")
+    print(f"# fit raw: t = {ar:.4g} * n^{br:.4f}  (r2 {r2r:.4f}, max |resid| "
+          f"{r['max_abs_resid_powerlaw_pct']:.0f}%);  minus overhead {r['overhead_s']*1e3:.1f} ms: "
+          f"t = {ac:.4g} * n^{bc:.4f} (r2 {r2c:.4f})")
+    print(f"# quadratic: t = {c0:.3g} + {c1:.3g} n + {c2:.3g} n^2  (max |resid| "
+          f"{r['max_abs_resid_quadratic_pct']:.1f}%, linear regime {1/c1:.0f} tok/s, "
+          f"crossover {c1/c2:.0f} tokens)")
 
 
 if __name__ == "__main__":

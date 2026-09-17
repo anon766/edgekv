@@ -76,8 +76,8 @@ def bench(mb: int, reps: int, sizes_mb: list[int]) -> dict:
     head = rows[-1]
     return {
         "gpu": torch.cuda.get_device_name(0),
-        "torch": torch.__version__,
-        "cuda": torch.version.cuda,
+        "torch": str(torch.__version__),
+        "cuda": str(torch.version.cuda),
         "headline_mb": head["mb"],
         "rows": rows,
         "headline": head,

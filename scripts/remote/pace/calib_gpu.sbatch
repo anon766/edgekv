@@ -11,12 +11,14 @@
 #SBATCH --qos=embers
 #SBATCH --partition=gpu-h100,gpu-h200,gpu-a100,gpu-l40s
 #SBATCH --gres=gpu:1
-#SBATCH --cpus-per-task=8
-#SBATCH --mem=96G
-#SBATCH --time=02:00:00
+#SBATCH --constraint="H100|H200|A100|L40S"   # PACE silently appends gpu-v100 to the partition list; V100 (sm70) cannot run vLLM 0.29
+#SBATCH --cpus-per-task=4
+#SBATCH --mem=64G
+#SBATCH --time=01:00:00
 #SBATCH --requeue
 #SBATCH --output=results/raw/pace/slurm-%j.out
-set -euo pipefail
+set -uo pipefail
+rc=0
 cd "${SLURM_SUBMIT_DIR:-$(dirname "$0")/../../..}"
 
 source scripts/remote/pace/env.sh
@@ -29,12 +31,13 @@ nvidia-smi --query-gpu=name,memory.total,driver_version --format=csv
 $PY -c "import vllm, torch; print('vllm', vllm.__version__, 'torch', torch.__version__, 'cuda', torch.version.cuda)"
 
 echo "== hbm_bench"
-$PY -m edgekv.calib.hbm_bench --mb 1024 --reps 7 --out "$OUT"
+$PY -m edgekv.calib.hbm_bench --mb 1024 --reps 7 --out "$OUT" || rc=1
 
 echo "== kv_bench"
-$PY -m edgekv.calib.kv_bench --model "$MODEL" --out "$OUT"
+$PY -m edgekv.calib.kv_bench --model "$MODEL" --out "$OUT" || rc=1
 
 echo "== prefill_bench"
-$PY -m edgekv.calib.prefill_bench --model "$MODEL" --reps 5 --progress "$PROG" --out "$OUT"
+$PY -m edgekv.calib.prefill_bench --model "$MODEL" --reps 5 --progress "$PROG" --out "$OUT" || rc=1
 
-echo "== $(date -Is) done"
+echo "== $(date -Is) done rc=$rc"
+exit $rc

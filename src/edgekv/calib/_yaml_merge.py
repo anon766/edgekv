@@ -38,6 +38,25 @@ def run_meta(tool: str, **extra) -> dict:
     return m
 
 
+def _plain(x):
+    """PyYAML refuses str subclasses (torch's TorchVersion) and numpy scalars; coerce."""
+    if isinstance(x, dict):
+        return {str(k): _plain(v) for k, v in x.items()}
+    if isinstance(x, (list, tuple)):
+        return [_plain(v) for v in x]
+    if isinstance(x, bool) or x is None:
+        return x
+    if isinstance(x, str):
+        return str(x)
+    if isinstance(x, int):
+        return int(x)
+    if isinstance(x, float):
+        return float(x)
+    if hasattr(x, "item"):
+        return _plain(x.item())
+    return str(x)
+
+
 def merge_into_yaml(path: str, doc: dict, section_comment: str = "") -> None:
     """Merge `doc` into the YAML at `path`; '-' prints it.
 
@@ -45,6 +64,7 @@ def merge_into_yaml(path: str, doc: dict, section_comment: str = "") -> None:
     other top-level key in `doc` REPLACES the same key in the file (a benchmark owns
     its section outright, so a re-run does not leave stale sub-keys behind).
     """
+    doc = _plain(doc)
     text = _render(doc, section_comment)
     if path == "-":
         print(text, end="")
