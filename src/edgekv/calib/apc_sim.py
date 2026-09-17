@@ -158,7 +158,7 @@ def main() -> None:
     a = ap.parse_args()
     with open(a.log) as f:
         recs = [json.loads(line) for line in f if line.strip()]
-    recs = [r for r in recs if r.get("status") == "ok" or r.get("server_prompt_tokens")]
+    recs = [r for r in recs if r.get("status") in ("SUCCESS", "ok") or r.get("server_prompt_tokens")]
     recs.sort(key=lambda r: r.get("submit_timestamp", 0.0))
     res = replay(recs, a.num_blocks, a.block_size)
     summary = {k: v for k, v in res.items() if k != "per_round"}

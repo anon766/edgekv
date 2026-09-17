@@ -7,8 +7,11 @@
 # per-round JSONL + summary + server log under results/raw/pace/apc/<run>/.
 # Restartable: a run whose summary.json exists is skipped (embers preempts).
 #
-#   sbatch scripts/remote/pace/apc_gate.sbatch
+#   sbatch scripts/remote/pace/apc_gate.sbatch                       # all four runs
+#   sbatch --export=ALL,RUNS="fixture slice_large" scripts/remote/pace/apc_gate.sbatch
 #   then, on a login node:  scripts/remote/pace/apc_gate_sim.sh   (simulator side)
+# RUNS selects a subset (fixture slice_large slice_8g slice_4g) so two jobs can split
+# the work across two GPUs without writing to the same run directory.
 #
 #SBATCH --job-name=edgekv-apc
 #SBATCH --account=gts-ag117
@@ -90,10 +93,16 @@ J
 FIX=third_party/TraceLab/replay/examples/multi_session_large.csv
 SLICE=experiments/E1-calibration/apc_slice.csv
 
-# 1. ground-truth fixture, capacity >> footprint: server must reproduce the planned rate
-run_one "fixture_kv${LARGE_G}g" "$FIX"   "$LARGE"
-# 2. TraceLab slice, three capacities: no pressure -> heavy pressure
-run_one "slice_kv${LARGE_G}g"   "$SLICE" "$LARGE"
-run_one slice_kv8g      "$SLICE" $((8*GiB))
-run_one slice_kv4g      "$SLICE" $((4*GiB))
+RUNS=${RUNS:-"fixture slice_large slice_8g slice_4g"}
+for r in $RUNS; do
+    case $r in
+        # 1. ground-truth fixture, capacity >> footprint: server must reproduce the planned rate
+        fixture)     run_one "fixture_kv${LARGE_G}g" "$FIX"   "$LARGE" ;;
+        # 2. TraceLab slice, three capacities: no pressure -> heavy pressure
+        slice_large) run_one "slice_kv${LARGE_G}g"   "$SLICE" "$LARGE" ;;
+        slice_8g)    run_one slice_kv8g              "$SLICE" $((8*GiB)) ;;
+        slice_4g)    run_one slice_kv4g              "$SLICE" $((4*GiB)) ;;
+        *) echo "unknown run $r" ;;
+    esac
+done
 echo "== $(date -Is) done"
