@@ -10,7 +10,7 @@
 #   sbatch scripts/remote/pace/apc_gate.sbatch                       # all four runs
 #   sbatch --export=ALL,RUNS="fixture slice_large" scripts/remote/pace/apc_gate.sbatch
 #   then, on a login node:  scripts/remote/pace/apc_gate_sim.sh   (simulator side)
-# RUNS selects a subset (fixture slice_large slice_8g slice_4g) so two jobs can split
+# RUNS selects a subset (fixture slice_large slice_8g slice_small) so two jobs can split
 # the work across two GPUs without writing to the same run directory.
 #
 #SBATCH --job-name=edgekv-apc
@@ -46,10 +46,10 @@ LARGE_G=$(( LARGE / GiB ))
 echo "== $(date -Is) job $SLURM_JOB_ID on $(hostname) $SLURM_JOB_PARTITION"
 nvidia-smi --query-gpu=name,memory.total --format=csv
 
-serve() {  # $1 = kv-cache bytes, $2 = server log
+serve() {  # $1 = kv-cache bytes, $2 = server log, $3 = max-model-len
     "$VLLM_ENV/bin/vllm" serve "$MODEL" --port "$PORT" --served-model-name qwen \
         --enable-prefix-caching --enable-prompt-tokens-details --block-size 16 \
-        --max-model-len $MAXLEN --max-num-seqs 8 --gpu-memory-utilization 0.9 --seed 0 \
+        --max-model-len "$3" --max-num-seqs 8 --gpu-memory-utilization 0.9 --seed 0 \
         --hf-overrides '{"rope_scaling":{"rope_type":"yarn","factor":4.0,"original_max_position_embeddings":32768}}' \
         --kv-cache-memory-bytes "$1" > "$2" 2>&1 &
     SERVER_PID=$!
@@ -62,17 +62,17 @@ serve() {  # $1 = kv-cache bytes, $2 = server log
 }
 metrics() { curl -s "http://127.0.0.1:$PORT/metrics" | grep -E '^vllm:(prefix_cache_(queries|hits)|num_preemptions|gpu_cache_usage_perc)' ; }
 
-run_one() {  # $1 = run name, $2 = trace csv, $3 = kv-cache bytes
-    local name=$1 trace=$2 kv=$3 dir=$OUTROOT/$1
+run_one() {  # $1 = run name, $2 = trace csv, $3 = kv-cache bytes, [$4 = max-model-len]
+    local name=$1 trace=$2 kv=$3 dir=$OUTROOT/$1 maxlen=${4:-$MAXLEN}
     if [ -f "$dir/summary.json" ]; then echo "== skip $name (done)"; return 0; fi
     mkdir -p "$dir"
     echo "== $(date -Is) run $name  trace=$trace  kv_cache_memory_bytes=$kv"
-    serve "$kv" "$dir/server.log" || return 1
+    serve "$kv" "$dir/server.log" "$maxlen" || return 1
     grep -E "GPU KV cache size|Maximum concurrency|num_gpu_blocks|KV cache" "$dir/server.log" | head -5
     metrics > "$dir/metrics_before.txt"
     "$SESSION_RUNNER" --trace "$trace" --text-file "$TEXT" --tokenizer "$SNAP/tokenizer.json" \
         --model qwen --base-url "http://127.0.0.1:$PORT/v1" --max-active-sessions 1 \
-        --max-model-len $MAXLEN --fail-on-context-overflow --stream-idle-timeout-secs 1800 \
+        --max-model-len "$maxlen" --fail-on-context-overflow --stream-idle-timeout-secs 1800 \
         --summary-path "$dir/summary.json" --log-path "$dir/rounds.jsonl" 2> "$dir/runner.stderr"
     local rc=$?
     metrics > "$dir/metrics_after.txt"
@@ -80,7 +80,7 @@ run_one() {  # $1 = run name, $2 = trace csv, $3 = kv-cache bytes
     kv_tokens=$(grep -oE "GPU KV cache size: [0-9,]+ tokens" "$dir/server.log" | head -1 | tr -d ',' | grep -oE "[0-9]+")
     cat > "$dir/run.json" <<J
 {"run": "$name", "trace": "$trace", "kv_cache_memory_bytes": $kv, "kv_cache_size_tokens": ${kv_tokens:-null},
- "block_size": 16, "model": "$MODEL", "max_model_len": $MAXLEN, "max_active_sessions": 1,
+ "block_size": 16, "model": "$MODEL", "max_model_len": $maxlen, "max_active_sessions": 1,
  "gpu": "$(nvidia-smi --query-gpu=name --format=csv,noheader | head -1)", "slurm_job": "$SLURM_JOB_ID",
  "node": "$(hostname)", "vllm": "$($PY -c 'import vllm;print(vllm.__version__)')", "runner_rc": $rc}
 J
@@ -93,7 +93,11 @@ J
 FIX=third_party/TraceLab/replay/examples/multi_session_large.csv
 SLICE=experiments/E1-calibration/apc_slice.csv
 
-RUNS=${RUNS:-"fixture slice_large slice_8g slice_4g"}
+# slice_small: the tightest capacity vLLM accepts. It must hold one max-length request
+# (the slice's largest prompt is 100,492 tokens; 4 GiB was refused for a 131k window), so
+# the window is cut to 114,688 and the cache to 6.5 GiB = ~113k tokens: one session's
+# context, and nothing else survives across sessions.
+RUNS=${RUNS:-"fixture slice_large slice_8g slice_small"}
 for r in $RUNS; do
     case $r in
         # 1. ground-truth fixture, capacity >> footprint: server must reproduce the planned rate
@@ -101,7 +105,7 @@ for r in $RUNS; do
         # 2. TraceLab slice, three capacities: no pressure -> heavy pressure
         slice_large) run_one "slice_kv${LARGE_G}g"   "$SLICE" "$LARGE" ;;
         slice_8g)    run_one slice_kv8g              "$SLICE" $((8*GiB)) ;;
-        slice_4g)    run_one slice_kv4g              "$SLICE" $((4*GiB)) ;;
+        slice_small) run_one slice_kv6.5g            "$SLICE" $((13*GiB/2)) 114688 ;;
         *) echo "unknown run $r" ;;
     esac
 done
