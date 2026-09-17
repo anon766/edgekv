@@ -9,6 +9,10 @@ Rules modelled (vLLM 0.29, `vllm/v1/core/`):
   * block-granular hashing: only FULL blocks (16 tokens) are cacheable
   * a hit is the longest resident prefix, capped so at least one prompt token is
     computed (`max_cache_hit_length = num_tokens - 1`)
+  * the final sampled token is never fed back through the model, so its KV is
+    never computed: a finished request has prompt + output - 1 computed tokens, and
+    only full blocks of THOSE are hashed (caught by the fixture: a request ending
+    exactly on a block boundary left its last block uncached)
   * on request finish, blocks are freed tail-first onto an LRU queue; the partial
     last block is never hashed and is reused first
   * eviction takes the LRU head; single request in flight (`--max-active-sessions 1`)
@@ -65,9 +69,9 @@ class VllmPrefixCache:
             self.free.pop(s, None)          # referenced: not evictable while running
         hit = len(hit_slots)
 
-        total = num_prompt_tokens + num_output_tokens
-        n_full = total // bs
-        n_alloc = math.ceil(total / bs) - hit
+        computed = num_prompt_tokens + max(num_output_tokens, 1) - 1   # last token: sampled, not computed
+        n_full = computed // bs
+        n_alloc = math.ceil(computed / bs) - hit
         new_slots = [self._take_slot() for _ in range(n_alloc)]
 
         # keys for the blocks this request will have hashed by the time it finishes:
@@ -109,10 +113,10 @@ class SessionChain:
         return keys, n_prompt
 
     def finish(self, prompt_keys: list[tuple], n_prompt: int, n_out: int) -> list[tuple]:
-        total = n_prompt + n_out
-        out_keys = [self._fresh(i) for i in range(len(prompt_keys), total // self.bs)]
+        computed = n_prompt + max(n_out, 1) - 1          # see VllmPrefixCache.run_request
+        out_keys = [self._fresh(i) for i in range(len(prompt_keys), computed // self.bs)]
         self.keys = prompt_keys + out_keys
-        self.ctx_len = total
+        self.ctx_len = n_prompt + n_out
         return out_keys
 
 

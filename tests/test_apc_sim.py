@@ -12,10 +12,18 @@ def _rec(sid, i, prefix, inp, out, cached=None):
 
 
 def test_second_round_hits_full_blocks_of_previous_context():
-    # round 0: 100 prompt + 20 out = 120 tokens -> 7 full blocks hashed, 8 tokens partial
+    # round 0: 100 prompt + 20 out = 120 tokens, 119 computed -> 7 full blocks hashed
     # round 1 keeps 120 as prefix, adds 40: hits 7 blocks = 112 tokens
     r = replay([_rec("a", 0, 0, 100, 20), _rec("a", 1, 120, 40, 0)], num_blocks=1000, bs=BS)
     assert [x["sim_cached"] for x in r["per_round"]] == [0, 112]
+
+
+def test_last_sampled_token_is_not_cached():
+    # 100 prompt + 28 output = 128 = 8 blocks exactly, but the 128th token is only
+    # sampled, never computed, so block 8 is short by one and not hashed: next round
+    # hits 7 blocks. Caught on TraceLab's fixture (12 of 208 rounds).
+    r = replay([_rec("a", 0, 0, 100, 28), _rec("a", 1, 128, 40, 0)], num_blocks=1000, bs=BS)
+    assert r["per_round"][1]["sim_cached"] == 112
 
 
 def test_at_least_one_token_is_computed():
