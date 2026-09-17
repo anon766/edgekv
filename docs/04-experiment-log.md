@@ -373,3 +373,53 @@ and the raw points are in the YAML (`prefill.server_gpu.fit_quadratic`); which o
   23:36. The YAML names the GPU. A100/H100 runs are one `sbatch --partition=gpu-h100` away.
 - 200k tokens needed YaRN (factor 6.26) past Qwen's 32k window; timing-valid, output-invalid.
 - Chunked prefill was on at vLLM's default 8,192-token chunks; recorded in the YAML.
+
+## 2026-09-17 — claude (PACE session, for dax) — E1 task 4 — APC gate: vLLM vs block-cache model, exact on the fixture, −0.002 pt under 91k evictions
+
+```
+config:       scripts/remote/pace/apc_gate.sbatch (jobs 13275594, 13276373), experiments/E1-calibration/apc_slice.csv
+              (16 TraceLab sessions / 373 rounds, seed 0, meta in apc_slice.meta.json), TraceLab fixture
+              third_party/TraceLab/replay/examples/multi_session_large.csv (48 sessions / 303 rounds)
+git_sha:      557c475 (apc_sim with the final-token rule)
+calibration:  none consumed — this measures the cache, not the cost model
+ran on:       PACE Phoenix gpu-l40s (atl1-1-01-004-31-0 and -33-0), NVIDIA L40S 46 GB, embers QOS
+              vllm 0.29.0 serve, --enable-prefix-caching --enable-prompt-tokens-details --block-size 16
+              --max-model-len 131072 (YaRN x4) --kv-cache-memory-bytes {22 GiB, 8 GiB, 4 GiB};
+              session_runner (TraceLab 11b8b14, rustup stable) --max-active-sessions 1, text pool enwik9
+```
+
+**result:** per-round comparison of vLLM's reported `cached_tokens` against
+`edgekv.calib.apc_sim` (a model of vLLM V1's prefix cache) on the same request log:
+
+| run | KV tokens | rounds | planned | server | sim | Δ | exact rounds |
+|---|---|---|---|---|---|---|---|
+| fixture, 22 GiB | 421,088 | 303 | 81.66% | 81.47% | 81.47% | 0.000 pt | 303/303 |
+| slice, 8 GiB | 149,792 | 373 | 93.06% | 92.35% | 92.35% | −0.002 pt | 365/373 |
+| slice, 22 GiB | 421,088 | 373 | 93.06% | *running at time of entry — see the addendum below* | | | |
+| slice, 4 GiB | ~74,900 | partial | 93.06% | *same* | | | |
+
+The 8 GiB run evicted 91,511 blocks (model's count); all 8 disagreeing rounds are the
+server hitting *past* `prefix_len` — the runner's fresh input equalled the previous
+output because Qwen reproduces enwik9 at temperature 0 (previews show the XML dump
+structure verbatim). Harness artefact, upper-bounds the server, worth 0.002 points.
+
+**verdict:** PASS against the gate in `experiments/E1-calibration/README.md` ("within
+~5 points"): the discrepancy is three orders of magnitude inside it and is explained
+round by round. With the caveat that this validates a model of *vLLM's* cache, not
+`edgekv.sim.engine` (still a stub): the tiered engine must reproduce
+`results/raw/pace/apc/*/sim.json` in `server_only` before it inherits this result.
+
+**notes:**
+- Two rules were learnt from the server, not the docs: the final sampled token is
+  never computed, so a request ending on a block boundary leaves that block unhashed
+  (12/208 fixture rounds wrong until modelled, then 0/303); and a block-aligned prefix
+  hits one block fewer than `prefix_len/16` when it *is* the whole prompt (the
+  "compute at least one token" cap). Both are unit-tested.
+- 24 s per round on the L40S (decode ~30 tok/s single-stream, prefill of misses) makes
+  the 373-round slice a 2.5 h run — one capacity per 4 h job. The fixture takes 25 min.
+- The first job's 32 GiB KV setting OOMed on the 46 GB L40S twice (fixture and slice)
+  before the 8 GiB run; the script now sizes the no-pressure run to the GPU.
+- Prometheus `prefix_cache_hits_total` agrees with Σ`cached_tokens` up to the runner's
+  preflight probe (496 tokens), so either counter can be cited.
+- TTFT on the 8 GiB run: p50 0.40 s, p90 1.5 s, max 16.7 s (a 90k-token recompute
+  after the cache turned over) — the shape E2 is about, seen on real hardware.

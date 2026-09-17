@@ -1,6 +1,7 @@
 # Handoff — state of play and next actions
 
-**Written 2026-09-16 by the laptop session, for a Claude Code session on PACE.**
+**Written 2026-09-16 by the laptop session, for a Claude Code session on PACE.
+Updated 2026-09-17 by that PACE session — see §7 for what it did and what is left.**
 This file is point-in-time; `CLAUDE.md` is the durable context. Update this file at
 every handoff, and append rather than overwrite when history matters.
 
@@ -47,6 +48,9 @@ The simulator's cost model (`src/edgekv/sim/cost.py`) needs four things it curre
 takes from `calibration/literature_defaults.yaml`, which is **UNCALIBRATED** by
 definition. Each replaces a guess with a measurement:
 
+**Status 2026-09-17: tasks 1–3 DONE (`calibration/pace_gpu.yaml`, measured on an L40S
+with Qwen2.5-7B); task 4 measured, see §7.** The table below is the original brief.
+
 | # | measurement | why it matters | writes |
 |---|---|---|---|
 | 1 | **KV bytes/token from a live engine** | F-2's entire byte axis is scaled by this. Config says 128 KB/token for Llama-3.1-8B; GQA and KV quantisation change it by integer factors. One wrong factor rescales every "does this regime occur" claim | `calibration/pace_gpu.yaml: models` |
@@ -68,8 +72,14 @@ Do them in that order. 1 is quickest and most load-bearing; 4 is the biggest.
 
 ## 3. Setting up on PACE
 
-Nothing below has been verified on PACE yet — the laptop session could not reach it.
-**Verify each step and correct this file where it is wrong.**
+**Superseded 2026-09-17 by `scripts/remote/pace.md`**, which records what actually
+worked. Short version: the checkout is on the group project share, not scratch; no
+`module load` is needed for python (uv) or CUDA (the vLLM wheel is self-contained);
+`gh` is absent (curl the manifest URLs); system `cargo` is too old (rustup in scratch);
+the model is **Qwen2.5-7B-Instruct** because Llama is gated and there is no HF token;
+jobs go to `embers` on `gpu-h100,gpu-h200,gpu-a100,gpu-l40s` with a GPU-type constraint
+because PACE silently appends `gpu-v100`. `check.sh` passed cold with no manual fixes.
+The original, unverified instructions follow for the record.
 
 ```bash
 # --- where: scratch, not home. Home quotas are small and the checkout + traces is ~1.7 GB.
@@ -188,3 +198,48 @@ Every task:
   elaborate policies move the most data. Over a slow link that should get worse,
   and `bytes over link` is the metric that will show it — it does not exist in the
   server-only literature. Lead with it when E2 runs.
+
+
+---
+
+## 7. PACE session, 2026-09-16 → 17 — what happened
+
+Everything below ran on the `embers` queue; dax's own jobs were not touched.
+
+**Done and pushed**
+- `check.sh` PASS on a cold PACE clone; data verified `0/0/0`. The cold-clone
+  acceptance test is passed on a second machine, with no scaffold fixes needed.
+- **Task 1 — KV bytes/token: 57,344 B for Qwen2.5-7B**, engine == config exactly
+  (ratio 1.0000, capacity cross-check identical). No padding/quantisation factor exists
+  in vLLM 0.29 for a plain-GQA bf16 model, so Llama's 131,072 is very likely exact too,
+  but unmeasured (gated).
+- **Task 3 — HBM↔DRAM on the L40S: 27.0 / 26.4 GB/s pinned**, 10.8 / 13.8 pageable.
+- **Task 2 — prefill on the L40S:** 1k→200k tokens, 0.076 s → 61.2 s. **The power law
+  `cost.recompute_time()` consumes is the wrong shape**: residuals −25% (1k), +24%
+  (32k), −26% (200k). Linear+quadratic (`prefill.server_gpu.fit_quadratic`) is within
+  4% everywhere — 13,970 tok/s until attention takes over at ~63k tokens. Both fits
+  and the raw points are in the YAML. **Decision for dax:** switch `recompute_time()`
+  to the quadratic. It matters for H1 because the power law under-charges exactly the
+  long-context recomputes the edge regime produces.
+- The three replaced blocks are deleted from `literature_defaults.yaml`.
+- **Task 4 — APC gate, tooling:** `apc_slice.py` (16-session TraceLab slice, committed),
+  `apc_sim.py` (model of vLLM V1's prefix cache, unit-tested), `apc_gate.sbatch`
+  (vllm serve + session_runner, one request in flight, three KV capacities),
+  `apc_gate_sim.sh`. Results in §7a below as they landed.
+
+**7a. APC gate results.** The fixture: **303/303 rounds exact, Δ 0.000 pt** (server
+81.47%). The slice at 8 GiB KV, 91k evictions: **365/373 exact, Δ −0.002 pt** (server
+92.35%). Every disagreement is the harness feeding Qwen's memorised-Wikipedia output
+back as "new" input, which can only raise the server's number. Gate passed by three
+orders of magnitude — for a model of vLLM's cache. Full table, including the 22 GiB
+and 4 GiB runs, in `experiments/E1-calibration/result.md` §5.4 and the log.
+
+**Left for the next session / dax**
+- Decide the prefill cost-model shape (above). Three-line change in `cost.py`.
+- Re-derive F-2's byte table for Qwen (or get an HF token and run
+  `MODEL=meta-llama/Llama-3.1-8B-Instruct sbatch scripts/remote/pace/calib_gpu.sbatch`).
+- A100/H100 repeats of tasks 2–3 are one `sbatch --partition=gpu-h100` away; the L40S
+  numbers stand on their own but are not the "A100 minus weights" device F-2 talks about.
+- When `edgekv.sim.engine` exists, replay `results/raw/pace/apc/*/rounds.jsonl` through
+  it in `server_only` and expect `apc_sim`'s per-round numbers. That is the regression
+  test that carries the gate forward.

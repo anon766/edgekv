@@ -201,7 +201,49 @@ cost (2–2.5× slower). At 57,344 B/token, demoting a 100k-token context to DRA
 0.22 s pinned — against 20+ s to recompute it (§5.2). In the server-only regime the
 demote/recompute ratio is ~100:1, which is why the SOTA offloads without thinking.
 
-### 5.4 Task 4 — APC gate — *pending (job 13275594)*
+### 5.4 Task 4 — the APC gate
+
+All runs: vLLM 0.29.0, Qwen2.5-7B-Instruct, `--enable-prefix-caching`, 16-token blocks,
+`--max-model-len 131072` (YaRN ×4), one request in flight, NVIDIA L40S. "Server" is
+what vLLM reported per request (`prompt_tokens_details.cached_tokens`); "sim" is
+`edgekv.calib.apc_sim` on the same log with the capacity the server logged.
+
+| run | trace | KV capacity (tokens) | rounds | planned | **server** | **sim** | Δ sim−server | rounds exact | ≤1 block | evictions (sim) |
+|---|---|---|---|---|---|---|---|---|---|---|
+| `fixture_kv22g` | TraceLab fixture, 48 sessions | 421,088 | 303 | 81.66% | **81.47%** | **81.47%** | **0.000 pt** | **303 / 303** | 303 | 0 |
+| `slice_kv8g` | our slice, 16 sessions | 149,792 | 373 | 93.06% | **92.35%** | **92.35%** | **−0.002 pt** | **365 / 373** | 370 | 91,511 |
+| `slice_kv22g` | our slice | 421,088 | 373 | 93.06% | *pending* | | | | | |
+| `slice_kv4g` | our slice | ~74,900 | ≤373 | 93.06% | *pending (partial: job time limit)* | | | | | |
+
+Prometheus agrees with the per-request sums: over the 8 GiB run
+`vllm:prefix_cache_hits_total` = 17,400,176 blocks·16 vs Σ`cached_tokens` = 17,399,680;
+the 496-token difference is the runner's two-request preflight probe.
+
+**The fixture is exact.** 303 of 303 rounds, cached token for cached token. Planned
+81.66% vs measured 81.47% is TraceLab's documented block-alignment gap (a prefix that
+is not a multiple of 16 loses its last partial block), which the model reproduces.
+
+**The 8 GiB run — 91k evictions — is exact on 365 of 373 rounds**, and every one of
+the 8 disagreements has the same shape: the *server* hit blocks **beyond** `prefix_len`
+(by 16 tokens in five rounds, by 80–128 in three), never fewer than the model
+predicted. A block past the prefix can only hit if the "fresh" tokens the runner
+appended are identical to what was there before. They are, sometimes: the text pool is
+enwik9 (Wikipedia), the model was trained on Wikipedia, and at temperature 0 it emits
+the corpus's own continuation — so the previous round's *output* equals the next
+round's *input* for a few tokens (one block) or, in session 9, for 128+ tokens. The
+output previews confirm it (XML dump structure, `<username>Timwi</username>`, a
+plausible-but-wrong page id for "Atlas Shrugged"). This is an artefact of the replay
+harness (memorised corpus × greedy decoding), not of cache mechanics; it is worth
+0.002 points here and can only ever make the server look slightly *better* than the
+model. A pool the model has not memorised, or `--temperature 1`, removes it.
+
+**What the model had to get right, and the two rules it got wrong first.** Block
+hashing, the longest-prefix hit, the "at least one token computed" cap, and
+tail-first LRU freeing were pinned in unit tests before the run. Two rules were only
+learnt from the server: (1) *the final sampled token is never computed* — a request
+ending exactly on a block boundary leaves its last block unhashed (12 of 208 fixture
+rounds disagreed until this was modelled; 0 after); (2) `session_runner` reports
+status `SUCCESS`, not `ok`. Both are in `apc_sim.py` and `tests/test_apc_sim.py`.
 
 ## 6. What this means
 
