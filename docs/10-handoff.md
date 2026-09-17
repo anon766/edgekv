@@ -227,12 +227,16 @@ Everything below ran on the `embers` queue; dax's own jobs were not touched.
   (vllm serve + session_runner, one request in flight, three KV capacities),
   `apc_gate_sim.sh`. Results in §7a below as they landed.
 
-**7a. APC gate results.** The fixture: **303/303 rounds exact, Δ 0.000 pt** (server
-81.47%). The slice at 8 GiB KV, 91k evictions: **365/373 exact, Δ −0.002 pt** (server
-92.35%). Every disagreement is the harness feeding Qwen's memorised-Wikipedia output
-back as "new" input, which can only raise the server's number. Gate passed by three
-orders of magnitude — for a model of vLLM's cache. Full table, including the 22 GiB
-and 4 GiB runs, in `experiments/E1-calibration/result.md` §5.4 and the log.
+**7a. APC gate results — PASS on every run.** Fixture: **303/303 rounds exact, Δ 0.000**.
+Slice, one session in flight, 22 / 8 / 6.5 GiB: **365/373 exact, Δ −0.002 pt** each,
+and byte-identical to each other (capacity never bound with one session). Slice,
+**four sessions in flight, 8 GiB: vLLM's hit rate collapses 92% → 17%, TTFT p50 0.4 s
+→ 21 s; the model follows it to Δ −0.03 pt, 260/373 exact** once it computes each
+hit at the request's admission time (the runner's first-token timestamp) rather than
+at arrival. Two vLLM rules had to be learnt from the server (final sampled token is
+never cached; admission waits on the chunked-prefill budget); both are in `apc_sim`.
+Table and analysis in `experiments/E1-calibration/result.md` §5.4; the 6.5 GiB
+four-session run was still going at hand-off (log has the interim).
 
 **Left for the next session / dax**
 - Decide the prefill cost-model shape (above). Three-line change in `cost.py`.

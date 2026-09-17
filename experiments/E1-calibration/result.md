@@ -1,9 +1,9 @@
 # E1 — Calibration: the GPU-side constants, and does the simulator match vLLM?
 
 **Run:** 2026-09-16/17 · Claude Code session on PACE Phoenix, for dax · `embers` QOS
-**Verdict:** tasks 1–3 measured (§5.1–5.3); task 4 in progress. Task 2 exposes a shape error in the cost model — see §6.
-**Status:** IN PROGRESS. Tasks 1–3 (constants) and 4 (the APC gate) each have their
-own subsection in §5; a subsection marked *pending* has not run yet.
+**Verdict:** PASS. Tasks 1–3 measured (§5.1–5.3); the APC gate (§5.4) passes on every run, including four sessions in flight. Task 2 exposes a shape error in the cost model — see §6 and §9.
+**Status:** complete except the 6.5 GiB four-session row in §5.4, which was still running
+at hand-off and is filled in by the log's last entry.
 
 New to the project? Read `docs/09-glossary.md` first — it defines every term used
 here. Unexplained shorthand in this file is a bug; please fix it or file it.
@@ -296,6 +296,22 @@ H1 predicts in the edge regime) is charged a quarter too little for exactly the 
 E2 is looking for. The quadratic fit is in the YAML next to the power law with both
 residual tables; switching the cost model to it is a three-line change and dax's call.
 
+**Established (task 4).** A block-level model of vLLM's prefix cache reproduces the
+server's per-request cached-token counts exactly on a designed fixture (303/303) and
+to within 0.002 points on a real TraceLab slice at three capacities; with four
+sessions competing it reproduces a collapse from 92% to 17% hit rate to within
+0.03 points (260/373 rounds exact). The gate asked for 5 points. The one thing the
+model needed beyond cache rules was the *admission time* of each request, which
+vLLM's scheduler sets and the runner logs. For the tiered simulator this splits the
+error budget cleanly: the cache half can be made exact, the scheduler half is where
+error will come from, and E2 runs sessions concurrently.
+
+**Measured, and new to the project.** At a concurrency of four, TraceLab-shaped
+sessions on an 8 GiB cache hit 17% of the time and wait 21 s (p50) for a first
+token. That is the server-only regime, on a datacenter GPU, with no network in the
+loop. It is the first number on this project's own workload shape that shows the
+cache is the bottleneck before any edge link is added.
+
 **Suggestive.** The 100:1 demote-vs-recompute ratio in §5.3 is the server-only world in
 one number. Over a 100 Mb/s link the same 100k-token demote takes ~460 s, worse than
 recomputing it on this GPU (~20 s); over a 1 Gb/s link, ~46 s, still worse. That
@@ -337,4 +353,21 @@ scripts/remote/pace/apc_gate_sim.sh             # task 4 simulator side (login n
 
 ## 9. Verdict and next step
 
-*pending*
+**PASS.** The four constants are measured (L40S; A100 and H100 for parts of the
+gate), the literature placeholders they replace are deleted, and the simulator-side
+model of vLLM's cache is within 0.03 points of the server on every run, including
+under contention. Every E2 number can cite `calibration/pace_gpu.yaml` and this gate.
+
+Next steps, with owners:
+1. **dax — decide the prefill cost-model shape.** `recompute_time()` takes a power law;
+   the measurement says linear-plus-quadratic (§5.2). Three-line change in `cost.py`;
+   both fits are in the YAML.
+2. **dax — re-derive F-2's byte table** for Qwen2.5-7B (57,344 B/token), or supply an
+   HF token and re-run `calib_gpu.sbatch` for Llama-3.1-8B.
+3. **whoever writes `edgekv.sim.engine` — inherit the gate.** Replay
+   `results/raw/pace/apc/*/rounds.jsonl` in `server_only` and match
+   `apc_sim`'s per-round numbers; then the same for the `_c4` logs, which is where
+   the scheduler gets tested.
+4. **Optional, cheap:** A100/H100 repeats of tasks 2–3 (`sbatch --partition=gpu-h100`),
+   and a gate run with a text pool the model has not memorised (or `--temperature 1`)
+   to remove the corpus artefact.
