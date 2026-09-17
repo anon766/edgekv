@@ -56,17 +56,30 @@ class VllmPrefixCache:
             self.evictions += 1
         return slot
 
-    def begin(self, prompt_keys: list[tuple], num_prompt_tokens: int) -> tuple[int, dict]:
-        """Schedule a request: longest cached prefix, then allocate the rest of the
-        prompt. Returns (cached prompt tokens, handle for end())."""
-        bs = self.bs
-        max_hit_blocks = (num_prompt_tokens - 1) // bs
-        hit_slots = []
+    def _hit_slots(self, prompt_keys: list[tuple], num_prompt_tokens: int) -> list[int]:
+        max_hit_blocks = (num_prompt_tokens - 1) // self.bs
+        out = []
         for k in prompt_keys[:max_hit_blocks]:
             s = self.cached.get(k)
             if s is None:
                 break
-            hit_slots.append(s)
+            out.append(s)
+        return out
+
+    def fits(self, prompt_keys: list[tuple], num_prompt_tokens: int) -> bool:
+        """Would vLLM's scheduler admit this request now? It needs a free block for
+        every prompt block it cannot serve from cache; hit blocks that are sitting
+        in the free queue count as free to re-reference, not as demand."""
+        hit = len(self._hit_slots(prompt_keys, num_prompt_tokens))
+        return math.ceil(num_prompt_tokens / self.bs) - hit <= len(self.free) - sum(
+            1 for s in self._hit_slots(prompt_keys, num_prompt_tokens) if s in self.free)
+
+    def begin(self, prompt_keys: list[tuple], num_prompt_tokens: int) -> tuple[int, dict]:
+        """Schedule a request: longest cached prefix, then allocate the rest of the
+        prompt. Returns (cached prompt tokens, handle for end())."""
+        bs = self.bs
+        hit_slots = self._hit_slots(prompt_keys, num_prompt_tokens)
+        for s in hit_slots:
             self.free.pop(s, None)          # referenced: not evictable while running
         hit = len(hit_slots)
         n_prompt_blocks = math.ceil(num_prompt_tokens / bs)
@@ -104,6 +117,26 @@ class VllmPrefixCache:
         for slot in reversed(hashed):
             self.free[slot] = None                  # appended: tail of chain evicts first
 
+    def release(self, h: dict, chain: list[tuple]) -> None:
+        """Preempt a running request: the full blocks it has computed so far are
+        already hashed (vLLM caches on fill), everything it holds is freed
+        tail-first, and it will be re-admitted later with whatever still hits."""
+        slots = h["slots"]
+        n_full = min(len(slots), len(chain))       # allocated-but-partial last block is unhashed
+        hashed, partial = slots[:n_full], slots[n_full:]
+        for slot, k in zip(hashed[h["hit"]:], chain[h["hit"]:n_full], strict=True):
+            if k in self.cached and self.cached[k] != slot:
+                continue
+            self.slot_key[slot] = k
+            self.cached[k] = slot
+        for slot in partial:
+            self.free[slot] = None
+            self.free.move_to_end(slot, last=False)
+        for slot in reversed(hashed):
+            self.free[slot] = None
+        h["slots"] = []
+        h["hit"] = 0
+
     def run_request(self, prompt_keys: list[tuple], num_prompt_tokens: int,
                     output_keys: list[tuple], num_output_tokens: int) -> int:
         """Serve one request to completion (one in flight). Returns cached prompt tokens."""
@@ -128,6 +161,14 @@ class SessionChain:
         keep = min(prefix_len // self.bs, len(self.keys))
         n_prompt = prefix_len + input_len
         keys = self.keys[:keep] + [self._fresh(i) for i in range(keep, n_prompt // self.bs)]
+        return keys, n_prompt
+
+    def peek(self, prefix_len: int, input_len: int) -> tuple[list[tuple], int]:
+        """`prompt()` without advancing the version counter (for admission checks);
+        the fresh keys are placeholders that can never be in the cache."""
+        keep = min(prefix_len // self.bs, len(self.keys))
+        n_prompt = prefix_len + input_len
+        keys = self.keys[:keep] + [(self.sid, i, -1) for i in range(keep, n_prompt // self.bs)]
         return keys, n_prompt
 
     def finish(self, prompt_keys: list[tuple], n_prompt: int, n_out: int) -> list[tuple]:
@@ -177,38 +218,117 @@ def replay(records: list[dict], num_blocks: int, bs: int) -> dict:
     return _summarise(rows, num_blocks, bs, cache.evictions)
 
 
-def replay_concurrent(records: list[dict], num_blocks: int, bs: int) -> dict:
-    """Several requests in flight: schedule at `post_timestamp` (the moment the
-    request reached the server), hash + free at `complete_timestamp`. Output blocks
-    are allocated at completion rather than one per 16 decoded tokens, so under
-    heavy pressure the model frees slightly later than vLLM would; vLLM's own
-    preemptions (see metrics_after.txt) are not modelled at all."""
+def replay_concurrent(records: list[dict], num_blocks: int, bs: int,
+                      prefill_tok_s: float = 7000.0) -> dict:
+    """Several requests in flight. What the sequential replay gets for free -- WHEN a
+    request's hit is computed and when its blocks are live -- now has to be
+    reconstructed from the runner's client-side timestamps:
+
+      admit    = first_token - uncached_prompt_tokens / prefill_tok_s, floored at
+                 post_timestamp. vLLM computes the hit at admission, and a request
+                 waits in its FCFS queue for the chunked-prefill token budget, not just
+                 for blocks; the log shows "Running 1, Waiting 3, KV usage 23%".
+      prefill  = uncached prompt blocks allocated linearly over [admit, first_token]
+      decode   = output blocks allocated linearly over [first_token, complete]
+      end      = hash + free at complete_timestamp.
+
+    `prefill_tok_s` is the server's prompt throughput (its log prints it; ~7k tok/s
+    for Qwen2.5-7B on an A100 with 8192-token chunks). The uncached count used for
+    timing is the server's own, so this is a timing model, not a hit model. vLLM's
+    preemptions are modelled the way V1 does them: when a block is needed and none is
+    free, the latest-admitted other request is preempted (its computed blocks stay
+    cached, its slots are freed) and re-admitted at its next event."""
     cache = VllmPrefixCache(num_blocks, bs)
     chains: dict[str, SessionChain] = {}
     events = []
     for i, r in enumerate(records):
-        t0 = r.get("post_timestamp") or r["submit_timestamp"]
-        events.append((t0, 1, i, "begin"))
-        events.append((r["complete_timestamp"], 0, i, "end"))   # ends sort before begins at a tie
+        post = r.get("post_timestamp") or r["submit_timestamp"]
+        t_first = post + (r.get("first_token_ms") or 0.0) / 1000.0
+        t_end = r["complete_timestamp"]
+        uncached = int(r["prompt_len"]) - int(r.get("server_cached_prompt_tokens") or 0)
+        t_adm = max(post, t_first - uncached / prefill_tok_s)
+        n_out = int(r.get("output_len_actual") or 0)
+        events.append((t_adm, 1, i, "admit", 0))
+        # exact block budget: prompt blocks beyond the hit during prefill, then the
+        # blocks the output adds (computed = prompt + out - 1) during decode
+        n_prompt_blocks = math.ceil(int(r["prompt_len"]) / bs)
+        n_hit_blocks = int(r.get("server_cached_prompt_tokens") or 0) // bs   # timing only
+        n_new_blocks = n_prompt_blocks - n_hit_blocks
+        for k in range(1, n_new_blocks):          # block 0 comes with admission
+            events.append((t_adm + (t_first - t_adm) * k / n_new_blocks, 2, i, "grow", 1))
+        n_total_blocks = math.ceil((int(r["prompt_len"]) + max(n_out, 1) - 1) / bs)
+        n_out_blocks = n_total_blocks - n_prompt_blocks
+        for k in range(1, n_out_blocks + 1):
+            events.append((t_first + (t_end - t_first) * k / (n_out_blocks + 1), 2, i, "grow", 1))
+        events.append((t_end, 0, i, "end", 0))
     events.sort()
     rows: dict[int, dict] = {}
-    handles: dict[int, tuple] = {}
-    for _, _, i, kind in events:
+    live: dict[int, dict] = {}
+    order: list[int] = []            # admission order; vLLM preempts the latest admitted
+    preemptions = 0
+
+    def take_slot_or_preempt(me: int) -> int:
+        nonlocal preemptions
+        while not cache.free:
+            victims = [j for j in order if j != me and live[j]["slots"] and not live[j]["preempted"]]
+            if not victims:
+                raise RuntimeError("cache smaller than one request")
+            j = victims[-1]
+            cache.release(live[j], live[j]["keys"] + live[j]["out_keys"])
+            live[j]["preempted"] = True
+            preemptions += 1
+        return cache._take_slot()
+
+    def readmit(i: int) -> None:
+        h = live[i]
+        hit_slots = cache._hit_slots(h["keys"], h["n_prompt"])
+        for sl in hit_slots:
+            cache.free.pop(sl, None)
+        h["slots"] = hit_slots
+        h["hit"] = len(hit_slots)
+        h["preempted"] = False
+
+    for _, _, i, kind, _n in events:
         r = records[i]
         sid = str(r["session_id"])
-        if kind == "begin":
+        if kind == "admit":
             ch = chains.setdefault(sid, SessionChain(sid, bs))
             keys, n_prompt = ch.prompt(int(r["prefix_len"]), int(r["input_len"]))
             assert n_prompt == int(r["prompt_len"]), (n_prompt, r["prompt_len"])
-            cached, h = cache.begin(keys, n_prompt)
             n_out = int(r.get("output_len_actual") or 0)
-            out_keys = ch.finish(keys, n_prompt, n_out)   # next round of this session can't
-            handles[i] = (h, out_keys, n_out)              # start before this one completes
-            rows[i] = _row(r, sid, n_prompt, cached)
+            out_keys = ch.finish(keys, n_prompt, n_out)
+            hit_slots = cache._hit_slots(keys, n_prompt)
+            for sl in hit_slots:
+                cache.free.pop(sl, None)
+            live[i] = {"keys": keys, "n_prompt": n_prompt, "slots": list(hit_slots),
+                       "hit": len(hit_slots), "out_keys": out_keys, "n_out": n_out,
+                       "preempted": False}
+            order.append(i)
+            if len(hit_slots) < math.ceil(n_prompt / bs):
+                live[i]["slots"].append(take_slot_or_preempt(i))
+            rows[i] = _row(r, sid, n_prompt, len(hit_slots) * bs)
+        elif kind == "grow":
+            if live[i]["preempted"]:
+                readmit(i)
+            live[i]["slots"].append(take_slot_or_preempt(i))
         else:
-            h, out_keys, n_out = handles.pop(i)
-            cache.end(h, out_keys, n_out)
-    return _summarise([rows[i] for i in range(len(records))], num_blocks, bs, cache.evictions)
+            h = live.pop(i)
+            order.remove(i)
+            if h["preempted"]:
+                live[i] = h
+                readmit(i)
+                live.pop(i)
+            # end() tops up any blocks the growth model has not allocated yet
+            while len(h["slots"]) < math.ceil((h["n_prompt"] + max(h["n_out"], 1) - 1) / bs):
+                live[i] = h
+                h["slots"].append(take_slot_or_preempt(i))
+                live.pop(i)
+            cache.end(h, h["out_keys"], h["n_out"])
+    forced = preemptions
+    res = _summarise([rows[i] for i in range(len(records))], num_blocks, bs, cache.evictions)
+    res["preemptions"] = forced
+    res["prefill_tok_s"] = prefill_tok_s
+    return res
 
 
 def main() -> None:
@@ -221,12 +341,15 @@ def main() -> None:
     ap.add_argument("--out", default="", help="write the full result JSON here")
     ap.add_argument("--concurrent", action="store_true",
                     help="requests overlap (runner --max-active-sessions > 1): replay by timestamp")
+    ap.add_argument("--prefill-tok-s", type=float, default=7000.0,
+                    help="server prompt throughput used to place admission before first token")
     a = ap.parse_args()
     with open(a.log) as f:
         recs = [json.loads(line) for line in f if line.strip()]
     recs = [r for r in recs if r.get("status") in ("SUCCESS", "ok") or r.get("server_prompt_tokens")]
     recs.sort(key=lambda r: r.get("submit_timestamp", 0.0))
-    res = (replay_concurrent if a.concurrent else replay)(recs, a.num_blocks, a.block_size)
+    res = (replay_concurrent(recs, a.num_blocks, a.block_size, a.prefill_tok_s) if a.concurrent
+           else replay(recs, a.num_blocks, a.block_size))
     summary = {k: v for k, v in res.items() if k != "per_round"}
     print(json.dumps(summary, indent=1))
     if a.out:
