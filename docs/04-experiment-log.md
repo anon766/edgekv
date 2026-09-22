@@ -559,3 +559,35 @@ raised a TypeError -- or worse, string-compared. Not caught by anything we had.
 `test_measured_link_profiles_have_provenance`).
 
 **lesson:** loading a YAML is not validating it. Assert the *types* you expect.
+
+## 2026-09-22 — dax — F-4 (ICE) — MEASURED. F-4 COMPLETE.
+
+```
+tool:   scripts/remote/link_bench.sh (SSH_CONTROL multiplexed)
+path:   daxarch (home wifi) -> GT GlobalProtect VPN -> login-ice.pace.gatech.edu
+output: calibration/link_profiles.yaml : campus_wan_ice
+```
+
+| link | RTT | down (server->edge) | up (edge->server) |
+|---|---|---|---|
+| Phoenix | 14.4 ms | 74.7 Mb/s | 121.2 Mb/s |
+| ICE | 17.4 ms | 78.6 Mb/s | 143.7 Mb/s |
+
+**verdict:** F-4 COMPLETE. Two independent measurements agreeing within 5% on
+downstream, from different clusters and allocations.
+
+**the asymmetry is real and its cause is now narrowed by measurement, not guessed.**
+Downstream -- the direction a KV fetch uses -- is the slower one in both, reversing
+the usual home-broadband pattern, so the home pipe is not the constraint.
+
+I initially wrote that login-node CPU was the leading suspect (shared, busy, and the
+sender in that direction). **Checking it refuted it:** at measurement time Phoenix was
+at load 77.7 on 192 cores while ICE was at 5.5 on 64 -- 7x difference in contention --
+yet downstream differed by 5%. Local AES-128-GCM benchmarks at 11.6 GB/s, roughly
+1000x the observed rate, so local crypto is out too. That leaves the GlobalProtect
+tunnel. Two minutes of checking turned a plausible-sounding guess into a ruled-out
+one; it would otherwise have gone into the record as fact.
+
+**still to do before E2 cites these:** re-measure from campus off-VPN. If the tunnel
+is the constraint, the real campus path is faster and these are pessimistic -- which
+matters, because a pessimistic link makes our hypothesis look better than it is.

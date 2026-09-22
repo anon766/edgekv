@@ -36,9 +36,34 @@ profiles:
     availability: 1.0
     note: >-
       Downstream is SLOWER than upstream (74.7 vs 121.2 Mb/s), and downstream is the
-      direction that matters for fetching KV back from the server. Asymmetry is
-      plausible over a VPN tunnel but was not predicted; re-measure off-VPN from
-      campus before treating it as a property of the path rather than of the tunnel.
+      direction that matters for fetching KV back from the server. This reverses the
+      usual home-broadband asymmetry, so the home pipe is NOT the bottleneck. ICE
+      shows the same pattern within 5%, so it is not cluster-specific either.
+      Login-node CPU was the obvious suspect and is RULED OUT: at measurement time
+      Phoenix was at load 77.7 on 192 cores while ICE was at 5.5 on 64, a 7x
+      difference in contention, yet their downstream figures differ by 5%. Local
+      AES-128-GCM benchmarks at 11.6 GB/s, ~1000x the observed rate, so local crypto
+      is not it either. That leaves the GlobalProtect tunnel as the remaining
+      candidate. Re-measure from campus off-VPN to confirm.
+
+  - name: campus_wan_ice
+    measured: true
+    measured_on: "2026-09-22"
+    measured_by: "dax"
+    endpoint_a: "daxarch (home wifi, 192.168.86.0/24)"
+    endpoint_b: "avandevoorde3@login-ice.pace.gatech.edu"
+    over_vpn: true
+    multiplexed: true
+    method: "ssh dd, 256 MB each way -- LOWER BOUND, cipher-limited"
+    rtt_source: "median of 9 TCP handshakes to :22 (PACE blocks ICMP entirely)"
+    bandwidth_bps: 7.86298e+07        # server -> edge: the direction a KV FETCH uses
+    bandwidth_up_bps: 1.43702e+08     # edge -> server: KV offload
+    rtt_s: 0.017363
+    availability: 1.0
+    note: >-
+      Within 5% of campus_wan_phoenix on both directions despite being a different
+      cluster and allocation, so the bottleneck is shared: the VPN tunnel, the home
+      uplink, or the login nodes -- not either cluster's network.
 
   - name: campus_wan
     measured: false
