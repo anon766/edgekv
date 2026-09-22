@@ -2,7 +2,7 @@
 # F-4: measure a real edge<->server link and emit a calibration/link_profiles.yaml entry.
 #
 #   ./scripts/remote/link_bench.sh <ssh-host> <profile-name> [size-MB]
-#   ./scripts/remote/link_bench.sh dax@login-ice.pace.gatech.edu campus_wan_ice 256
+#   ./scripts/remote/link_bench.sh avandevoorde3@login-ice.pace.gatech.edu campus_wan_ice 256
 #
 # WHY NOT iperf3: university clusters firewall inbound connections, so an iperf3
 # server on PACE is unreachable from a laptop and one on a NAT'd laptop is

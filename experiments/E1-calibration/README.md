@@ -59,11 +59,11 @@ ip -br addr | grep -E 'tun|gpd'
 timeout 5 bash -c 'exec 3<>/dev/tcp/login-ice.pace.gatech.edu/22' && echo reachable
 
 # 2. key auth must work unattended -- the script uses BatchMode
-ssh -o BatchMode=yes dax@login-ice.pace.gatech.edu true && echo OK
+ssh -o BatchMode=yes avandevoorde3@login-ice.pace.gatech.edu true && echo OK
 
 # 3. measure both clusters: different allocations, different network paths
-./scripts/remote/link_bench.sh dax@login-ice.pace.gatech.edu     campus_wan_ice     256
-./scripts/remote/link_bench.sh dax@login-phoenix.pace.gatech.edu campus_wan_phoenix 256
+./scripts/remote/link_bench.sh avandevoorde3@login-ice.pace.gatech.edu     campus_wan_ice     256
+./scripts/remote/link_bench.sh avandevoorde3@login-phoenix.pace.gatech.edu campus_wan_phoenix 256
 
 # 4. paste both YAML blocks into calibration/link_profiles.yaml, fill measured_by
 # 5. log both runs in docs/04-experiment-log.md
