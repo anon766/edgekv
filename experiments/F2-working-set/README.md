@@ -31,12 +31,12 @@ LRU-leaf only. No policy comparison happens here, which is why it may run before
 
 - **`d(hit)/doubling`** is the discriminating column. Where it is large, policy choice
   can matter; where it approaches zero, every policy converges and the cell is wasted.
-- **The byte conversion matters more than the block counts.** At 64 tok/block and
-  128 KB/token for Llama-3.1-8B, 8,000 blocks is ~67 GB of KV. An A100 has 80 GB
-  before weights; a Jetson Orin has 8–64 GB shared with everything else. The E2
-  capacity axis should therefore be stated in **real device sizes** converted to
-  blocks, not round numbers — it is both more defensible and directly answers "does
-  this regime occur in practice?"
+- **The byte conversion matters more than the block counts — and it depends on the
+  model.** E1 measured Qwen2.5-7B at 57,344 B/token; Llama-3.1-8B is 131,072
+  (config-derived). At Qwen's geometry 8,000 blocks is ~29 GB; at Llama's, ~67 GB.
+  So the E2 capacity axis must be stated in **real device sizes, naming the model** —
+  see `result.md` for the current table. A capacity without a model is ambiguous by
+  a factor of 2.3.
 - KV bytes/token is currently config-derived. E1 replaces it with a measured value
   (P2, W2). That rescales the byte axis, not the block axis, so a correction there
   does not invalidate this measurement.

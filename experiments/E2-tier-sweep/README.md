@@ -40,20 +40,25 @@ count must be swept **jointly**, as `(device capacity, n_sessions)` pairs. Fixin
 session count at a convenient value would quietly decide the thing we are trying to
 measure.
 
-State capacities as **real devices**, from F-2's byte conversion (128 KB/token,
-Llama-3.1-8B — E1 will replace this with a measured value):
+State capacities as **real devices**, and **always name the model** — E1 measured
+Qwen2.5-7B at 57,344 B/token against Llama-3.1-8B's config-derived 131,072, a 2.3×
+spread across two comparable 7–8B models. A capacity without a model is ambiguous.
 
-| device | KV budget after weights | ≈ blocks |
-|---|---|---|
-| Jetson Orin 8 GB (shared) | ~4 GB | ~500 |
-| RTX 3090, 24 GB | ~8 GB | ~950 |
-| Jetson AGX Orin 64 GB (shared) | ~40 GB | ~4,800 |
-| A100 / H100, 80 GB | ~64 GB | ~7,600 |
-| 8×A100, 640 GB | ~560 GB | ~67,000 |
+| device | KV budget after weights | Qwen2.5-7B (measured) | Llama-3.1-8B (config) |
+|---|---|---|---|
+| Jetson Orin 8 GB (shared) | ~4 GB | ~1,090 blocks → 22% | ~477 → 21% |
+| RTX 3090, 24 GB | ~8 GB | ~2,180 → 35% | ~954 → 21% |
+| Jetson AGX Orin 64 GB | ~40 GB | ~10,899 → 67% | ~4,768 → 50% |
+| A100 / H100, 80 GB | ~64 GB | ~17,439 → 77% | ~7,629 → 60% |
+| 8×A100, 640 GB | ~560 GB | ~152,588 → 94% | ~66,757 → 94% |
 
-Every one of these except the last sits below F-2's knee, so the contended regime is
-not a modelling choice — it is where edge hardware lives. Stating the axis this way
-also pre-answers "does this regime actually occur?"
+The small edge devices sit well below F-2's knee under either model, so the contended
+regime is where edge hardware lives regardless — but the *server* end is not as
+contended as an earlier draft claimed (77%, not 60%, at the measured geometry). The
+edge-to-server gap is therefore **wider** than first stated, not narrower.
+
+**Treat the model as a sweep dimension, not a footnote.** Two papers reporting
+"80 GB of KV cache" may describe working sets differing by 2.3×.
 
 ### Request rate must be an explicit axis — F-3's requirement
 

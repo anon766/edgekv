@@ -55,12 +55,39 @@ def kv_bytes(n_tokens: int, model: str, calib: dict) -> float:
 
 
 def recompute_time(n_tokens: int, device: str, calib: dict) -> float:
-    """Prefill time for n_tokens on `device`, from the fitted curve t = a * n^b.
+    """Prefill time for n_tokens on `device`.
 
-    Deliberately NOT linear. Prefill is superlinear in context length; a linear model
-    flatters every cache policy equally and would hide the very effect E2 is looking
-    for. The E1 fit keeps its raw points alongside the coefficients so we can check
-    the power law actually holds over our range rather than assuming it.
+    PREFERS THE QUADRATIC FIT, falling back to the power law only if no quadratic is
+    calibrated. Measured on an L40S (E1, 2026-09-22):
+
+        power law   t = a*n^b                 max abs residual 26.6%
+        quadratic   t = c0 + c1*n + c2*n^2    max abs residual  4.0%
+
+    The power law's log-log r^2 is 0.9926, which looks excellent and is misleading --
+    r^2 in log space tolerates large proportional errors at the ends. Residuals are
+    the honest statistic here, and they say the power law is misspecified.
+
+    The quadratic is also the physically right shape: prefill is a linear term (the
+    per-token projections and MLP) plus a quadratic one (attention over the context).
+    The measured crossover, where attention cost equals the linear cost, is n = 63,460
+    -- BELOW AgentX's median input of 88,768 tokens. So our workload sits in the
+    regime where the quadratic term dominates, which is exactly where a power law
+    fitted across the whole range is least accurate.
+
+    This matters beyond curve-fitting: recompute cost is what "drop it and re-prefill"
+    is priced against. Underestimate it and offloading looks worse than it is;
+    overestimate it and it looks better. A 26% error is larger than several effects
+    E2 intends to resolve.
     """
     p = calib["prefill"][device]
-    return float(p["a"]) * (max(1, n_tokens) ** float(p["b"]))
+    n = max(1, n_tokens)
+
+    q = p.get("fit_quadratic")
+    if q is not None:
+        t = float(q["c0"]) + float(q["c1"]) * n + float(q["c2"]) * n * n
+        # c0 is a small negative intercept (engine overhead absorbed by the fit), so
+        # the polynomial can go negative for tiny n well below the fitted range.
+        # Floor at the linear term rather than at zero: a 1-token prefill is not free.
+        return max(t, float(q["c1"]) * n)
+
+    return float(p["a"]) * (n ** float(p["b"]))

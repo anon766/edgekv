@@ -24,9 +24,11 @@ Working solo until teammates join at the next class. Do not wait on them.
 ### What F-2 and F-3 established, in one paragraph each
 
 **F-2.** LRU miss-ratio curve on AgentX (120 sessions) has its knee at ~30,000 blocks.
-At 128 KB/token (Llama-3.1-8B, *config-derived — see task 3 below*), 8,000 blocks is
-67 GB, so an A100 minus weights reaches only ~60% hit rate and a Jetson Orin 8 GB
-under 20%. Every real device sits in the steep region. The knee moves with session
+At the **measured** 57,344 B/token (Qwen2.5-7B, E1), 8,000 blocks is ~29 GB: a Jetson
+Orin 8 GB reaches ~22% hit rate, a 3090 ~35%, an A100 ~77%. (An earlier draft said
+"~60% for an A100", using Llama's config-derived 131,072 — wrong by 17 points at the
+measured geometry, and corrected in `experiments/F2-working-set/result.md`.) Small
+edge devices sit deep in the steep region under either model. The knee moves with session
 count (~20k at 40 sessions), so E2 sweeps `(device capacity, n_sessions)` jointly.
 
 **F-3.** Retiming tool-call gaps to lab timescales moves recompute mass completely

@@ -112,3 +112,38 @@ def test_measured_link_profiles_have_provenance():
         for field in ("measured_on", "measured_by", "endpoint_a", "endpoint_b", "method"):
             assert p.get(field), f"{p['name']} is measured but has no {field}"
         assert "over_vpn" in p, f"{p['name']}: over_vpn must be recorded either way"
+
+
+def test_recompute_prefers_the_quadratic_fit():
+    """E1 measured max abs residual 26.6% for the power law vs 4.0% for the quadratic.
+    cost.recompute_time must use the better one when both are calibrated."""
+    from edgekv.sim.cost import recompute_time
+
+    calib = {"prefill": {"dev": {
+        "a": 9.278e-06, "b": 1.259,
+        "fit_quadratic": {"c0": -0.0004367, "c1": 7.156e-05, "c2": 1.128e-09},
+    }}}
+    n = 204288
+    quad = -0.0004367 + 7.156e-05 * n + 1.128e-09 * n * n
+    assert recompute_time(n, "dev", calib) == pytest.approx(quad, rel=1e-9)
+
+
+def test_recompute_falls_back_to_power_law_when_no_quadratic():
+    from edgekv.sim.cost import recompute_time
+
+    calib = {"prefill": {"dev": {"a": 9.278e-06, "b": 1.259}}}
+    assert recompute_time(1024, "dev", calib) == pytest.approx(9.278e-06 * 1024 ** 1.259)
+
+
+def test_recompute_never_returns_a_negative_time():
+    """c0 is a small negative intercept, so the polynomial goes negative for tiny n
+    below the fitted range. A negative recompute cost would make dropping a block
+    look profitable, which would quietly corrupt every placement decision."""
+    from edgekv.sim.cost import recompute_time
+
+    calib = {"prefill": {"dev": {
+        "a": 9.278e-06, "b": 1.259,
+        "fit_quadratic": {"c0": -0.0004367, "c1": 7.156e-05, "c2": 1.128e-09},
+    }}}
+    for n in (0, 1, 2, 5, 10, 100):
+        assert recompute_time(n, "dev", calib) > 0

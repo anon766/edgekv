@@ -128,20 +128,42 @@ Footprint: **1,036,657 distinct blocks = 66.3M tokens.**
 log-capacity at +12–15 pt per doubling: the whole range 1k–30k is contended, and a
 policy has room to matter throughout it.
 
-### The finding that matters: every real device sits in the steep region
+### The finding: small edge devices sit deep in the steep region
 
-At 128 KB/token (Llama-3.1-8B, GQA, fp16 — config-derived; E1 will measure it):
+> **Revised 2026-09-22.** The original table used 131,072 B/token (Llama-3.1-8B,
+> config-derived). E1 then **measured** Qwen2.5-7B at **57,344 B/token** — 2.3× less.
+> The miss-ratio curve above is in blocks and is unaffected; only this byte table
+> changes. **No re-run was needed.** The original claim *"even a full A100 reaches
+> only ~60%"* was wrong at the measured geometry and is corrected below.
 
-| device | KV budget after weights | ≈ blocks | LRU hit rate |
+| device | KV budget after weights | Qwen2.5-7B (57,344 B/tok, **measured**) | Llama-3.1-8B (131,072 B/tok, config) |
 |---|---|---|---|
-| Jetson Orin 8 GB (shared) | ~4 GB | ~500 | <20% |
-| RTX 3090, 24 GB | ~8 GB | ~950 | ~20% |
-| Jetson AGX Orin 64 GB (shared) | ~40 GB | ~4,800 | ~50% |
-| A100 / H100, 80 GB | ~64 GB | ~7,600 | ~60% |
-| 8×A100, 640 GB | ~560 GB | ~67,000 | ~94% |
+| | | ≈ blocks → hit | ≈ blocks → hit |
+| Jetson Orin 8 GB (shared) | ~4 GB | 1,090 → **22%** | 477 → 21% |
+| RTX 3090, 24 GB | ~8 GB | 2,180 → **35%** | 954 → 21% |
+| Jetson AGX Orin 64 GB | ~40 GB | 10,899 → **67%** | 4,768 → 50% |
+| A100 / H100, 80 GB | ~64 GB | 17,439 → **77%** | 7,629 → 60% |
+| 8×A100, 640 GB | ~560 GB | 152,588 → **94%** | 66,757 → 94% |
 
-**Even a full A100 reaches only ~60%.** Eight of them are needed to leave the
-contended region.
+The knee moves from ~252 GB (Llama) to ~110 GB (Qwen).
+
+**What survives the correction, and what does not.**
+
+- **Does not:** "even a full A100 reaches only ~60%." At the measured geometry it
+  reaches **77%**. That sentence was wrong by 17 points and should not be repeated.
+- **Survives, and strengthens:** the small edge devices are still deep in the steep
+  region — a Jetson Orin 8 GB at 22%, a 3090 at 35% — and the **edge-to-server gap
+  widens**, from 20%→60% under the old assumption to 22%→77% measured. The thing the
+  project is about is a larger effect than we thought, not a smaller one.
+- **New, and it belongs in E2's design:** KV geometry varies **2.3× across comparable
+  7–8B models**. Where a device sits on this curve depends on which model it runs, so
+  **every capacity in E2 must name its model.** Two papers reporting "80 GB of KV
+  cache" may be describing very different working sets.
+
+Both columns are correct for their own model. `src/edgekv/analysis/working_set.py`
+now reads geometry from `calibration/*.yaml`, preferring entries marked `measured`,
+so this table regenerates from whatever has been measured rather than from a constant
+in the source.
 
 ## 6. What this means
 
@@ -169,10 +191,13 @@ effect dominates is an E2 question, not an assumption. **Session count must ther
 be an E2 axis, and the capacity axis specified as (capacity, n_sessions) pairs** —
 not fixed at a convenient value.
 
-**(b) KV bytes/token is config-derived, not measured.** 128 KB/token follows from
-Llama-3.1-8B's architecture, but grouped-query attention and KV quantization change it
-by integer factors. E1 measures it from a live engine (P2, W2). A correction rescales
-the byte table, not the block table.
+**(b) KV bytes/token — now measured for one model, config-derived for the other.**
+E1 measured Qwen2.5-7B at 57,344 B/token on an L40S. Llama-3.1-8B's 131,072 remains
+config-derived because HF gating blocked the download; re-run
+`scripts/remote/pace/calib_gpu.sbatch` with a token to measure it. As predicted, the
+correction rescaled the byte table and left the block table untouched — but it moved
+the headline claim by 17 points, which is a reminder that "only the byte axis"
+is not the same as "only cosmetic".
 
 **(c) Device budgets are estimates.** "80 GB minus ~16 GB of weights" ignores
 activation memory, fragmentation, and the CUDA context; real usable KV space is

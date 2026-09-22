@@ -591,3 +591,60 @@ one; it would otherwise have gone into the record as fact.
 **still to do before E2 cites these:** re-measure from campus off-VPN. If the tunnel
 is the constraint, the real campus path is faster and these are pessimistic -- which
 matters, because a pessimistic link makes our hypothesis look better than it is.
+
+## 2026-09-22 — dax — F-2 byte table re-derived at measured KV geometry; prefill law switched
+
+**Two follow-ups from E1, both cheap, both changing a stated claim.**
+
+### F-2 byte table — no re-run needed
+
+The miss-ratio curve is stored in blocks and hit rates and is model-independent, so
+only the byte column changed. Recomputed from the existing `mrc.json`; zero compute.
+`working_set.py` now reads geometry from `calibration/*.yaml`, preferring entries
+marked `measured`, instead of a constant in the source.
+
+| device | Llama (131,072 B/tok, config) | Qwen (57,344, **measured**) |
+|---|---|---|
+| Jetson Orin 8 GB | 21% | 22% |
+| RTX 3090 24 GB | 21% | 35% |
+| Jetson AGX Orin 64 GB | 50% | 67% |
+| A100/H100 80 GB | **60%** | **77%** |
+
+**A claim of ours was wrong.** "Even a full A100 reaches only ~60%" is off by 17
+points at the measured geometry — it reaches 77%. Corrected in F-2's result.md, its
+README, E2's README, and the handoff.
+
+**What survives, and is stronger:** small edge devices remain deep in the steep region
+(Jetson 8 GB at 22%, 3090 at 35%), and the edge-to-server gap *widens* from 20%→60%
+to 22%→77%. The effect the project is about is larger than we thought.
+
+**New requirement for E2:** KV geometry varies 2.3x across comparable 7-8B models, so
+every capacity must name its model. Two papers both reporting "80 GB of KV cache" may
+describe working sets differing by more than twofold.
+
+### Prefill: power law -> quadratic
+
+E1 fitted both. Max absolute residual: power law **26.6%**, quadratic **4.0%**. The
+power law's log-log r^2 is 0.9926, which looks excellent and is misleading -- r^2 in
+log space tolerates large proportional error at the ends.
+
+`cost.recompute_time()` now prefers `fit_quadratic` and falls back to the power law
+only when no quadratic is calibrated. The quadratic is also the physically correct
+shape (linear projections + quadratic attention), and its measured crossover at
+n = 63,460 sits **below** AgentX's median input of 88,768 -- our workload is in the
+attention-dominated regime, exactly where a whole-range power law is worst.
+
+Divergence across our range:
+
+| n tokens | quadratic | power law | error |
+|---|---|---|---|
+| 1,024 | 0.074 s | 0.057 s | −23% |
+| 32,768 | 3.56 s | 4.49 s | +26% |
+| 88,768 (median) | 15.24 s | 15.75 s | +3% |
+| 204,288 (p90) | **61.69 s** | **44.98 s** | **−27%** |
+
+Wrong in both directions. This is the price of "drop it and re-prefill", so a 26%
+error is larger than several effects E2 intends to resolve.
+
+Guarded: c0 is a small negative intercept, so the polynomial goes negative for tiny n
+below the fitted range. Floored at the linear term -- a 1-token prefill is not free.
