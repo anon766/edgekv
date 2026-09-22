@@ -17,14 +17,14 @@ meta:
 
 tiers:
   edge_dram:
-    capacity_bytes: 1.6e10        # 15 GiB total; the usable share is an E2 sweep axis,
+    capacity_bytes: 1.6e+10        # 15 GiB total; the usable share is an E2 sweep axis,
                                   # not a constant -- the tool executor competes for it
     read_bw: 19020000000.0
     write_bw: 38120000000.0
-    latency_s: 1e-07
+    latency_s: 1.0e-07
 
   edge_nvme:
-    capacity_bytes: 7.6e11        # 728 GiB free
+    capacity_bytes: 7.6e+11        # 728 GiB free
     read_bw: 1354000000.0                 # 1 MiB sequential, O_DIRECT
     write_bw: 376100000.0
     read_bw_4k_random: 62990000.0       # <-- see note

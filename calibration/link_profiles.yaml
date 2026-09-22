@@ -8,49 +8,70 @@
 profiles:
   - name: lan_1g
     measured: false
-    bandwidth_bps: 1.0e9
+    bandwidth_bps: 1.0e+9
     rtt_s: 0.001
     availability: 1.0
     note: "Lab LAN — edge node and server in the same building"
 
   - name: lan_10g
     measured: false
-    bandwidth_bps: 1.0e10
+    bandwidth_bps: 1.0e+10
     rtt_s: 0.0005
     availability: 1.0
     note: "Best case; approximates a rack-local server tier"
 
+  - name: campus_wan_phoenix
+    measured: true
+    measured_on: "2026-09-22"
+    measured_by: "dax"
+    endpoint_a: "daxarch (home wifi, 192.168.86.0/24)"
+    endpoint_b: "avandevoorde3@login-phoenix.pace.gatech.edu"
+    over_vpn: true          # INCLUDES GlobalProtect tunnel overhead -- say so when citing
+    multiplexed: true       # shared ControlMaster connection, no per-stream handshake
+    method: "ssh dd, 256 MB each way -- LOWER BOUND, cipher-limited"
+    rtt_source: "median of 9 TCP handshakes to :22 (PACE blocks ICMP entirely)"
+    bandwidth_bps: 7.46615e+07        # server -> edge: the direction a KV FETCH uses
+    bandwidth_up_bps: 1.21208e+08     # edge -> server: KV offload
+    rtt_s: 0.014449
+    availability: 1.0
+    note: >-
+      Downstream is SLOWER than upstream (74.7 vs 121.2 Mb/s), and downstream is the
+      direction that matters for fetching KV back from the server. Asymmetry is
+      plausible over a VPN tunnel but was not predicted; re-measure off-VPN from
+      campus before treating it as a property of the path rather than of the tunnel.
+
   - name: campus_wan
-    measured: false           # SET TRUE after Jetson <-> PACE iperf3 (P2, W2)
-    bandwidth_bps: 1.0e9
+    measured: false
+    bandwidth_bps: 1.0e+9
     rtt_s: 0.005
     availability: 1.0
-    note: "Lab -> campus cluster. MEASURE THIS: Jetson <-> PACE"
+    note: "Optimistic placeholder for an on-campus, off-VPN path. NOT measured -- the
+           measured campus_wan_phoenix above came in 13x slower."
 
   - name: cloud_wan
     measured: false           # SET TRUE after Jetson <-> Azure iperf3 (P2, W2)
-    bandwidth_bps: 5.0e8
+    bandwidth_bps: 5.0e+8
     rtt_s: 0.030
     availability: 1.0
     note: "Lab -> cloud region. MEASURE THIS: Jetson <-> Azure VM. Our most realistic edge-server link"
 
   - name: constrained_100m
     measured: false
-    bandwidth_bps: 1.0e8
+    bandwidth_bps: 1.0e+8
     rtt_s: 0.020
     availability: 1.0
     note: "Shared/throttled site uplink"
 
   - name: constrained_10m
     measured: false
-    bandwidth_bps: 1.0e7
+    bandwidth_bps: 1.0e+7
     rtt_s: 0.100
     availability: 1.0
     note: "Remote field lab / cellular backhaul"
 
   - name: intermittent_100m
     measured: false
-    bandwidth_bps: 1.0e8
+    bandwidth_bps: 1.0e+8
     rtt_s: 0.050
     availability: 0.8
     outage_mean_s: 60

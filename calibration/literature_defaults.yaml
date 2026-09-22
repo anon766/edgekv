@@ -31,12 +31,12 @@ models:
 # Tutti / LMCache literature. Real numbers include software overhead and will be
 # materially lower — that is exactly why these must be replaced.
 tiers:
-  server_hbm:   { capacity_bytes: 80e9, read_bw: 2.0e12, write_bw: 2.0e12, latency_s: 0.0 }   # A100/H100 class
+  server_hbm:   { capacity_bytes: 80.0e+9, read_bw: 2.0e+12, write_bw: 2.0e+12, latency_s: 0.0 }   # A100/H100 class
   # server_dram: MEASURED 2026-09-16 -> calibration/pace_gpu.yaml (L40S, pinned 27 GB/s; capacity is per-node)
-  server_nvme:  { capacity_bytes: 4e12,  read_bw: 6.0e9,  write_bw: 4.0e9,  latency_s: 1e-4 }
-  edge_hbm:     { capacity_bytes: 16e9,  read_bw: 2.0e11, write_bw: 2.0e11, latency_s: 0.0 }  # Jetson Orin class, LPDDR5 shared
-  edge_dram:    { capacity_bytes: 16e9,  read_bw: 1.0e10, write_bw: 1.0e10, latency_s: 1e-6 }
-  edge_nvme:    { capacity_bytes: 1e12,  read_bw: 2.0e9,  write_bw: 1.0e9,  latency_s: 2e-4 }
+  server_nvme:  { capacity_bytes: 4.0e+12,  read_bw: 6.0e+9,  write_bw: 4.0e+9,  latency_s: 1.0e-4 }
+  edge_hbm:     { capacity_bytes: 16.0e+9,  read_bw: 2.0e+11, write_bw: 2.0e+11, latency_s: 0.0 }  # Jetson Orin class, LPDDR5 shared
+  edge_dram:    { capacity_bytes: 16.0e+9,  read_bw: 1.0e+10, write_bw: 1.0e+10, latency_s: 1.0e-6 }
+  edge_nvme:    { capacity_bytes: 1.0e+12,  read_bw: 2.0e+9,  write_bw: 1.0e+9,  latency_s: 2.0e-4 }
 
 # --- Prefill / recompute cost ------------------------------------------------
 # Prefill is SUPERLINEAR in context length. A linear model flatters every cache

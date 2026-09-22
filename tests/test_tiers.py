@@ -61,3 +61,54 @@ def test_literature_defaults_are_marked_uncalibrated():
     assert not s.is_calibrated
     s.calibration_file = "calibration/rtx3090.yaml"
     assert s.is_calibrated
+
+
+# --- calibration file hygiene ------------------------------------------------
+
+def test_calibration_numerics_are_numbers_not_strings():
+    """YAML 1.1 requires a sign in the exponent: `1.0e9` parses as a STRING, `1.0e+9`
+    as a float. Every placeholder bandwidth in link_profiles.yaml was silently a
+    string until 2026-09-22, which would have thrown the first time E2 did arithmetic
+    on a link profile. Cheap to assert, expensive to debug at sweep time."""
+    import pathlib
+    import re
+
+    import yaml
+
+    numeric_like = re.compile(r"[-+]?\d*\.?\d+[eE][-+]?\d+")
+
+    def walk(o, path=""):
+        if isinstance(o, dict):
+            for k, v in o.items():
+                yield from walk(v, f"{path}.{k}")
+        elif isinstance(o, list):
+            for i, v in enumerate(o):
+                yield from walk(v, f"{path}[{i}]")
+        elif isinstance(o, str) and numeric_like.fullmatch(o.strip()):
+            yield path, o
+
+    root = pathlib.Path(__file__).resolve().parents[1] / "calibration"
+    offenders = []
+    for f in sorted(root.glob("*.yaml")):
+        doc = yaml.safe_load(f.read_text()) or {}
+        offenders += [f"{f.name}{p} = {v!r}" for p, v in walk(doc)]
+
+    assert not offenders, (
+        "scientific notation parsed as strings (YAML 1.1 needs a signed exponent, "
+        "e.g. 1.0e+9 not 1.0e9):\n  " + "\n  ".join(offenders))
+
+
+def test_measured_link_profiles_have_provenance():
+    """A measured profile without provenance cannot be cited later."""
+    import pathlib
+
+    import yaml
+
+    root = pathlib.Path(__file__).resolve().parents[1]
+    doc = yaml.safe_load((root / "calibration" / "link_profiles.yaml").read_text())
+    for p in doc["profiles"]:
+        if not p.get("measured"):
+            continue
+        for field in ("measured_on", "measured_by", "endpoint_a", "endpoint_b", "method"):
+            assert p.get(field), f"{p['name']} is measured but has no {field}"
+        assert "over_vpn" in p, f"{p['name']}: over_vpn must be recorded either way"

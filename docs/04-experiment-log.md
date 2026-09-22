@@ -495,3 +495,67 @@ sequential run (121,696) because this run's `server.log` was truncated by job 13
 (previous entry); the model's 340/373 agreement with that value is the confirmation.
 
 **verdict:** PASS. Gate closed on all six runs. E1 is complete for Qwen2.5-7B.
+
+## 2026-09-22 — dax — F-4 (Phoenix) — MEASURED; and a latent YAML bug found
+
+```
+tool:    scripts/remote/link_bench.sh (SSH_CONTROL multiplexed)
+path:    daxarch (home wifi) -> GT GlobalProtect VPN -> login-phoenix.pace.gatech.edu
+output:  calibration/link_profiles.yaml : campus_wan_phoenix
+```
+
+**result:**
+
+| | |
+|---|---|
+| RTT | **14.449 ms** (median of 9 TCP handshakes; PACE blocks ICMP) |
+| downstream (server -> edge) | **74.7 Mb/s** |
+| upstream (edge -> server) | **121.2 Mb/s** |
+
+**verdict:** PASS for Phoenix. ICE still pending (control socket not opened yet).
+
+**the number that matters.** Downstream is the direction a KV *fetch* uses, and it is
+the SLOWER one. At the measured 57,344 B/token (Qwen2.5-7B, `pace_gpu.yaml`):
+
+| context | KV size | time to move over this link |
+|---|---|---|
+| 8,000 tok | 0.46 GB | 49 s |
+| 32,000 tok | 1.84 GB | 3.3 min |
+| **88,768 tok** (AgentX median input) | **5.09 GB** | **9.1 min** |
+| 204,288 tok (AgentX p90) | 11.71 GB | 20.9 min |
+
+Moving a median agent context across this link takes **nine minutes**. Prefill for the
+same context is seconds (`pace_gpu.yaml: prefill`). That is assumption A1 failing by
+two orders of magnitude, measured rather than argued -- and it is the strongest
+quantitative support for the hypothesis we have so far. It also suggests the
+interesting edge-server design question is not "when should we offload KV" but
+"when is offloading ever worth it at all", which is a sharper question than E2
+currently asks.
+
+**caveats, all recorded in the profile:** over VPN (includes tunnel overhead);
+cipher-limited SSH, so a LOWER bound; multiplexed over one ControlMaster connection,
+so one stream's worth rather than aggregate. Re-measure on campus off-VPN before
+treating the asymmetry as a property of the path rather than of the tunnel.
+
+**unexpected:** downstream slower than upstream by 1.6x. Plausible over a tunnel, not
+predicted. Flagged in the profile note.
+
+## 2026-09-22 — dax — LATENT BUG in every calibration file — FIXED
+
+**what:** YAML 1.1 requires a signed exponent. `1.0e9` parses as a **string**;
+`1.0e+9` parses as a float. 28 values across `link_profiles.yaml`,
+`literature_defaults.yaml` and `thinkpad_cpu_edge.yaml` were silently strings --
+including **every placeholder link bandwidth**.
+
+**how found:** printing the profile table after recording the Phoenix measurement.
+The measured value (written `7.46615e+07` by the script) was a float; every
+hand-written neighbour was not.
+
+**impact if missed:** the first E2 run to do arithmetic on a link profile would have
+raised a TypeError -- or worse, string-compared. Not caught by anything we had.
+
+**fixed:** all 28 rewritten with signed exponents; two regression tests added
+(`test_calibration_numerics_are_numbers_not_strings`,
+`test_measured_link_profiles_have_provenance`).
+
+**lesson:** loading a YAML is not validating it. Assert the *types* you expect.
