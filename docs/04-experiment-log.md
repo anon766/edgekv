@@ -648,3 +648,39 @@ error is larger than several effects E2 intends to resolve.
 
 Guarded: c0 is a small negative intercept, so the polynomial goes negative for tiny n
 below the fitted range. Floored at the linear term -- a 1-token prefill is not free.
+
+## 2026-09-26 — malhar — E3-lab-workload — first labgen build, characterization only
+
+```
+config:       experiments/E3-lab-workload/ (no config.yaml -- not a policy sweep, see README)
+git_sha:      94ced50
+calibration:  none (durations from traces/retime.py's literature-cited regimes, not a new calibration)
+ran on:       local laptop, Qwen2.5-1.5B via llama-server (agent decisions only, not the timing model)
+```
+
+**result:** Built `src/edgekv/labgen/` (`devices.py`, `workflow.py`, `agent_runner.py`)
+-- an LLM-driven Planner + Safety Checker that actually executes a protocol (a
+Grignard-reaction workup) against simulated instruments with real `asyncio.Lock`
+contention and a human-in-the-loop gate, and records the run as real
+`Session`/`Request`/`ToolCall` trace data (schema.py-conformant). Ran 2 concurrent
+sessions sharing one device pool; both genuinely contended for `heatchill`. Trace
+saved to `experiments/E3-lab-workload/grignard_2session_trace.json`
+(session-0: 7 rounds / 7,148.7s true protocol time; session-1: 7 rounds / 5,835.3s).
+4 passing tests in `tests/test_labgen.py`.
+
+**verdict:** INCONCLUSIVE by design -- this is workload-generator infrastructure,
+not a policy comparison (P2-style predictions need `sim/engine.py`, still
+unimplemented). What it does establish: real tool-call idle windows here (30s-4hrs)
+dwarf recompute/fetch cost at every step except the human-sign-off gate's quick
+path and multi-session contention -- so a future E2-style policy sweep on this
+trace should target those two spots specifically, not the whole workflow, or risks
+a false "prediction doesn't matter" conclusion driven by the workload, not the
+policy.
+
+**notes:** Not yet checked against docs/03-workloads.md's acceptance criterion
+(structural stats vs. TraceLab) -- do that before citing any result built on this
+trace. Safety Checker FLAG is logged but doesn't block execution yet (no
+remediation path). Only one protocol implemented; the Planner orders independent
+steps but doesn't yet choose between branching paths. UniLabOS's actual code was
+read for reference (arm-lock pattern, `manual_confirm` semantics) but never
+imported or copied -- GPL vs. this repo's MIT license.
