@@ -1,0 +1,272 @@
+[
+  {
+    "session_id": "session-0",
+    "start_time": 1790435354.231489,
+    "requests": [
+      {
+        "session_id": "session-0",
+        "round_idx": 0,
+        "arrival_time": 0.0,
+        "block_hashes": [
+          2878518497,
+          2104209012
+        ],
+        "input_tokens": 67,
+        "output_tokens": 1,
+        "cached_prefix_tokens": null,
+        "tool_calls": [
+          {
+            "name": "quench",
+            "start_time": 0.0,
+            "duration_s": 124.78845492110082,
+            "status": "approved"
+          }
+        ]
+      },
+      {
+        "session_id": "session-0",
+        "round_idx": 1,
+        "arrival_time": 124.78845492110081,
+        "block_hashes": [
+          72839964,
+          2905798583,
+          1998923879
+        ],
+        "input_tokens": 132,
+        "output_tokens": 3,
+        "cached_prefix_tokens": null,
+        "tool_calls": [
+          {
+            "name": "extract_dcm",
+            "start_time": 124.78845492110082,
+            "duration_s": 90.81367128168843,
+            "status": "approved"
+          }
+        ]
+      },
+      {
+        "session_id": "session-0",
+        "round_idx": 2,
+        "arrival_time": 215.6021262027892,
+        "block_hashes": [],
+        "input_tokens": 0,
+        "output_tokens": 0,
+        "cached_prefix_tokens": null,
+        "tool_calls": [
+          {
+            "name": "wash_acetone",
+            "start_time": 215.60212620278924,
+            "duration_s": 92.64430780680405,
+            "status": "ok"
+          }
+        ]
+      },
+      {
+        "session_id": "session-0",
+        "round_idx": 3,
+        "arrival_time": 308.24643400959303,
+        "block_hashes": [
+          4202367865,
+          2797220515
+        ],
+        "input_tokens": 67,
+        "output_tokens": 1,
+        "cached_prefix_tokens": null,
+        "tool_calls": [
+          {
+            "name": "heatchill",
+            "start_time": 308.24643400959326,
+            "duration_s": 6067.493862948408,
+            "status": "approved"
+          }
+        ]
+      },
+      {
+        "session_id": "session-0",
+        "round_idx": 4,
+        "arrival_time": 6375.740296958001,
+        "block_hashes": [],
+        "input_tokens": 0,
+        "output_tokens": 0,
+        "cached_prefix_tokens": null,
+        "tool_calls": [
+          {
+            "name": "filter",
+            "start_time": 6375.740296958001,
+            "duration_s": 371.3935857649913,
+            "status": "ok"
+          }
+        ]
+      },
+      {
+        "session_id": "session-0",
+        "round_idx": 5,
+        "arrival_time": 6747.133882722992,
+        "block_hashes": [],
+        "input_tokens": 0,
+        "output_tokens": 0,
+        "cached_prefix_tokens": null,
+        "tool_calls": [
+          {
+            "name": "dry",
+            "start_time": 6747.133882722992,
+            "duration_s": 397.1245650381008,
+            "status": "ok"
+          }
+        ]
+      },
+      {
+        "session_id": "session-0",
+        "round_idx": 6,
+        "arrival_time": 7144.258447761093,
+        "block_hashes": [],
+        "input_tokens": 0,
+        "output_tokens": 0,
+        "cached_prefix_tokens": null,
+        "tool_calls": [
+          {
+            "name": "human_signoff",
+            "start_time": 7144.258447761093,
+            "duration_s": 4.438935962020273,
+            "status": "ok"
+          }
+        ]
+      }
+    ]
+  },
+  {
+    "session_id": "session-1",
+    "start_time": 1790435354.238175,
+    "requests": [
+      {
+        "session_id": "session-1",
+        "round_idx": 0,
+        "arrival_time": 0.0,
+        "block_hashes": [
+          2878518497,
+          2104209012
+        ],
+        "input_tokens": 67,
+        "output_tokens": 1,
+        "cached_prefix_tokens": null,
+        "tool_calls": [
+          {
+            "name": "quench",
+            "start_time": 0.0,
+            "duration_s": 99.85711561684738,
+            "status": "approved"
+          }
+        ]
+      },
+      {
+        "session_id": "session-1",
+        "round_idx": 1,
+        "arrival_time": 99.85711561684738,
+        "block_hashes": [
+          72839964,
+          2905798583,
+          1998923879
+        ],
+        "input_tokens": 132,
+        "output_tokens": 3,
+        "cached_prefix_tokens": null,
+        "tool_calls": [
+          {
+            "name": "extract_dcm",
+            "start_time": 99.85711561684738,
+            "duration_s": 41.55040790148493,
+            "status": "approved"
+          }
+        ]
+      },
+      {
+        "session_id": "session-1",
+        "round_idx": 2,
+        "arrival_time": 141.4075235183323,
+        "block_hashes": [],
+        "input_tokens": 0,
+        "output_tokens": 0,
+        "cached_prefix_tokens": null,
+        "tool_calls": [
+          {
+            "name": "wash_acetone",
+            "start_time": 141.4075235183323,
+            "duration_s": 108.2331162743503,
+            "status": "ok"
+          }
+        ]
+      },
+      {
+        "session_id": "session-1",
+        "round_idx": 3,
+        "arrival_time": 249.64063979268303,
+        "block_hashes": [
+          4202367865,
+          2797220515
+        ],
+        "input_tokens": 67,
+        "output_tokens": 1,
+        "cached_prefix_tokens": null,
+        "tool_calls": [
+          {
+            "name": "heatchill",
+            "start_time": 249.6406397926826,
+            "duration_s": 4945.6319333261235,
+            "status": "approved"
+          }
+        ]
+      },
+      {
+        "session_id": "session-1",
+        "round_idx": 4,
+        "arrival_time": 5195.272573118807,
+        "block_hashes": [],
+        "input_tokens": 0,
+        "output_tokens": 0,
+        "cached_prefix_tokens": null,
+        "tool_calls": [
+          {
+            "name": "filter",
+            "start_time": 5195.272573118807,
+            "duration_s": 179.85730410841504,
+            "status": "ok"
+          }
+        ]
+      },
+      {
+        "session_id": "session-1",
+        "round_idx": 5,
+        "arrival_time": 5375.129877227221,
+        "block_hashes": [],
+        "input_tokens": 0,
+        "output_tokens": 0,
+        "cached_prefix_tokens": null,
+        "tool_calls": [
+          {
+            "name": "dry",
+            "start_time": 5375.129877227221,
+            "duration_s": 451.6765953263251,
+            "status": "ok"
+          }
+        ]
+      },
+      {
+        "session_id": "session-1",
+        "round_idx": 6,
+        "arrival_time": 5826.806472553546,
+        "block_hashes": [],
+        "input_tokens": 0,
+        "output_tokens": 0,
+        "cached_prefix_tokens": null,
+        "tool_calls": [
+          {
+            "name": "human_signoff",
+            "start_time": 5826.806472553546,
+            "duration_s": 8.477506042276097,
+            "status": "ok"
+          }
+        ]
+      }
+    ]
+  }
+]
