@@ -28,16 +28,122 @@ def load_calibration(name: str) -> tuple[dict, str]:
     return yaml.safe_load(p.read_text()), _sha256(p)
 
 
-def load_stack(topology: str, calibration: str, link_profile: str | None = None) -> TierStack:
-    """Build a TierStack for one of TOPOLOGIES from a calibration file.
+def load_link(profile: str) -> Link:
+    """Load one named profile from calibration/link_profiles.yaml."""
+    doc, _sha = load_calibration("link_profiles")
+    for p in doc["profiles"]:
+        if p["name"] == profile:
+            return Link(
+                bandwidth_bps=float(p["bandwidth_bps"]),
+                rtt_s=float(p["rtt_s"]),
+                availability=float(p.get("availability", 1.0)),
+                outage_mean_s=p.get("outage_mean_s"),
+                measured=bool(p.get("measured", False)),
+                name=p["name"],
+            )
+    have = ", ".join(p["name"] for p in doc["profiles"])
+    raise KeyError(f"no link profile {profile!r}; have: {have}")
 
-    TODO(dax, W2): implement. Needs to
-      - pull each named tier out of calib["tiers"], erroring loudly on a missing one
-        rather than silently defaulting;
-      - attach the named profile from calibration/link_profiles.yaml for edge_* only;
-      - carry calibration_file + sha into the stack so results can cite them.
+
+def load_stack(topology: str,
+               calibration: str | list[str],
+               link_profile: str | None = None,
+               capacity_overrides: dict[str, float] | None = None,
+               allow_uncalibrated: list[str] | None = None) -> TierStack:
+    """Build a TierStack for one of TOPOLOGIES from one or more calibration files.
+
+    `calibration` may be a list, because no single machine supplies every tier: edge
+    tiers are measured on the laptop (`thinkpad_cpu_edge`), server tiers on PACE
+    (`pace_gpu`). Later files win on conflict. Every file's name and SHA is recorded
+    on the stack so a result can cite exactly what it was modelled on.
+
+    `capacity_overrides` sets a tier's capacity_bytes directly. **Capacity is an E2
+    sweep axis, not a calibration constant** -- how much HBM a deployment gives to KV
+    is a configuration choice, and F-2 showed the answer depends on the model's KV
+    geometry. Calibration supplies bandwidth and latency; the sweep supplies capacity.
+
+    `allow_uncalibrated` names tiers permitted to fall back to literature_defaults.
+    It must be passed EXPLICITLY -- a sweep that quietly substituted a placeholder for
+    a measured tier would be plausible, wrong, and unattributable. Whatever falls back
+    is recorded in `stack.uncalibrated_tiers`, which makes `is_calibrated` False and
+    every figure from it watermarked.
     """
-    raise NotImplementedError("W2 — dax")
+    if topology not in TOPOLOGIES:
+        raise KeyError(f"unknown topology {topology!r}; have {list(TOPOLOGIES)}")
+
+    files = [calibration] if isinstance(calibration, str) else list(calibration)
+    merged: dict = {}
+    names, shas = [], []
+    for f in files:
+        doc, sha = load_calibration(f)
+        for tname, tdef in (doc.get("tiers") or {}).items():
+            merged[tname] = {**merged.get(tname, {}), **tdef}
+        names.append(f)
+        shas.append(sha[:12])
+
+    allowed = set(allow_uncalibrated or ())
+    fallback: dict = {}
+    if allowed:
+        fdoc, fsha = load_calibration("literature_defaults")
+        fallback = fdoc.get("tiers") or {}
+        names.append("literature_defaults")
+        shas.append(fsha[:12])
+
+    caps = capacity_overrides or {}
+    tiers, uncal = [], []
+    for tname in TOPOLOGIES[topology]:
+        d = merged.get(tname)
+        if d is None:
+            if tname not in allowed:
+                raise KeyError(
+                    f"topology {topology!r} needs tier {tname!r}, absent from {names}.\n"
+                    f"  measured tiers available: {sorted(merged)}\n"
+                    f"  to proceed on published constants instead, pass "
+                    f"allow_uncalibrated=[{tname!r}] -- which marks the result UNCALIBRATED")
+            d = fallback.get(tname)
+            if d is None:
+                raise KeyError(f"tier {tname!r} is in neither {names[:-1]} nor "
+                               f"literature_defaults")
+            uncal.append(tname)
+
+        cap = caps.get(tname, d.get("capacity_bytes"))
+        if cap is None:
+            raise KeyError(
+                f"tier {tname!r} has no capacity_bytes and none was supplied.\n"
+                f"  Capacity is a sweep axis: pass capacity_overrides={{{tname!r}: <bytes>}}")
+        for k in ("read_bw", "write_bw"):
+            if d.get(k) is None:
+                raise KeyError(f"tier {tname!r} in {names} is missing {k} -- measure it")
+
+        tiers.append(Tier(
+            name=tname,
+            side="edge" if tname.startswith("edge_") else "server",
+            capacity_bytes=float(cap),
+            read_bw=float(d["read_bw"]),
+            write_bw=float(d["write_bw"]),
+            latency_s=float(d.get("latency_s") or 0.0),
+        ))
+
+    link = None
+    if topology != "server_only":
+        if link_profile is None:
+            raise ValueError(f"topology {topology!r} spans hosts and needs a link_profile")
+        link = load_link(link_profile)
+    elif link_profile is not None:
+        raise ValueError("server_only has no link; passing a link_profile is a config error")
+
+    # Measured end-to-end path rates, preferred over summing tier rates. E1's
+    # HBM<->DRAM number is a PCIe round figure that already includes both sides.
+    path_bw: dict[tuple[str, str], float] = {}
+    sd = merged.get("server_dram") or {}
+    if sd.get("read_bw") and "server_hbm" in TOPOLOGIES[topology]:
+        path_bw[("server_hbm", "server_dram")] = float(sd["read_bw"])
+
+    return TierStack(name=topology, tiers=tiers, link=link,
+                     calibration_file="+".join(names),
+                     calibration_sha="+".join(shas),
+                     path_bw=path_bw,
+                     uncalibrated_tiers=uncal)
 
 
 def kv_bytes(n_tokens: int, model: str, calib: dict) -> float:

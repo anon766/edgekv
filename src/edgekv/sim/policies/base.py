@@ -74,6 +74,21 @@ class Policy(ABC):
 
     # --- placement: the A1/A3 axis ----------------------------------------
     @abstractmethod
+    def select_victim(self, cache, tier: str, t: float):
+        """Which resident block in `tier` should be reconsidered? None if none can be.
+
+        Split from place() deliberately. Upstream's single evict() conflates two
+        decisions -- *which* block and *what to do with it* -- and that conflation is
+        what makes an offload-aware policy awkward to express: TokenCake's spatial
+        scheduler picks the victim while its temporal scheduler decides the action.
+        Keeping them separate lets a policy override one and inherit the other, which
+        is how the SOTA reimplementations are meant to be built.
+
+        Must return a block that `cache.is_leaf()` accepts, or None. Returning a
+        non-leaf would break the radix invariant.
+        """
+
+    @abstractmethod
     def place(self, cache, block, t: float, stack) -> Decision:
         """Where should `block` go when its current tier is over capacity?
 

@@ -77,6 +77,12 @@ class TierStack:
     link: Link | None = None
     calibration_file: str = ""
     calibration_sha: str = ""
+    # Measured END-TO-END cost of a specific tier pair, keyed (src, dst). Preferred
+    # over summing the two tiers' own rates -- see move_time().
+    path_bw: dict[tuple[str, str], float] = field(default_factory=dict)
+    # Tiers whose constants came from literature_defaults rather than measurement.
+    # Non-empty => every figure from this stack is UNCALIBRATED.
+    uncalibrated_tiers: list[str] = field(default_factory=list)
     _by_name: dict[str, int] = field(default_factory=dict, init=False, repr=False)
 
     def __post_init__(self) -> None:
@@ -97,7 +103,17 @@ class TierStack:
         recompute wins.
         """
         s, d = self.tiers[self.index(src)], self.tiers[self.index(dst)]
-        t = s.read_time(nbytes) + d.write_time(nbytes)
+
+        # A measured path rate beats summing two tier rates. E1's HBM<->DRAM figure
+        # (27.0 GB/s pinned) is the END-TO-END PCIe cost, already including both the
+        # device read and the host write. Adding the tiers' own rates on top would
+        # double-count the very thing that was measured.
+        pb = self.path_bw.get((src, dst)) or self.path_bw.get((dst, src))
+        if pb is not None:
+            t = max(s.latency_s, d.latency_s) + nbytes / pb
+        else:
+            t = s.read_time(nbytes) + d.write_time(nbytes)
+
         if s.side != d.side:
             if self.link is None:
                 raise ValueError(f"{src}->{dst} crosses hosts but stack has no link")
@@ -106,12 +122,20 @@ class TierStack:
 
     @property
     def is_calibrated(self) -> bool:
-        """False for stacks built from calibration/literature_defaults.yaml.
+        """False if ANY tier's constants came from literature_defaults.
 
-        Figures built from an uncalibrated stack get watermarked. See
-        edgekv.analysis.watermark.
+        A stack is only as calibrated as its least-measured tier, so one placeholder
+        makes the whole result UNCALIBRATED. `uncalibrated_tiers` names which.
         """
-        return "literature_defaults" not in self.calibration_file
+        return (not self.uncalibrated_tiers
+                and "literature_defaults" not in self.calibration_file)
+
+    def describe(self) -> str:
+        """One-line provenance, for embedding in results."""
+        cal = "calibrated" if self.is_calibrated else (
+            "UNCALIBRATED: " + ",".join(self.uncalibrated_tiers or ["literature_defaults"]))
+        link = f", link={self.link.name}" if self.link else ""
+        return f"{self.name} [{self.calibration_file} @ {self.calibration_sha}{link}] {cal}"
 
 
 # --- the three topologies (docs/01-system-model.md) --------------------------
