@@ -684,3 +684,38 @@ remediation path). Only one protocol implemented; the Planner orders independent
 steps but doesn't yet choose between branching paths. UniLabOS's actual code was
 read for reference (arm-lock pattern, `manual_confirm` semantics) but never
 imported or copied -- GPL vs. this repo's MIT license.
+
+## 2026-09-29 — dax — HYPOTHESIS FROZEN
+
+`docs/00-hypothesis.md` frozen, **before any policy comparison has been run**, which
+is the whole point of the exercise. Append-only from here.
+
+**Frozen deliberately without numeric thresholds on P1 and P4.** Those magnitudes would
+have come from F-1 (the SOTA matrix), which is still outstanding, and waiting on it was
+blocking the simulator work — the actual critical path. Trade accepted explicitly
+rather than silently.
+
+**What makes directional predictions still testable: M4.** The E1 gate came in at
+0.002 pt uncontended and 0.03 pt with four sessions in flight, against a 5-point
+requirement. So the minimum detectable effect is **~0.1 points of hit rate**, measured
+rather than assumed, and a "worse than LRU" claim cannot later be rescued by calling a
+2-point deficit noise. F1 and F3's thresholds are now stated against that floor instead
+of against a number copied from a paper.
+
+**Added P5**, which M1 makes nearly unavoidable and which is therefore exactly the kind
+of thing to write down *before* the sweep: a policy allowed to discard-and-recompute
+will beat every offload-restricted policy in the edge topologies at every tool-call
+duration swept. Given a measured 40x gap between cross-link fetch and recompute, being
+wrong about this would more likely mean our link cost model is misapplied than that the
+prediction failed — F5 says so.
+
+**Four costs written into the file so we hold ourselves to them:** directional
+predictions permit arguing about magnitude after the fact (the 0.1-pt floor is the
+guard); P1/P4 cannot be partially satisfied and "approaching LRU" is not support;
+F-1 is still owed, so **attribution** of any observed failure to A1/A2/A3 waits on it
+even though **observation** does not; and A3 remains untested by anything measured so
+far, since M1-M4 speak only to A1 and A2.
+
+`docs/10-handoff.md` rewritten around the post-freeze state: `sim/engine.py` and
+`sim/radix.py` are now the critical path, with `cost.load_stack()` first because it is
+small and everything needs it.

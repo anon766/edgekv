@@ -1,13 +1,32 @@
 # Hypothesis and falsification criteria
 
-**Status: DRAFT — must be finalized and frozen before the first E2 run (target: end of week 2).**
-Once frozen, this file is append-only: add a "Result" section, never edit the predictions.
+**Status: FROZEN 2026-09-29.** Append-only from here: add to "Result", never edit a
+prediction. Frozen **before** any policy comparison has been run, which is the point.
+
+**Frozen deliberately without numeric thresholds on P1 and P4.** Those thresholds
+would have come from F-1 (the SOTA matrix), which is still outstanding, and waiting on
+it was blocking the simulator work. The predictions below are therefore *directional*
+where a magnitude is not yet available, and that costs something — see "What freezing
+without numbers costs" below. It is not a licence to grade our own homework later.
 
 ---
 
-# FREEZE CHECKLIST
+# FREEZE CHECKLIST — CLOSED 2026-09-29
 
-Five items block the freeze. None of them require the tier model, the policy
+| # | status |
+|---|---|
+| F-1 SOTA matrix | **STILL OWED.** Not a freeze blocker any more; it is an *attribution* blocker. See cost #3 above |
+| F-2 capacity axis | DONE — `experiments/F2-working-set/` |
+| F-3 tool-duration axis | DONE, with sensitivity sweep — `experiments/F3-retimed-gaps/` |
+| F-4 link axis | DONE — Phoenix + ICE in `calibration/link_profiles.yaml` |
+| F-5 numeric thresholds | **DELIBERATELY SKIPPED.** Predictions frozen directionally with M4's 0.1-pt detectability floor in place of paper-derived magnitudes |
+
+Retained below for the reasoning, which still applies to anyone re-opening a
+prediction or adding one.
+
+---
+
+Five items blocked the freeze. None of them require the tier model, the policy
 implementations, or GPU access — **you can freeze while the simulator is still being
 built**, and you should, because freezing after it works is not preregistration.
 
@@ -81,37 +100,107 @@ The three server-only assumptions we believe are load-bearing, and what breaks e
 | A2 | Tool-call stalls are seconds-scale, so offload-then-prefetch round-trips amortize | TokenCake, CacheScout prefetch, CacheTTL's 5-min TTL | Autolab tool calls run minutes (liquid handling) to hours (synthesis). Round-trip amortization inverts: it becomes cheaper to discard and recompute |
 | A3 | There is one global cache with uniform access cost | Radix/prefix caches generally; CacheScout's learned transitions | Two tiers with a link between them; residency location, not just residency, determines cost |
 
-## Predictions (fill in concrete numbers before freezing)
+## Already established by measurement — NOT predictions
 
-- **P1.** For each of TokenCake, CacheScout, CacheTTL there exists a non-empty
-  region of (link bandwidth × RTT × edge capacity × tool-duration) space where its
-  TTFT is *worse* than LRU-leaf under `edge_gpu` or `edge_cpu`.
-- **P2.** That region is reached by crossing a **tool-call duration** threshold,
-  not only a bandwidth threshold — i.e. the autolab timescale, not just the network,
-  is what breaks them. *(This is the prediction most specific to our project. If
-  only bandwidth matters, our autolab angle is decoration.)*
-- **P3.** All three policies behave essentially as published in the `server_only`
-  control. *(This is the control, not a finding. If it fails, our reimplementation
-  is wrong and nothing downstream is interpretable.)*
-- **P4.** The gap-to-Belady in the edge regime is **larger** than in `server_only`,
-  i.e. there is real headroom for a Phase II design rather than a saturated problem.
+Listed first so nothing below gets mistaken for a finding, or vice versa. These come
+from F-2, F-3, F-4 and E1, all of which are workload characterization or hardware
+calibration, none of which is a policy comparison.
+
+| # | established | where |
+|---|---|---|
+| M1 | Moving a median agent context (88,768 tok, 5.09 GB at the measured 57,344 B/token) across the measured PACE link takes **9.1 min**; prefilling it takes **15.2 s**. At p90 it is 20.9 min against 61.7 s. | F-4 + E1 |
+| M2 | The share of recompute falling past a 5-minute TTL rises from **9.0%** (coding) to **64.7–92.6%** (lab regimes), varying ≤5.4 pt across a five-point threshold sweep. No network model involved. | F-3 |
+| M3 | LRU's miss-ratio curve knee is ~30,000 blocks at 120 sessions; small edge devices sit far below it (Jetson Orin 8 GB ≈ 22% hit, RTX 3090 ≈ 35%), an A100 reaches ≈77%. Knee moves with session count. | F-2 + E1 |
+| M4 | Our simulator's model of vLLM's prefix cache matches the server to **0.002 pt** uncontended and **0.03 pt** with four sessions in flight. | E1 gate |
+
+**M1 is the strongest single result the project has**, and it is about A1: a 40×
+cost gap between fetching KV over the link and recomputing it, both sides measured.
+
+## Predictions, frozen 2026-09-29
+
+**Minimum detectable effect.** M4 gives us this without needing F-1: the simulator
+tracks vLLM to 0.03 points. So **any difference above ~0.1 points of hit rate is real
+signal, not modelling error.** That is what keeps the directional predictions below
+testable — a "worse than LRU" claim cannot be rescued by calling a 2-point deficit
+noise.
+
+- **P1 (directional).** For each of TokenCake, CacheScout and CacheTTL there exists a
+  non-empty region of (link bandwidth × RTT × edge capacity × tool-duration) space
+  where its TTFT is **worse than LRU-leaf** — not merely equal to it — under
+  `edge_gpu` or `edge_cpu`, by more than the 0.1-point detectability floor.
+  *No magnitude predicted: that needed F-1.*
+
+- **P2 (partially established by M2; the rest directional).** The region in P1 is
+  reached by crossing a **tool-call duration** threshold, not only a bandwidth
+  threshold. M2 already shows the *workload* mass moves with duration alone and with
+  no network in the model. What remains predicted is that **policy ranking** follows
+  it: at fixed bandwidth and capacity, increasing tool-call duration alone flips at
+  least one policy from beating LRU to losing to it.
+
+- **P3 (control, pass/fail).** All three policies reproduce their published headline
+  numbers in `server_only` on the paper's own workload shape, to whatever tolerance
+  each paper's reporting allows. **This is not a finding.** If it fails, our
+  reimplementation is wrong and nothing downstream is interpretable — see the control
+  gate in `docs/02-sota-matrix.md`.
+
+- **P4 (directional).** Gap-to-Belady in the edge regime is **larger** than in
+  `server_only`, i.e. there is headroom for a Phase II design rather than a saturated
+  problem. *No magnitude predicted.* If the gap is small in both, Phase II should be
+  redirected away from eviction policy — see F3 below.
+
+- **P5 (new, 2026-09-29; directional).** Given M1's 40× gap, we predict that in the
+  `edge_gpu` and `edge_cpu` topologies a policy allowed to **discard and recompute**
+  will beat every policy restricted to offloading across the link, at every
+  tool-call duration we sweep. This is the mechanism Phase II would be built on, and
+  it is the one prediction M1 makes almost unavoidable — which is exactly why it
+  should be written down *before* the sweep rather than claimed after.
+
+## What freezing without numbers costs
+
+Stated plainly so we hold ourselves to it:
+
+1. **Directional predictions are weaker preregistration than numeric ones.** The
+   failure mode they permit is arguing about magnitude after the fact — "it is worse,
+   just not by much." The 0.1-point floor from M4 is the guard; cite it, and do not
+   relitigate it.
+2. **P1 and P4 cannot be *partially* satisfied.** Either a region exists where a
+   policy is worse than LRU by >0.1 pt, or it does not. Do not report "approaching
+   LRU" as support.
+3. **F-1 is still owed.** Without the SOTA matrix filled we do not yet know which
+   published assumption each policy actually depends on, so a failure we observe
+   cannot yet be attributed to A1, A2 or A3 with confidence. **Attribution claims
+   wait for F-1.** Observing the failure does not.
+4. **A3 is untested by anything so far.** M1–M4 speak to A1 and A2. A3 needs the tier
+   model, which does not exist yet.
 
 ## What would falsify H1
 
 Any of the following, honestly reported, refutes or substantially weakens the claim:
 
-- **F1.** No policy is ever worse than LRU-leaf anywhere in the swept space — they
-  merely converge toward it. Then SOTA *degrades gracefully* and the interesting
-  claim is gone; H1 is wrong as stated.
+- **F1.** No policy is ever worse than LRU-leaf anywhere in the swept space by more
+  than the 0.1-point detectability floor — they merely converge toward it. Then SOTA
+  *degrades gracefully* and the interesting claim is gone; H1 is wrong as stated.
+  **"Approaching LRU" is not support for P1.**
 - **F2.** The failure region is driven entirely by link bandwidth and is insensitive
   to tool-call duration. Then this is a generic "caching over a slow link" result,
   not an agent- or autolab-specific one, and P2 is refuted.
-- **F3.** Gap-to-Belady in the edge regime is small (say <5% of TTFT). Then no policy
-  can help much and Phase II should be redirected (e.g. toward compression,
-  placement, or admission rather than eviction).
+- **F3.** Gap-to-Belady in the edge regime is small. **Threshold, from M4 rather than
+  from a paper:** the simulator tracks vLLM to 0.03 points, so a gap-to-Belady under
+  ~1 point of hit rate leaves no room for any policy to win meaningfully. If that is
+  what we find, Phase II should be redirected — toward compression, placement or
+  admission rather than eviction.
 - **F4.** LRU-leaf is not a meaningful baseline because the edge regime is capacity-
   bound to the point where *all* policies collapse to the same recompute-dominated
   behavior. Then the framing must change from "policy choice" to "capacity".
+  *(F-2's measured numbers make this a live risk, not a formality: a Jetson Orin 8 GB
+  sits at ~22% hit rate, which is deep enough that capacity may dominate everything.
+  Sweep at least one capacity where LRU is comfortable, or F4 cannot be distinguished
+  from P1.)*
+
+- **F5 (new, for P5).** A policy allowed to discard-and-recompute does **not** beat
+  offload-restricted policies in the edge topologies. Given M1's 40× measured gap that
+  would be surprising, and would most likely mean our link cost model is being applied
+  somewhere it should not be — check the model before believing the result.
 
 ## Prior — read this before getting excited
 
