@@ -1,0 +1,185 @@
+"""E2: sweep the edge-server parameter space and find where each policy loses to LRU.
+
+Phase I's deliverable. Runs every (topology x capacity x link x regime x policy) cell
+and writes one JSON row per run, so the phase diagram is a query over the output rather
+than a thing this module decides.
+
+WHAT IS BEING TESTED (docs/00-hypothesis.md, frozen 2026-09-29):
+  P1  a region exists where a SOTA policy is WORSE than LRU-leaf by >0.1 pt
+  P4  gap-to-Belady is larger in the edge regime than in server_only
+  P5  a policy allowed to discard-and-recompute beats every offload-restricted one
+
+The 0.1-point floor is not arbitrary: E1's gate matched real vLLM to 0.03 pt, so
+anything above ~0.1 pt is signal. See M4.
+
+DESIGN CHOICES THAT MATTER:
+
+  * `server_only` is run for every cell as the CONTROL, not as a baseline to beat.
+    A policy's edge behaviour is only interpretable against its own server behaviour.
+  * Capacities come from REAL DEVICES (F-2), converted through the MEASURED KV
+    geometry, and the model is named -- geometry varies 2.3x across 7-8B models, so a
+    capacity without a model is ambiguous.
+  * Session count is swept alongside capacity, because F-2 showed the miss-ratio knee
+    moves with concurrency: "contended" is a ratio, not a capacity.
+  * `blocked` is reported per cell. At edge capacities a chain may not fit at all
+    (AgentX median 1,387 blocks vs a Jetson Orin's ~1,090), and if `blocked` dominates
+    then capacity explains the result rather than policy choice -- which is
+    falsification criterion F4, not support for P1.
+
+    python -m edgekv.analysis.tier_sweep --out results/e2 --jobs 8
+"""
+from __future__ import annotations
+
+import argparse
+import concurrent.futures as cf
+import itertools
+import json
+import os
+import pathlib
+import subprocess
+import time
+
+import yaml
+
+from ..sim.cost import load_calibration, load_stack
+from ..sim.engine import Engine
+from ..sim.policies.belady import BeladyLeaf, next_use_index
+from ..sim.policies.lru_leaf import LRULeafDemote, LRULeafDrop
+from ..traces.agentx_bridge import load_events
+from ..traces.retime import retime_events
+
+# Real devices, from F-2's table. KV budget after model weights.
+DEVICES = {
+    "jetson_orin_8g": 4e9,
+    "rtx3090_24g": 8e9,
+    "jetson_agx_64g": 40e9,
+    "a100_80g": 64e9,
+}
+
+# Link profiles: the two measured, plus constrained points to bracket them.
+LINKS = ["campus_wan_phoenix", "campus_wan_ice", "constrained_100m", "constrained_10m"]
+
+REGIMES = ["coding", "lab_fast", "lab_mid", "lab_slow", "lab_mixed"]
+
+POLICIES = {
+    "lru_drop": lambda ev: LRULeafDrop(),
+    "lru_demote": lambda ev: LRULeafDemote(),
+    "belady": lambda ev: BeladyLeaf(next_use_index(ev)),
+}
+
+
+def git_sha() -> str:
+    try:
+        return subprocess.run(["git", "rev-parse", "--short", "HEAD"],
+                              capture_output=True, text=True, check=True).stdout.strip()
+    except Exception:
+        return "unknown"
+
+
+def one_cell(cell: dict) -> dict:
+    """Run a single sweep cell. Module-level so it pickles for a process pool."""
+    calib, _sha = load_calibration("pace_gpu")
+    kvb = calib["models"][cell["model"]]["kv_bytes_per_token"]
+
+    base, bs = load_events(cell["sessions"], cell["arrival_window_s"], cell["seed"])
+    ev = retime_events(base, cell["regime"], seed=cell["seed"]) \
+        if cell["regime"] != "coding" else base
+
+    fast = "server_hbm" if cell["topology"] == "server_only" else (
+        "edge_hbm" if cell["topology"] == "edge_gpu" else "edge_dram")
+    caps = {fast: cell["device_bytes"],
+            "server_hbm": cell.get("server_hbm_bytes", 64e9),
+            "server_dram": 512e9, "server_nvme": 4e12,
+            "edge_dram": cell["device_bytes"] if fast == "edge_dram" else 16e9,
+            "edge_nvme": 1e12}
+    caps[fast] = cell["device_bytes"]
+
+    stack = load_stack(
+        cell["topology"], ["thinkpad_cpu_edge", "pace_gpu"],
+        link_profile=None if cell["topology"] == "server_only" else cell["link"],
+        capacity_overrides=caps,
+        allow_uncalibrated=["server_hbm", "server_nvme", "edge_hbm"],
+    )
+
+    t0 = time.time()
+    r = Engine(ev, stack, POLICIES[cell["policy"]](ev), bs, kvb, calib,
+               occupancy_every=0).run()
+    out = {**cell, **r.summary(),
+           "block_size": bs, "kv_bytes_per_token": kvb,
+           "device_blocks": int(cell["device_bytes"] / (bs * kvb)),
+           "wall_s": round(time.time() - t0, 1)}
+    return out
+
+
+def build_grid(a) -> list[dict]:
+    cells = []
+    topos = a.topologies.split(",")
+    for topo, dev, regime, pol, sess in itertools.product(
+            topos, a.devices.split(","), a.regimes.split(","),
+            a.policies.split(","), [int(x) for x in a.sessions.split(",")]):
+        links = ["none"] if topo == "server_only" else a.links.split(",")
+        for link in links:
+            cells.append({
+                "topology": topo, "device": dev, "device_bytes": DEVICES[dev],
+                "link": link, "regime": regime, "policy": pol,
+                "sessions": sess, "seed": a.seed,
+                "arrival_window_s": a.arrival_window,
+                "model": a.model,
+            })
+    # server_only is the control and does not vary with link, so it appears once per
+    # (device, regime, policy, sessions) -- dedupe rather than running it N times.
+    seen, uniq = set(), []
+    for c in cells:
+        key = tuple(sorted((k, v) for k, v in c.items() if k != "device_bytes"))
+        if key in seen:
+            continue
+        seen.add(key)
+        uniq.append(c)
+    return uniq
+
+
+def main() -> None:
+    ap = argparse.ArgumentParser(description=__doc__)
+    ap.add_argument("--out", default="results/e2")
+    ap.add_argument("--jobs", type=int, default=max(1, (os.cpu_count() or 2) - 1))
+    ap.add_argument("--topologies", default="server_only,edge_gpu,edge_cpu")
+    ap.add_argument("--devices", default=",".join(DEVICES))
+    ap.add_argument("--links", default=",".join(LINKS))
+    ap.add_argument("--regimes", default=",".join(REGIMES))
+    ap.add_argument("--policies", default=",".join(POLICIES))
+    ap.add_argument("--sessions", default="120")
+    ap.add_argument("--arrival-window", type=float, default=7200.0)
+    ap.add_argument("--seed", type=int, default=0)
+    ap.add_argument("--model", default="qwen2.5-7b")
+    ap.add_argument("--dry-run", action="store_true")
+    a = ap.parse_args()
+
+    grid = build_grid(a)
+    print(f"{len(grid)} cells, {a.jobs} workers")
+    if a.dry_run:
+        for c in grid[:10]:
+            print("  ", {k: c[k] for k in ("topology", "device", "link", "regime", "policy")})
+        print(f"  ... ({len(grid)} total)")
+        return
+
+    outdir = pathlib.Path(a.out)
+    outdir.mkdir(parents=True, exist_ok=True)
+    path = outdir / f"sweep_{git_sha()}_seed{a.seed}.jsonl"
+    done = 0
+    t0 = time.time()
+    with path.open("w") as f, cf.ProcessPoolExecutor(max_workers=a.jobs) as pool:
+        for row in pool.map(one_cell, grid):
+            row["git_sha"] = git_sha()
+            f.write(json.dumps(row) + "\n")
+            f.flush()
+            done += 1
+            el = time.time() - t0
+            print(f"  [{done}/{len(grid)}] {row['topology']:<11} {row['device']:<15} "
+                  f"{row['link']:<19} {row['regime']:<10} {row['policy']:<11} "
+                  f"hit={100*row['hit_rate']:>6.2f}% ttft_p50={row['ttft_p50']:>7.3f}s "
+                  f"blocked={row['blocked']:<5} | {el/60:.1f}m", flush=True)
+    print(f"\nwrote {path}  ({done} rows, {(time.time()-t0)/60:.1f} min)")
+
+
+if __name__ == "__main__":
+    main()

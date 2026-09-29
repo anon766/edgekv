@@ -719,3 +719,51 @@ far, since M1-M4 speak only to A1 and A2.
 `docs/10-handoff.md` rewritten around the post-freeze state: `sim/engine.py` and
 `sim/radix.py` are now the critical path, with `cost.load_stack()` first because it is
 small and everything needs it.
+
+## 2026-09-29 — dax — simulator built; E2 sweep launched; interim finding
+
+**Built and validated.** `sim/cost.load_stack`, `sim/radix.py` (multi-tier),
+`sim/engine.py`, and policies `lru_drop` / `lru_demote` / `belady`. 46 tests.
+
+**Bridge is EXACT.** LRU-leaf in `server_only` reproduces F-2's miss-ratio curve on
+both hit rate and eviction count at 8k / 20k / 50k blocks. F-2 came from the
+unmodified upstream cache, so this proves the rewrite left the baseline alone. Two
+bugs were found only by running it:
+
+1. Off-by-one -- upstream evicts while `n+1 > cap`, guaranteeing room for the incoming
+   block; checking capacity afterwards lets a tier hold one extra. 236 extra evictions
+   in 5.16M.
+2. **The radix leaf rule has to be per-tier.** Globally, demoting a leaf leaves it
+   resident so its parent never becomes a leaf, and a linear chain gives up exactly one
+   block before the tier wedges. The per-tier reading is also the physically right one:
+   contiguity is a property of the memory you attend from.
+
+### INTERIM FINDING — at small edge capacities the request does not fit at all
+
+Full write-up: `experiments/E2-tier-sweep/finding-01-infeasibility.md`.
+
+At the measured 57,344 B/token, AgentX's median chain is 1,552 blocks = **5.70 GB**.
+Against device KV budgets: **68.8%** of requests cannot fit in a Jetson Orin 8 GB,
+**31.4%** cannot fit in an RTX 3090. Zero for the 64 GB Jetson and the A100. The first
+sweep cell confirmed it independently (`blocked = 3270` of 4,751 = 68.8%).
+
+This is a stronger statement than F4. It is not that the cache is too small for the
+working set; **a single request's KV exceeds the whole device budget**, so no eviction
+policy can help -- there is nothing to evict that would make room. Every such request
+pays full prefill forever.
+
+Consequences, both real:
+- **E2:** cells at the two smallest devices measure a regime where policy comparison is
+  nearly meaningless. Report them (the infeasibility *is* the finding) but do not read
+  P1 off them. `blocked` is now reported per cell so this stays visible.
+- **Phase II:** every design direction in `docs/06-design.md` is about eviction and
+  placement, which for small devices addresses the wrong problem. Making a Jetson Orin
+  8 GB usable needs KV quantisation, chunked prefill with intra-request eviction,
+  intra-request offload, or a different model -- none of them an eviction policy. Phase
+  II must name which device class it serves.
+
+Caveat: this is (model, device) specific, not a property of "the edge". An int8 KV
+halves it; Llama-3.1-8B's geometry roughly doubles it and even the A100 starts blocking.
+
+**E2 sweep running:** 90 cells (3 topologies x 3 devices x 3 regimes x 2 links x 2
+policies, 40 sessions, seed 0). ~1.2 min/cell on 7 workers.
