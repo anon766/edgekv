@@ -238,7 +238,7 @@ function card(s, x, y, w, h, fill){
     "Two agents ran concurrently and genuinely competed for the heater-chiller",
     "Seven planning rounds each; roughly two hours of real protocol time per run",
     "Emits the same trace format our simulator already consumes",
-    "Still to check: does its structure match real measured agent behaviour?",
+    "We are treating it as realistic on judgement rather than a formal structural check",
   ];
   s.addText(facts.map((t,i)=>({ text:t, options:{ bullet:true, breakLine: i<facts.length-1 } })),
     { x:7.24, y:3.78, w:5.2, h:2.1, isTextBox:true, margin:0, fontFace:BODY, fontSize:11.5,
@@ -679,9 +679,9 @@ function illustrativeTag(s){
     ["What does each published strategy actually assume?",
      "We are testing four systems against three assumptions, but we have not yet read each paper's evaluation setup closely enough to say which system depends on which. Without that we will observe a failure and be unable to say what caused it.",
      "blocks the conclusion", RUST],
-    ["Does our lab workload behave like a real agent?",
-     "The lab agent we built has to match measured agent behaviour structurally — how work branches, how context grows — or it is a hand-written synthetic, which we agreed not to build on.",
-     "blocks using it at all", RUST],
+    ["Can we rebuild a published strategy faithfully at all?",
+     "Two of the four released no code, so we rebuild their policies from prose. None is rebuilt yet — which means the central claim, that one of them loses to the simple rule somewhere, cannot currently be tested. Start with the one whose source we can read, to check the method before applying it blind.",
+     "blocks the whole claim", RUST],
     ["How long are a lab agent's contexts?",
      "The infeasibility finding depends entirely on context length. If lab agents carry shorter contexts than coding agents, small devices come back into play and the design direction changes.",
      "changes the target", TEAL],
@@ -710,27 +710,27 @@ function illustrativeTag(s){
 { const s = darkSlide();
   title(s, "By next Wednesday, 7 October", "Five days before the decision point on whether this line of work holds", true);
   const items = [
-    ["Read the four papers' evaluation setups and record what each assumes", "Dax"],
-    ["Bring back the parameter sweep results, and the server logs that let us validate the simulator", "whoever drives the cluster"],
-    ["Check the lab workload's structure against the measured traces", "Malhar"],
-    ["Measure how long a lab agent's contexts actually get", "Malhar"],
+    ["Rebuild the timer-based strategy and show it reproduces its own published number", "Dax"],
+    ["Read the four papers' evaluation setups and record what each takes for granted", "Dax"],
+    ["Bring back the parameter sweep results, and the server logs that let us check the simulator against a real one", "whoever drives the cluster"],
+    ["Measure how long a lab agent's contexts actually get — this decides which hardware is even in play", "Malhar"],
     ["Agree what counts as losing to the simple rule, and which hardware we design for", "all of us, in the room"],
   ];
   let y = 1.95;
   items.forEach((it,i) => {
     s.addShape(p.ShapeType.roundRect, { x:M, y, w:W-2*M, h:0.78, rectRadius:0.06,
       fill:{color:TINTD}, line:{color:TINTD, width:0} });
-    chip(s, M+0.26, y+0.18, i+1, i<2 ? "E8845F" : TEAL);
+    chip(s, M+0.26, y+0.18, i+1, i<3 ? "E8845F" : TEAL);
     s.addText(it[0], { x:M+0.9, y:y+0.19, w:8.1, h:0.42, isTextBox:true, margin:0, fontFace:BODY,
       fontSize:12.5, color:WHITE, lineSpacingMultiple:1.06 });
     s.addText(it[1], { x:9.4, y:y+0.24, w:2.9, h:0.32, isTextBox:true, margin:0, align:"right",
       fontFace:BODY, fontSize:12, bold:true, color:"7FB8C7" });
     y += 0.92;
   });
-  s.addText("Not by Wednesday, deliberately: rebuilding the published strategies (waiting on the first item), the headline figure (waiting on the last), and anything on real lab hardware — that is next phase.",
-    { x:M, y:6.70, w:W-2*M, h:0.5, isTextBox:true, margin:0, fontFace:BODY, fontSize:11.5,
-      italic:true, color:"A8C4CC", lineSpacingMultiple:1.14 });
-  s.addNotes("Five days of slack before the decision point. Items one and two are on the critical path; if either slips we should decide on Wednesday to narrow scope rather than push the date.");
+  s.addText("Why the first item moved up: not one published strategy is rebuilt yet, so the central claim — that one of them loses to the simple rule somewhere — cannot be tested at all today. The timer-based one goes first because it is the only one whose source we can read, so it checks our rebuilding method while there is still something to check it against.",
+    { x:M, y:6.52, w:W-2*M, h:0.72, isTextBox:true, margin:0, fontFace:BODY, fontSize:11,
+      italic:true, color:"A8C4CC", lineSpacingMultiple:1.12 });
+  s.addNotes("Five days of slack before the decision point. The first three are the critical path: without a rebuilt published strategy there is no comparison to draw, and the sweep currently running can only compare our own baselines against each other. If any of the three slips we should decide on Wednesday to narrow scope rather than push the date. The lab workload's structural check has come off this list -- we are treating the trace as realistic on judgement, which means the writeup describes it as an agent we built rather than one validated against measured behaviour.");
 }
 
 p.writeFile({ fileName: "edgekv-context-deck.pptx" }).then(f => console.log("wrote", f));

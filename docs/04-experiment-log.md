@@ -790,3 +790,39 @@ be changed to read `mrc.json` directly.
 Also fixed on the same slide: the device sidebar now shows each device's cache budget
 alongside its hit rate, so a row reads as a lookup into the x-axis rather than an
 unexplained pair of numbers.
+
+## 2026-09-30 — team decision — labgen structural check dropped; reimplementation moved up
+
+**Decision (dax):** we are treating the lab workload trace as realistic on judgement
+rather than running the structural acceptance check in `docs/03-workloads.md`
+(branching factor, context growth, tool-call arity, prefix-reuse depth against the
+measured coding traces).
+
+**Cost, recorded so nobody is surprised later:** the writeup can no longer describe
+that trace as "structurally real and only temporally shifted". It is a lab agent we
+built. Still usable; a weaker claim. Anyone citing an E3 result should say which.
+
+**What took its place, and why it is more urgent.** Checking the code showed that
+**not one published strategy is reimplemented yet** — `sim/policies/` holds only
+LRU-drop, LRU-demote and Belady. So of the frozen predictions:
+
+| prediction | testable today? |
+|---|---|
+| discard-and-recompute beats offload-restricted (P5) | yes |
+| gap-to-Belady larger at the edge (P4) | yes |
+| **a published strategy loses to LRU somewhere (P1)** | **no — nothing to compare** |
+
+P1 is the central claim and the parameter sweep now running cannot speak to it at
+all; it compares our own baselines against each other. The 30 September deck had
+explicitly deferred reimplementation past 7 October, which with the go/no-go on
+12 October left five days for the largest remaining chunk.
+
+**New commitment for 7 October:** rebuild the timer-based strategy (CacheTTL,
+arXiv 2511.02230) end to end, including the control gate — it must reproduce its own
+published number in the server-only topology before it may enter the edge sweep. It
+goes first because it is the only one of the four with readable source, so it checks
+our reimplementation *method* while ground truth still exists. The two from-prose
+rebuilds follow, and they are the schedule risk.
+
+This also un-serialises the chain: reimplementing CacheTTL needs its own paper read,
+not the whole SOTA matrix, so it can run alongside F-1 rather than after it.
