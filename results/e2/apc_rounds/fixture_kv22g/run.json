@@ -1,0 +1,4 @@
+{"run": "fixture_kv22g", "trace": "third_party/TraceLab/replay/examples/multi_session_large.csv", "kv_cache_memory_bytes": 24147656704, "kv_cache_size_tokens": 421088,
+ "block_size": 16, "model": "Qwen/Qwen2.5-7B-Instruct", "max_model_len": 131072, "max_active_sessions": 1,
+ "gpu": "NVIDIA L40S", "slurm_job": "13276373",
+ "node": "atl1-1-01-004-33-0.pace.gatech.edu", "vllm": "0.29.0", "runner_rc": 0}

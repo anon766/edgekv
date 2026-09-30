@@ -1,0 +1,6 @@
+vllm:prefix_cache_queries_total{engine="0",model_name="qwen"} 1.151421e+06
+vllm:prefix_cache_queries_created{engine="0",model_name="qwen"} 1.7896191216602237e+09
+vllm:prefix_cache_hits_total{engine="0",model_name="qwen"} 937728.0
+vllm:prefix_cache_hits_created{engine="0",model_name="qwen"} 1.7896191216602397e+09
+vllm:num_preemptions_total{engine="0",model_name="qwen"} 0.0
+vllm:num_preemptions_created{engine="0",model_name="qwen"} 1.789619121660316e+09

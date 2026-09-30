@@ -1,0 +1,2627 @@
+{
+ "rounds": 373,
+ "rounds_with_server_usage": 373,
+ "num_blocks": 7606,
+ "block_size": 16,
+ "server_prefix_hit_rate": 0.16307538179394512,
+ "sim_prefix_hit_rate": 0.1631144446132213,
+ "delta_points": 0.003906281927618105,
+ "rounds_exact_match": 340,
+ "rounds_within_one_block": 348,
+ "sim_evictions": 988800,
+ "per_round": [
+  {
+   "session_id": "12",
+   "round_idx": 0,
+   "prompt_len": 18293,
+   "server_cached": 0,
+   "sim_cached": 0
+  },
+  {
+   "session_id": "2",
+   "round_idx": 0,
+   "prompt_len": 17506,
+   "server_cached": 0,
+   "sim_cached": 0
+  },
+  {
+   "session_id": "0",
+   "round_idx": 0,
+   "prompt_len": 27454,
+   "server_cached": 0,
+   "sim_cached": 0
+  },
+  {
+   "session_id": "13",
+   "round_idx": 0,
+   "prompt_len": 8117,
+   "server_cached": 0,
+   "sim_cached": 0
+  },
+  {
+   "session_id": "2",
+   "round_idx": 1,
+   "prompt_len": 18042,
+   "server_cached": 17488,
+   "sim_cached": 17488
+  },
+  {
+   "session_id": "2",
+   "round_idx": 2,
+   "prompt_len": 18890,
+   "server_cached": 18032,
+   "sim_cached": 18032
+  },
+  {
+   "session_id": "0",
+   "round_idx": 1,
+   "prompt_len": 29739,
+   "server_cached": 24672,
+   "sim_cached": 24672
+  },
+  {
+   "session_id": "2",
+   "round_idx": 3,
+   "prompt_len": 50522,
+   "server_cached": 18880,
+   "sim_cached": 18880
+  },
+  {
+   "session_id": "2",
+   "round_idx": 4,
+   "prompt_len": 50876,
+   "server_cached": 50512,
+   "sim_cached": 50512
+  },
+  {
+   "session_id": "2",
+   "round_idx": 5,
+   "prompt_len": 54996,
+   "server_cached": 50864,
+   "sim_cached": 50864
+  },
+  {
+   "session_id": "2",
+   "round_idx": 6,
+   "prompt_len": 55959,
+   "server_cached": 54976,
+   "sim_cached": 54976
+  },
+  {
+   "session_id": "2",
+   "round_idx": 7,
+   "prompt_len": 56762,
+   "server_cached": 55952,
+   "sim_cached": 55952
+  },
+  {
+   "session_id": "2",
+   "round_idx": 8,
+   "prompt_len": 57291,
+   "server_cached": 56752,
+   "sim_cached": 56752
+  },
+  {
+   "session_id": "2",
+   "round_idx": 9,
+   "prompt_len": 59526,
+   "server_cached": 57280,
+   "sim_cached": 57280
+  },
+  {
+   "session_id": "2",
+   "round_idx": 10,
+   "prompt_len": 59963,
+   "server_cached": 59520,
+   "sim_cached": 59520
+  },
+  {
+   "session_id": "12",
+   "round_idx": 1,
+   "prompt_len": 21149,
+   "server_cached": 7696,
+   "sim_cached": 7696
+  },
+  {
+   "session_id": "2",
+   "round_idx": 11,
+   "prompt_len": 60243,
+   "server_cached": 59952,
+   "sim_cached": 59952
+  },
+  {
+   "session_id": "13",
+   "round_idx": 1,
+   "prompt_len": 8988,
+   "server_cached": 8112,
+   "sim_cached": 8112
+  },
+  {
+   "session_id": "2",
+   "round_idx": 12,
+   "prompt_len": 60479,
+   "server_cached": 60240,
+   "sim_cached": 60240
+  },
+  {
+   "session_id": "2",
+   "round_idx": 13,
+   "prompt_len": 61912,
+   "server_cached": 60464,
+   "sim_cached": 60464
+  },
+  {
+   "session_id": "0",
+   "round_idx": 2,
+   "prompt_len": 34366,
+   "server_cached": 28688,
+   "sim_cached": 28688
+  },
+  {
+   "session_id": "2",
+   "round_idx": 14,
+   "prompt_len": 63001,
+   "server_cached": 56512,
+   "sim_cached": 56624
+  },
+  {
+   "session_id": "13",
+   "round_idx": 2,
+   "prompt_len": 29107,
+   "server_cached": 2688,
+   "sim_cached": 2704
+  },
+  {
+   "session_id": "12",
+   "round_idx": 2,
+   "prompt_len": 23767,
+   "server_cached": 0,
+   "sim_cached": 0
+  },
+  {
+   "session_id": "2",
+   "round_idx": 15,
+   "prompt_len": 73642,
+   "server_cached": 34032,
+   "sim_cached": 34048
+  },
+  {
+   "session_id": "12",
+   "round_idx": 3,
+   "prompt_len": 24542,
+   "server_cached": 0,
+   "sim_cached": 0
+  },
+  {
+   "session_id": "13",
+   "round_idx": 3,
+   "prompt_len": 31344,
+   "server_cached": 0,
+   "sim_cached": 0
+  },
+  {
+   "session_id": "2",
+   "round_idx": 16,
+   "prompt_len": 76564,
+   "server_cached": 30688,
+   "sim_cached": 30768
+  },
+  {
+   "session_id": "0",
+   "round_idx": 3,
+   "prompt_len": 35693,
+   "server_cached": 0,
+   "sim_cached": 0
+  },
+  {
+   "session_id": "13",
+   "round_idx": 4,
+   "prompt_len": 52080,
+   "server_cached": 0,
+   "sim_cached": 0
+  },
+  {
+   "session_id": "3",
+   "round_idx": 0,
+   "prompt_len": 11124,
+   "server_cached": 0,
+   "sim_cached": 0
+  },
+  {
+   "session_id": "13",
+   "round_idx": 5,
+   "prompt_len": 61367,
+   "server_cached": 49968,
+   "sim_cached": 49920
+  },
+  {
+   "session_id": "12",
+   "round_idx": 4,
+   "prompt_len": 24987,
+   "server_cached": 13280,
+   "sim_cached": 13328
+  },
+  {
+   "session_id": "3",
+   "round_idx": 1,
+   "prompt_len": 17251,
+   "server_cached": 0,
+   "sim_cached": 0
+  },
+  {
+   "session_id": "0",
+   "round_idx": 4,
+   "prompt_len": 39563,
+   "server_cached": 17568,
+   "sim_cached": 17440
+  },
+  {
+   "session_id": "3",
+   "round_idx": 2,
+   "prompt_len": 29592,
+   "server_cached": 0,
+   "sim_cached": 0
+  },
+  {
+   "session_id": "13",
+   "round_idx": 6,
+   "prompt_len": 63126,
+   "server_cached": 26304,
+   "sim_cached": 26640
+  },
+  {
+   "session_id": "3",
+   "round_idx": 3,
+   "prompt_len": 33900,
+   "server_cached": 0,
+   "sim_cached": 0
+  },
+  {
+   "session_id": "12",
+   "round_idx": 5,
+   "prompt_len": 26734,
+   "server_cached": 0,
+   "sim_cached": 0
+  },
+  {
+   "session_id": "13",
+   "round_idx": 7,
+   "prompt_len": 63264,
+   "server_cached": 20320,
+   "sim_cached": 20672
+  },
+  {
+   "session_id": "3",
+   "round_idx": 4,
+   "prompt_len": 45320,
+   "server_cached": 0,
+   "sim_cached": 0
+  },
+  {
+   "session_id": "12",
+   "round_idx": 6,
+   "prompt_len": 27269,
+   "server_cached": 0,
+   "sim_cached": 0
+  },
+  {
+   "session_id": "13",
+   "round_idx": 8,
+   "prompt_len": 69943,
+   "server_cached": 7760,
+   "sim_cached": 8112
+  },
+  {
+   "session_id": "3",
+   "round_idx": 5,
+   "prompt_len": 50923,
+   "server_cached": 0,
+   "sim_cached": 0
+  },
+  {
+   "session_id": "12",
+   "round_idx": 7,
+   "prompt_len": 28707,
+   "server_cached": 0,
+   "sim_cached": 0
+  },
+  {
+   "session_id": "13",
+   "round_idx": 9,
+   "prompt_len": 73797,
+   "server_cached": 192,
+   "sim_cached": 496
+  },
+  {
+   "session_id": "3",
+   "round_idx": 6,
+   "prompt_len": 55100,
+   "server_cached": 0,
+   "sim_cached": 0
+  },
+  {
+   "session_id": "12",
+   "round_idx": 8,
+   "prompt_len": 31085,
+   "server_cached": 0,
+   "sim_cached": 0
+  },
+  {
+   "session_id": "13",
+   "round_idx": 10,
+   "prompt_len": 74211,
+   "server_cached": 0,
+   "sim_cached": 0
+  },
+  {
+   "session_id": "3",
+   "round_idx": 7,
+   "prompt_len": 55988,
+   "server_cached": 0,
+   "sim_cached": 0
+  },
+  {
+   "session_id": "12",
+   "round_idx": 9,
+   "prompt_len": 32795,
+   "server_cached": 0,
+   "sim_cached": 0
+  },
+  {
+   "session_id": "13",
+   "round_idx": 11,
+   "prompt_len": 77603,
+   "server_cached": 0,
+   "sim_cached": 0
+  },
+  {
+   "session_id": "0",
+   "round_idx": 5,
+   "prompt_len": 44092,
+   "server_cached": 0,
+   "sim_cached": 0
+  },
+  {
+   "session_id": "3",
+   "round_idx": 8,
+   "prompt_len": 59034,
+   "server_cached": 0,
+   "sim_cached": 0
+  },
+  {
+   "session_id": "13",
+   "round_idx": 12,
+   "prompt_len": 79508,
+   "server_cached": 0,
+   "sim_cached": 0
+  },
+  {
+   "session_id": "12",
+   "round_idx": 10,
+   "prompt_len": 33831,
+   "server_cached": 0,
+   "sim_cached": 0
+  },
+  {
+   "session_id": "3",
+   "round_idx": 9,
+   "prompt_len": 62255,
+   "server_cached": 0,
+   "sim_cached": 0
+  },
+  {
+   "session_id": "0",
+   "round_idx": 6,
+   "prompt_len": 46334,
+   "server_cached": 0,
+   "sim_cached": 0
+  },
+  {
+   "session_id": "13",
+   "round_idx": 13,
+   "prompt_len": 80622,
+   "server_cached": 0,
+   "sim_cached": 0
+  },
+  {
+   "session_id": "3",
+   "round_idx": 10,
+   "prompt_len": 63455,
+   "server_cached": 0,
+   "sim_cached": 0
+  },
+  {
+   "session_id": "12",
+   "round_idx": 11,
+   "prompt_len": 35346,
+   "server_cached": 0,
+   "sim_cached": 0
+  },
+  {
+   "session_id": "0",
+   "round_idx": 7,
+   "prompt_len": 48903,
+   "server_cached": 0,
+   "sim_cached": 0
+  },
+  {
+   "session_id": "13",
+   "round_idx": 14,
+   "prompt_len": 82060,
+   "server_cached": 0,
+   "sim_cached": 0
+  },
+  {
+   "session_id": "12",
+   "round_idx": 12,
+   "prompt_len": 35795,
+   "server_cached": 0,
+   "sim_cached": 0
+  },
+  {
+   "session_id": "3",
+   "round_idx": 11,
+   "prompt_len": 67211,
+   "server_cached": 0,
+   "sim_cached": 0
+  },
+  {
+   "session_id": "0",
+   "round_idx": 8,
+   "prompt_len": 52958,
+   "server_cached": 0,
+   "sim_cached": 0
+  },
+  {
+   "session_id": "13",
+   "round_idx": 15,
+   "prompt_len": 82224,
+   "server_cached": 0,
+   "sim_cached": 0
+  },
+  {
+   "session_id": "3",
+   "round_idx": 12,
+   "prompt_len": 71038,
+   "server_cached": 0,
+   "sim_cached": 0
+  },
+  {
+   "session_id": "12",
+   "round_idx": 13,
+   "prompt_len": 36916,
+   "server_cached": 0,
+   "sim_cached": 0
+  },
+  {
+   "session_id": "0",
+   "round_idx": 9,
+   "prompt_len": 55847,
+   "server_cached": 0,
+   "sim_cached": 0
+  },
+  {
+   "session_id": "13",
+   "round_idx": 16,
+   "prompt_len": 84248,
+   "server_cached": 0,
+   "sim_cached": 0
+  },
+  {
+   "session_id": "3",
+   "round_idx": 13,
+   "prompt_len": 73971,
+   "server_cached": 0,
+   "sim_cached": 0
+  },
+  {
+   "session_id": "0",
+   "round_idx": 10,
+   "prompt_len": 59517,
+   "server_cached": 0,
+   "sim_cached": 0
+  },
+  {
+   "session_id": "13",
+   "round_idx": 17,
+   "prompt_len": 84426,
+   "server_cached": 0,
+   "sim_cached": 0
+  },
+  {
+   "session_id": "3",
+   "round_idx": 14,
+   "prompt_len": 75601,
+   "server_cached": 0,
+   "sim_cached": 0
+  },
+  {
+   "session_id": "12",
+   "round_idx": 14,
+   "prompt_len": 37405,
+   "server_cached": 0,
+   "sim_cached": 0
+  },
+  {
+   "session_id": "0",
+   "round_idx": 11,
+   "prompt_len": 65522,
+   "server_cached": 0,
+   "sim_cached": 0
+  },
+  {
+   "session_id": "13",
+   "round_idx": 18,
+   "prompt_len": 84622,
+   "server_cached": 0,
+   "sim_cached": 0
+  },
+  {
+   "session_id": "3",
+   "round_idx": 15,
+   "prompt_len": 77107,
+   "server_cached": 0,
+   "sim_cached": 0
+  },
+  {
+   "session_id": "12",
+   "round_idx": 15,
+   "prompt_len": 37613,
+   "server_cached": 0,
+   "sim_cached": 0
+  },
+  {
+   "session_id": "0",
+   "round_idx": 12,
+   "prompt_len": 69834,
+   "server_cached": 0,
+   "sim_cached": 0
+  },
+  {
+   "session_id": "4",
+   "round_idx": 0,
+   "prompt_len": 20407,
+   "server_cached": 0,
+   "sim_cached": 0
+  },
+  {
+   "session_id": "3",
+   "round_idx": 16,
+   "prompt_len": 78500,
+   "server_cached": 0,
+   "sim_cached": 0
+  },
+  {
+   "session_id": "0",
+   "round_idx": 13,
+   "prompt_len": 72578,
+   "server_cached": 0,
+   "sim_cached": 0
+  },
+  {
+   "session_id": "5",
+   "round_idx": 0,
+   "prompt_len": 13303,
+   "server_cached": 0,
+   "sim_cached": 0
+  },
+  {
+   "session_id": "3",
+   "round_idx": 17,
+   "prompt_len": 80207,
+   "server_cached": 14128,
+   "sim_cached": 14080
+  },
+  {
+   "session_id": "4",
+   "round_idx": 1,
+   "prompt_len": 36613,
+   "server_cached": 0,
+   "sim_cached": 0
+  },
+  {
+   "session_id": "0",
+   "round_idx": 14,
+   "prompt_len": 73227,
+   "server_cached": 0,
+   "sim_cached": 0
+  },
+  {
+   "session_id": "6",
+   "round_idx": 0,
+   "prompt_len": 30695,
+   "server_cached": 0,
+   "sim_cached": 0
+  },
+  {
+   "session_id": "5",
+   "round_idx": 1,
+   "prompt_len": 20315,
+   "server_cached": 0,
+   "sim_cached": 0
+  },
+  {
+   "session_id": "0",
+   "round_idx": 15,
+   "prompt_len": 76803,
+   "server_cached": 32560,
+   "sim_cached": 32384
+  },
+  {
+   "session_id": "6",
+   "round_idx": 1,
+   "prompt_len": 33002,
+   "server_cached": 0,
+   "sim_cached": 0
+  },
+  {
+   "session_id": "5",
+   "round_idx": 2,
+   "prompt_len": 29085,
+   "server_cached": 0,
+   "sim_cached": 0
+  },
+  {
+   "session_id": "4",
+   "round_idx": 2,
+   "prompt_len": 37813,
+   "server_cached": 0,
+   "sim_cached": 0
+  },
+  {
+   "session_id": "6",
+   "round_idx": 2,
+   "prompt_len": 37958,
+   "server_cached": 0,
+   "sim_cached": 0
+  },
+  {
+   "session_id": "5",
+   "round_idx": 3,
+   "prompt_len": 33431,
+   "server_cached": 0,
+   "sim_cached": 0
+  },
+  {
+   "session_id": "0",
+   "round_idx": 16,
+   "prompt_len": 79963,
+   "server_cached": 11216,
+   "sim_cached": 11200
+  },
+  {
+   "session_id": "4",
+   "round_idx": 3,
+   "prompt_len": 38586,
+   "server_cached": 0,
+   "sim_cached": 0
+  },
+  {
+   "session_id": "5",
+   "round_idx": 4,
+   "prompt_len": 37268,
+   "server_cached": 0,
+   "sim_cached": 0
+  },
+  {
+   "session_id": "6",
+   "round_idx": 3,
+   "prompt_len": 38630,
+   "server_cached": 0,
+   "sim_cached": 0
+  },
+  {
+   "session_id": "4",
+   "round_idx": 4,
+   "prompt_len": 39455,
+   "server_cached": 0,
+   "sim_cached": 0
+  },
+  {
+   "session_id": "5",
+   "round_idx": 5,
+   "prompt_len": 43341,
+   "server_cached": 0,
+   "sim_cached": 0
+  },
+  {
+   "session_id": "6",
+   "round_idx": 4,
+   "prompt_len": 41946,
+   "server_cached": 0,
+   "sim_cached": 0
+  },
+  {
+   "session_id": "0",
+   "round_idx": 17,
+   "prompt_len": 82593,
+   "server_cached": 0,
+   "sim_cached": 0
+  },
+  {
+   "session_id": "5",
+   "round_idx": 6,
+   "prompt_len": 49503,
+   "server_cached": 0,
+   "sim_cached": 0
+  },
+  {
+   "session_id": "4",
+   "round_idx": 5,
+   "prompt_len": 39875,
+   "server_cached": 0,
+   "sim_cached": 0
+  },
+  {
+   "session_id": "6",
+   "round_idx": 5,
+   "prompt_len": 43303,
+   "server_cached": 0,
+   "sim_cached": 0
+  },
+  {
+   "session_id": "0",
+   "round_idx": 18,
+   "prompt_len": 84484,
+   "server_cached": 0,
+   "sim_cached": 0
+  },
+  {
+   "session_id": "4",
+   "round_idx": 6,
+   "prompt_len": 40361,
+   "server_cached": 0,
+   "sim_cached": 0
+  },
+  {
+   "session_id": "5",
+   "round_idx": 7,
+   "prompt_len": 56949,
+   "server_cached": 0,
+   "sim_cached": 0
+  },
+  {
+   "session_id": "6",
+   "round_idx": 6,
+   "prompt_len": 45179,
+   "server_cached": 0,
+   "sim_cached": 0
+  },
+  {
+   "session_id": "0",
+   "round_idx": 19,
+   "prompt_len": 85011,
+   "server_cached": 0,
+   "sim_cached": 0
+  },
+  {
+   "session_id": "4",
+   "round_idx": 7,
+   "prompt_len": 41390,
+   "server_cached": 0,
+   "sim_cached": 0
+  },
+  {
+   "session_id": "6",
+   "round_idx": 7,
+   "prompt_len": 46655,
+   "server_cached": 0,
+   "sim_cached": 0
+  },
+  {
+   "session_id": "5",
+   "round_idx": 8,
+   "prompt_len": 60143,
+   "server_cached": 0,
+   "sim_cached": 0
+  },
+  {
+   "session_id": "0",
+   "round_idx": 20,
+   "prompt_len": 85871,
+   "server_cached": 0,
+   "sim_cached": 0
+  },
+  {
+   "session_id": "6",
+   "round_idx": 8,
+   "prompt_len": 47180,
+   "server_cached": 0,
+   "sim_cached": 0
+  },
+  {
+   "session_id": "5",
+   "round_idx": 9,
+   "prompt_len": 63829,
+   "server_cached": 0,
+   "sim_cached": 0
+  },
+  {
+   "session_id": "4",
+   "round_idx": 8,
+   "prompt_len": 43649,
+   "server_cached": 0,
+   "sim_cached": 0
+  },
+  {
+   "session_id": "0",
+   "round_idx": 21,
+   "prompt_len": 86673,
+   "server_cached": 0,
+   "sim_cached": 0
+  },
+  {
+   "session_id": "5",
+   "round_idx": 10,
+   "prompt_len": 66480,
+   "server_cached": 0,
+   "sim_cached": 0
+  },
+  {
+   "session_id": "6",
+   "round_idx": 9,
+   "prompt_len": 47746,
+   "server_cached": 0,
+   "sim_cached": 0
+  },
+  {
+   "session_id": "4",
+   "round_idx": 9,
+   "prompt_len": 44351,
+   "server_cached": 0,
+   "sim_cached": 0
+  },
+  {
+   "session_id": "0",
+   "round_idx": 22,
+   "prompt_len": 87435,
+   "server_cached": 0,
+   "sim_cached": 0
+  },
+  {
+   "session_id": "6",
+   "round_idx": 10,
+   "prompt_len": 48613,
+   "server_cached": 0,
+   "sim_cached": 0
+  },
+  {
+   "session_id": "5",
+   "round_idx": 11,
+   "prompt_len": 72302,
+   "server_cached": 0,
+   "sim_cached": 0
+  },
+  {
+   "session_id": "4",
+   "round_idx": 10,
+   "prompt_len": 46516,
+   "server_cached": 0,
+   "sim_cached": 0
+  },
+  {
+   "session_id": "0",
+   "round_idx": 23,
+   "prompt_len": 91819,
+   "server_cached": 0,
+   "sim_cached": 0
+  },
+  {
+   "session_id": "5",
+   "round_idx": 12,
+   "prompt_len": 74864,
+   "server_cached": 0,
+   "sim_cached": 0
+  },
+  {
+   "session_id": "6",
+   "round_idx": 11,
+   "prompt_len": 50120,
+   "server_cached": 0,
+   "sim_cached": 0
+  },
+  {
+   "session_id": "4",
+   "round_idx": 11,
+   "prompt_len": 47673,
+   "server_cached": 0,
+   "sim_cached": 0
+  },
+  {
+   "session_id": "0",
+   "round_idx": 24,
+   "prompt_len": 94313,
+   "server_cached": 0,
+   "sim_cached": 0
+  },
+  {
+   "session_id": "5",
+   "round_idx": 13,
+   "prompt_len": 76273,
+   "server_cached": 0,
+   "sim_cached": 0
+  },
+  {
+   "session_id": "6",
+   "round_idx": 12,
+   "prompt_len": 50594,
+   "server_cached": 0,
+   "sim_cached": 0
+  },
+  {
+   "session_id": "4",
+   "round_idx": 12,
+   "prompt_len": 48805,
+   "server_cached": 0,
+   "sim_cached": 0
+  },
+  {
+   "session_id": "0",
+   "round_idx": 25,
+   "prompt_len": 95657,
+   "server_cached": 0,
+   "sim_cached": 0
+  },
+  {
+   "session_id": "5",
+   "round_idx": 14,
+   "prompt_len": 78302,
+   "server_cached": 0,
+   "sim_cached": 0
+  },
+  {
+   "session_id": "6",
+   "round_idx": 13,
+   "prompt_len": 50896,
+   "server_cached": 0,
+   "sim_cached": 0
+  },
+  {
+   "session_id": "4",
+   "round_idx": 13,
+   "prompt_len": 50947,
+   "server_cached": 0,
+   "sim_cached": 0
+  },
+  {
+   "session_id": "0",
+   "round_idx": 26,
+   "prompt_len": 100492,
+   "server_cached": 0,
+   "sim_cached": 0
+  },
+  {
+   "session_id": "7",
+   "round_idx": 0,
+   "prompt_len": 16693,
+   "server_cached": 0,
+   "sim_cached": 0
+  },
+  {
+   "session_id": "6",
+   "round_idx": 14,
+   "prompt_len": 53711,
+   "server_cached": 0,
+   "sim_cached": 0
+  },
+  {
+   "session_id": "4",
+   "round_idx": 14,
+   "prompt_len": 52745,
+   "server_cached": 0,
+   "sim_cached": 0
+  },
+  {
+   "session_id": "8",
+   "round_idx": 0,
+   "prompt_len": 14422,
+   "server_cached": 0,
+   "sim_cached": 0
+  },
+  {
+   "session_id": "7",
+   "round_idx": 1,
+   "prompt_len": 21514,
+   "server_cached": 0,
+   "sim_cached": 0
+  },
+  {
+   "session_id": "8",
+   "round_idx": 1,
+   "prompt_len": 21336,
+   "server_cached": 0,
+   "sim_cached": 0
+  },
+  {
+   "session_id": "6",
+   "round_idx": 15,
+   "prompt_len": 54224,
+   "server_cached": 24976,
+   "sim_cached": 25008
+  },
+  {
+   "session_id": "8",
+   "round_idx": 2,
+   "prompt_len": 23476,
+   "server_cached": 0,
+   "sim_cached": 0
+  },
+  {
+   "session_id": "4",
+   "round_idx": 15,
+   "prompt_len": 53570,
+   "server_cached": 22080,
+   "sim_cached": 21808
+  },
+  {
+   "session_id": "7",
+   "round_idx": 2,
+   "prompt_len": 37177,
+   "server_cached": 0,
+   "sim_cached": 0
+  },
+  {
+   "session_id": "8",
+   "round_idx": 3,
+   "prompt_len": 23685,
+   "server_cached": 0,
+   "sim_cached": 0
+  },
+  {
+   "session_id": "6",
+   "round_idx": 16,
+   "prompt_len": 55014,
+   "server_cached": 6544,
+   "sim_cached": 6832
+  },
+  {
+   "session_id": "7",
+   "round_idx": 3,
+   "prompt_len": 46684,
+   "server_cached": 0,
+   "sim_cached": 0
+  },
+  {
+   "session_id": "8",
+   "round_idx": 4,
+   "prompt_len": 25755,
+   "server_cached": 0,
+   "sim_cached": 0
+  },
+  {
+   "session_id": "6",
+   "round_idx": 17,
+   "prompt_len": 55640,
+   "server_cached": 0,
+   "sim_cached": 0
+  },
+  {
+   "session_id": "7",
+   "round_idx": 4,
+   "prompt_len": 49401,
+   "server_cached": 0,
+   "sim_cached": 0
+  },
+  {
+   "session_id": "8",
+   "round_idx": 5,
+   "prompt_len": 25859,
+   "server_cached": 0,
+   "sim_cached": 0
+  },
+  {
+   "session_id": "4",
+   "round_idx": 16,
+   "prompt_len": 55167,
+   "server_cached": 0,
+   "sim_cached": 0
+  },
+  {
+   "session_id": "6",
+   "round_idx": 18,
+   "prompt_len": 58367,
+   "server_cached": 0,
+   "sim_cached": 0
+  },
+  {
+   "session_id": "8",
+   "round_idx": 6,
+   "prompt_len": 27372,
+   "server_cached": 0,
+   "sim_cached": 0
+  },
+  {
+   "session_id": "7",
+   "round_idx": 5,
+   "prompt_len": 51886,
+   "server_cached": 0,
+   "sim_cached": 0
+  },
+  {
+   "session_id": "4",
+   "round_idx": 17,
+   "prompt_len": 56827,
+   "server_cached": 0,
+   "sim_cached": 0
+  },
+  {
+   "session_id": "8",
+   "round_idx": 7,
+   "prompt_len": 27851,
+   "server_cached": 0,
+   "sim_cached": 0
+  },
+  {
+   "session_id": "6",
+   "round_idx": 19,
+   "prompt_len": 62332,
+   "server_cached": 0,
+   "sim_cached": 0
+  },
+  {
+   "session_id": "7",
+   "round_idx": 6,
+   "prompt_len": 54526,
+   "server_cached": 0,
+   "sim_cached": 0
+  },
+  {
+   "session_id": "8",
+   "round_idx": 8,
+   "prompt_len": 28882,
+   "server_cached": 0,
+   "sim_cached": 0
+  },
+  {
+   "session_id": "4",
+   "round_idx": 18,
+   "prompt_len": 57547,
+   "server_cached": 0,
+   "sim_cached": 0
+  },
+  {
+   "session_id": "7",
+   "round_idx": 7,
+   "prompt_len": 57037,
+   "server_cached": 0,
+   "sim_cached": 0
+  },
+  {
+   "session_id": "8",
+   "round_idx": 9,
+   "prompt_len": 29475,
+   "server_cached": 0,
+   "sim_cached": 0
+  },
+  {
+   "session_id": "6",
+   "round_idx": 20,
+   "prompt_len": 63794,
+   "server_cached": 0,
+   "sim_cached": 0
+  },
+  {
+   "session_id": "4",
+   "round_idx": 19,
+   "prompt_len": 58434,
+   "server_cached": 0,
+   "sim_cached": 0
+  },
+  {
+   "session_id": "8",
+   "round_idx": 10,
+   "prompt_len": 29983,
+   "server_cached": 0,
+   "sim_cached": 0
+  },
+  {
+   "session_id": "6",
+   "round_idx": 21,
+   "prompt_len": 64867,
+   "server_cached": 0,
+   "sim_cached": 0
+  },
+  {
+   "session_id": "7",
+   "round_idx": 8,
+   "prompt_len": 59295,
+   "server_cached": 0,
+   "sim_cached": 0
+  },
+  {
+   "session_id": "8",
+   "round_idx": 11,
+   "prompt_len": 30505,
+   "server_cached": 0,
+   "sim_cached": 0
+  },
+  {
+   "session_id": "4",
+   "round_idx": 20,
+   "prompt_len": 59172,
+   "server_cached": 0,
+   "sim_cached": 0
+  },
+  {
+   "session_id": "6",
+   "round_idx": 22,
+   "prompt_len": 66539,
+   "server_cached": 0,
+   "sim_cached": 0
+  },
+  {
+   "session_id": "8",
+   "round_idx": 12,
+   "prompt_len": 30932,
+   "server_cached": 0,
+   "sim_cached": 0
+  },
+  {
+   "session_id": "7",
+   "round_idx": 9,
+   "prompt_len": 61361,
+   "server_cached": 0,
+   "sim_cached": 0
+  },
+  {
+   "session_id": "4",
+   "round_idx": 21,
+   "prompt_len": 60581,
+   "server_cached": 0,
+   "sim_cached": 0
+  },
+  {
+   "session_id": "8",
+   "round_idx": 13,
+   "prompt_len": 31373,
+   "server_cached": 0,
+   "sim_cached": 0
+  },
+  {
+   "session_id": "6",
+   "round_idx": 23,
+   "prompt_len": 67186,
+   "server_cached": 0,
+   "sim_cached": 0
+  },
+  {
+   "session_id": "7",
+   "round_idx": 10,
+   "prompt_len": 66078,
+   "server_cached": 0,
+   "sim_cached": 0
+  },
+  {
+   "session_id": "4",
+   "round_idx": 22,
+   "prompt_len": 61180,
+   "server_cached": 0,
+   "sim_cached": 0
+  },
+  {
+   "session_id": "8",
+   "round_idx": 14,
+   "prompt_len": 31947,
+   "server_cached": 0,
+   "sim_cached": 0
+  },
+  {
+   "session_id": "6",
+   "round_idx": 24,
+   "prompt_len": 69043,
+   "server_cached": 0,
+   "sim_cached": 0
+  },
+  {
+   "session_id": "7",
+   "round_idx": 11,
+   "prompt_len": 68443,
+   "server_cached": 0,
+   "sim_cached": 0
+  },
+  {
+   "session_id": "8",
+   "round_idx": 15,
+   "prompt_len": 32254,
+   "server_cached": 0,
+   "sim_cached": 0
+  },
+  {
+   "session_id": "4",
+   "round_idx": 23,
+   "prompt_len": 63080,
+   "server_cached": 0,
+   "sim_cached": 0
+  },
+  {
+   "session_id": "6",
+   "round_idx": 25,
+   "prompt_len": 69184,
+   "server_cached": 0,
+   "sim_cached": 0
+  },
+  {
+   "session_id": "8",
+   "round_idx": 16,
+   "prompt_len": 32869,
+   "server_cached": 0,
+   "sim_cached": 0
+  },
+  {
+   "session_id": "7",
+   "round_idx": 12,
+   "prompt_len": 72755,
+   "server_cached": 0,
+   "sim_cached": 0
+  },
+  {
+   "session_id": "4",
+   "round_idx": 24,
+   "prompt_len": 64000,
+   "server_cached": 0,
+   "sim_cached": 0
+  },
+  {
+   "session_id": "8",
+   "round_idx": 17,
+   "prompt_len": 33250,
+   "server_cached": 0,
+   "sim_cached": 0
+  },
+  {
+   "session_id": "6",
+   "round_idx": 26,
+   "prompt_len": 70802,
+   "server_cached": 0,
+   "sim_cached": 0
+  },
+  {
+   "session_id": "7",
+   "round_idx": 13,
+   "prompt_len": 75275,
+   "server_cached": 0,
+   "sim_cached": 0
+  },
+  {
+   "session_id": "8",
+   "round_idx": 18,
+   "prompt_len": 33784,
+   "server_cached": 0,
+   "sim_cached": 0
+  },
+  {
+   "session_id": "4",
+   "round_idx": 25,
+   "prompt_len": 64531,
+   "server_cached": 0,
+   "sim_cached": 0
+  },
+  {
+   "session_id": "6",
+   "round_idx": 27,
+   "prompt_len": 73895,
+   "server_cached": 0,
+   "sim_cached": 0
+  },
+  {
+   "session_id": "8",
+   "round_idx": 19,
+   "prompt_len": 34072,
+   "server_cached": 0,
+   "sim_cached": 0
+  },
+  {
+   "session_id": "7",
+   "round_idx": 14,
+   "prompt_len": 82191,
+   "server_cached": 0,
+   "sim_cached": 0
+  },
+  {
+   "session_id": "4",
+   "round_idx": 26,
+   "prompt_len": 65684,
+   "server_cached": 0,
+   "sim_cached": 0
+  },
+  {
+   "session_id": "9",
+   "round_idx": 0,
+   "prompt_len": 15409,
+   "server_cached": 0,
+   "sim_cached": 0
+  },
+  {
+   "session_id": "6",
+   "round_idx": 28,
+   "prompt_len": 76718,
+   "server_cached": 0,
+   "sim_cached": 0
+  },
+  {
+   "session_id": "7",
+   "round_idx": 15,
+   "prompt_len": 86580,
+   "server_cached": 0,
+   "sim_cached": 0
+  },
+  {
+   "session_id": "9",
+   "round_idx": 1,
+   "prompt_len": 16227,
+   "server_cached": 0,
+   "sim_cached": 0
+  },
+  {
+   "session_id": "4",
+   "round_idx": 27,
+   "prompt_len": 66679,
+   "server_cached": 0,
+   "sim_cached": 0
+  },
+  {
+   "session_id": "6",
+   "round_idx": 29,
+   "prompt_len": 77198,
+   "server_cached": 0,
+   "sim_cached": 0
+  },
+  {
+   "session_id": "9",
+   "round_idx": 2,
+   "prompt_len": 17040,
+   "server_cached": 0,
+   "sim_cached": 0
+  },
+  {
+   "session_id": "10",
+   "round_idx": 0,
+   "prompt_len": 15520,
+   "server_cached": 0,
+   "sim_cached": 0
+  },
+  {
+   "session_id": "4",
+   "round_idx": 28,
+   "prompt_len": 67526,
+   "server_cached": 11520,
+   "sim_cached": 11472
+  },
+  {
+   "session_id": "9",
+   "round_idx": 3,
+   "prompt_len": 17431,
+   "server_cached": 0,
+   "sim_cached": 0
+  },
+  {
+   "session_id": "6",
+   "round_idx": 30,
+   "prompt_len": 77777,
+   "server_cached": 20448,
+   "sim_cached": 20464
+  },
+  {
+   "session_id": "10",
+   "round_idx": 1,
+   "prompt_len": 23014,
+   "server_cached": 0,
+   "sim_cached": 0
+  },
+  {
+   "session_id": "9",
+   "round_idx": 4,
+   "prompt_len": 18822,
+   "server_cached": 0,
+   "sim_cached": 0
+  },
+  {
+   "session_id": "4",
+   "round_idx": 29,
+   "prompt_len": 67981,
+   "server_cached": 1776,
+   "sim_cached": 1536
+  },
+  {
+   "session_id": "6",
+   "round_idx": 31,
+   "prompt_len": 78945,
+   "server_cached": 10848,
+   "sim_cached": 10864
+  },
+  {
+   "session_id": "9",
+   "round_idx": 5,
+   "prompt_len": 26787,
+   "server_cached": 0,
+   "sim_cached": 0
+  },
+  {
+   "session_id": "10",
+   "round_idx": 2,
+   "prompt_len": 23482,
+   "server_cached": 0,
+   "sim_cached": 0
+  },
+  {
+   "session_id": "4",
+   "round_idx": 30,
+   "prompt_len": 69648,
+   "server_cached": 0,
+   "sim_cached": 0
+  },
+  {
+   "session_id": "9",
+   "round_idx": 6,
+   "prompt_len": 26962,
+   "server_cached": 0,
+   "sim_cached": 0
+  },
+  {
+   "session_id": "10",
+   "round_idx": 3,
+   "prompt_len": 27363,
+   "server_cached": 0,
+   "sim_cached": 0
+  },
+  {
+   "session_id": "6",
+   "round_idx": 32,
+   "prompt_len": 80482,
+   "server_cached": 0,
+   "sim_cached": 0
+  },
+  {
+   "session_id": "9",
+   "round_idx": 7,
+   "prompt_len": 34928,
+   "server_cached": 0,
+   "sim_cached": 0
+  },
+  {
+   "session_id": "10",
+   "round_idx": 4,
+   "prompt_len": 27616,
+   "server_cached": 0,
+   "sim_cached": 0
+  },
+  {
+   "session_id": "4",
+   "round_idx": 31,
+   "prompt_len": 70177,
+   "server_cached": 0,
+   "sim_cached": 0
+  },
+  {
+   "session_id": "9",
+   "round_idx": 8,
+   "prompt_len": 39833,
+   "server_cached": 0,
+   "sim_cached": 0
+  },
+  {
+   "session_id": "10",
+   "round_idx": 5,
+   "prompt_len": 30487,
+   "server_cached": 0,
+   "sim_cached": 0
+  },
+  {
+   "session_id": "6",
+   "round_idx": 33,
+   "prompt_len": 82148,
+   "server_cached": 0,
+   "sim_cached": 0
+  },
+  {
+   "session_id": "9",
+   "round_idx": 9,
+   "prompt_len": 41207,
+   "server_cached": 0,
+   "sim_cached": 0
+  },
+  {
+   "session_id": "4",
+   "round_idx": 32,
+   "prompt_len": 70683,
+   "server_cached": 0,
+   "sim_cached": 0
+  },
+  {
+   "session_id": "10",
+   "round_idx": 6,
+   "prompt_len": 43889,
+   "server_cached": 0,
+   "sim_cached": 0
+  },
+  {
+   "session_id": "1",
+   "round_idx": 0,
+   "prompt_len": 12809,
+   "server_cached": 0,
+   "sim_cached": 0
+  },
+  {
+   "session_id": "9",
+   "round_idx": 10,
+   "prompt_len": 41881,
+   "server_cached": 0,
+   "sim_cached": 0
+  },
+  {
+   "session_id": "10",
+   "round_idx": 7,
+   "prompt_len": 48480,
+   "server_cached": 0,
+   "sim_cached": 0
+  },
+  {
+   "session_id": "4",
+   "round_idx": 33,
+   "prompt_len": 71079,
+   "server_cached": 18112,
+   "sim_cached": 18016
+  },
+  {
+   "session_id": "9",
+   "round_idx": 11,
+   "prompt_len": 43922,
+   "server_cached": 0,
+   "sim_cached": 0
+  },
+  {
+   "session_id": "10",
+   "round_idx": 8,
+   "prompt_len": 52451,
+   "server_cached": 0,
+   "sim_cached": 0
+  },
+  {
+   "session_id": "1",
+   "round_idx": 1,
+   "prompt_len": 15137,
+   "server_cached": 0,
+   "sim_cached": 0
+  },
+  {
+   "session_id": "9",
+   "round_idx": 12,
+   "prompt_len": 44063,
+   "server_cached": 0,
+   "sim_cached": 0
+  },
+  {
+   "session_id": "4",
+   "round_idx": 34,
+   "prompt_len": 71665,
+   "server_cached": 9472,
+   "sim_cached": 9408
+  },
+  {
+   "session_id": "9",
+   "round_idx": 13,
+   "prompt_len": 44231,
+   "server_cached": 0,
+   "sim_cached": 0
+  },
+  {
+   "session_id": "10",
+   "round_idx": 9,
+   "prompt_len": 57534,
+   "server_cached": 0,
+   "sim_cached": 0
+  },
+  {
+   "session_id": "1",
+   "round_idx": 2,
+   "prompt_len": 18493,
+   "server_cached": 0,
+   "sim_cached": 0
+  },
+  {
+   "session_id": "9",
+   "round_idx": 14,
+   "prompt_len": 46696,
+   "server_cached": 0,
+   "sim_cached": 0
+  },
+  {
+   "session_id": "4",
+   "round_idx": 35,
+   "prompt_len": 72374,
+   "server_cached": 0,
+   "sim_cached": 0
+  },
+  {
+   "session_id": "10",
+   "round_idx": 10,
+   "prompt_len": 63600,
+   "server_cached": 0,
+   "sim_cached": 0
+  },
+  {
+   "session_id": "9",
+   "round_idx": 15,
+   "prompt_len": 47910,
+   "server_cached": 0,
+   "sim_cached": 0
+  },
+  {
+   "session_id": "4",
+   "round_idx": 36,
+   "prompt_len": 73100,
+   "server_cached": 0,
+   "sim_cached": 0
+  },
+  {
+   "session_id": "10",
+   "round_idx": 11,
+   "prompt_len": 63841,
+   "server_cached": 0,
+   "sim_cached": 0
+  },
+  {
+   "session_id": "9",
+   "round_idx": 16,
+   "prompt_len": 48086,
+   "server_cached": 0,
+   "sim_cached": 0
+  },
+  {
+   "session_id": "4",
+   "round_idx": 37,
+   "prompt_len": 73595,
+   "server_cached": 0,
+   "sim_cached": 0
+  },
+  {
+   "session_id": "10",
+   "round_idx": 12,
+   "prompt_len": 67276,
+   "server_cached": 0,
+   "sim_cached": 0
+  },
+  {
+   "session_id": "9",
+   "round_idx": 17,
+   "prompt_len": 48374,
+   "server_cached": 0,
+   "sim_cached": 0
+  },
+  {
+   "session_id": "4",
+   "round_idx": 38,
+   "prompt_len": 74196,
+   "server_cached": 0,
+   "sim_cached": 0
+  },
+  {
+   "session_id": "10",
+   "round_idx": 13,
+   "prompt_len": 67572,
+   "server_cached": 0,
+   "sim_cached": 0
+  },
+  {
+   "session_id": "9",
+   "round_idx": 18,
+   "prompt_len": 49091,
+   "server_cached": 0,
+   "sim_cached": 0
+  },
+  {
+   "session_id": "11",
+   "round_idx": 0,
+   "prompt_len": 12609,
+   "server_cached": 0,
+   "sim_cached": 0
+  },
+  {
+   "session_id": "10",
+   "round_idx": 14,
+   "prompt_len": 70203,
+   "server_cached": 39056,
+   "sim_cached": 38080
+  },
+  {
+   "session_id": "9",
+   "round_idx": 19,
+   "prompt_len": 49484,
+   "server_cached": 15248,
+   "sim_cached": 16208
+  },
+  {
+   "session_id": "11",
+   "round_idx": 1,
+   "prompt_len": 14053,
+   "server_cached": 0,
+   "sim_cached": 0
+  },
+  {
+   "session_id": "1",
+   "round_idx": 3,
+   "prompt_len": 22151,
+   "server_cached": 0,
+   "sim_cached": 0
+  },
+  {
+   "session_id": "9",
+   "round_idx": 20,
+   "prompt_len": 49751,
+   "server_cached": 12416,
+   "sim_cached": 12432
+  },
+  {
+   "session_id": "11",
+   "round_idx": 2,
+   "prompt_len": 14472,
+   "server_cached": 0,
+   "sim_cached": 0
+  },
+  {
+   "session_id": "1",
+   "round_idx": 4,
+   "prompt_len": 22768,
+   "server_cached": 0,
+   "sim_cached": 0
+  },
+  {
+   "session_id": "14",
+   "round_idx": 0,
+   "prompt_len": 10182,
+   "server_cached": 0,
+   "sim_cached": 0
+  },
+  {
+   "session_id": "9",
+   "round_idx": 21,
+   "prompt_len": 49903,
+   "server_cached": 49744,
+   "sim_cached": 49744
+  },
+  {
+   "session_id": "1",
+   "round_idx": 5,
+   "prompt_len": 22918,
+   "server_cached": 22400,
+   "sim_cached": 22400
+  },
+  {
+   "session_id": "11",
+   "round_idx": 3,
+   "prompt_len": 15879,
+   "server_cached": 12032,
+   "sim_cached": 12032
+  },
+  {
+   "session_id": "1",
+   "round_idx": 6,
+   "prompt_len": 23057,
+   "server_cached": 22912,
+   "sim_cached": 22912
+  },
+  {
+   "session_id": "9",
+   "round_idx": 22,
+   "prompt_len": 60490,
+   "server_cached": 49888,
+   "sim_cached": 49888
+  },
+  {
+   "session_id": "14",
+   "round_idx": 1,
+   "prompt_len": 21424,
+   "server_cached": 7376,
+   "sim_cached": 7376
+  },
+  {
+   "session_id": "11",
+   "round_idx": 4,
+   "prompt_len": 19816,
+   "server_cached": 15104,
+   "sim_cached": 15104
+  },
+  {
+   "session_id": "9",
+   "round_idx": 23,
+   "prompt_len": 60753,
+   "server_cached": 57136,
+   "sim_cached": 57136
+  },
+  {
+   "session_id": "1",
+   "round_idx": 7,
+   "prompt_len": 23264,
+   "server_cached": 19264,
+   "sim_cached": 19312
+  },
+  {
+   "session_id": "11",
+   "round_idx": 5,
+   "prompt_len": 30115,
+   "server_cached": 14080,
+   "sim_cached": 14080
+  },
+  {
+   "session_id": "9",
+   "round_idx": 24,
+   "prompt_len": 62878,
+   "server_cached": 45952,
+   "sim_cached": 45888
+  },
+  {
+   "session_id": "11",
+   "round_idx": 6,
+   "prompt_len": 40393,
+   "server_cached": 13312,
+   "sim_cached": 13344
+  },
+  {
+   "session_id": "1",
+   "round_idx": 8,
+   "prompt_len": 23569,
+   "server_cached": 0,
+   "sim_cached": 0
+  },
+  {
+   "session_id": "14",
+   "round_idx": 2,
+   "prompt_len": 35781,
+   "server_cached": 0,
+   "sim_cached": 0
+  },
+  {
+   "session_id": "9",
+   "round_idx": 25,
+   "prompt_len": 66854,
+   "server_cached": 20912,
+   "sim_cached": 20880
+  },
+  {
+   "session_id": "11",
+   "round_idx": 7,
+   "prompt_len": 50459,
+   "server_cached": 0,
+   "sim_cached": 0
+  },
+  {
+   "session_id": "1",
+   "round_idx": 9,
+   "prompt_len": 24001,
+   "server_cached": 0,
+   "sim_cached": 0
+  },
+  {
+   "session_id": "14",
+   "round_idx": 3,
+   "prompt_len": 36665,
+   "server_cached": 0,
+   "sim_cached": 0
+  },
+  {
+   "session_id": "9",
+   "round_idx": 26,
+   "prompt_len": 67277,
+   "server_cached": 9824,
+   "sim_cached": 9824
+  },
+  {
+   "session_id": "11",
+   "round_idx": 8,
+   "prompt_len": 55007,
+   "server_cached": 0,
+   "sim_cached": 0
+  },
+  {
+   "session_id": "1",
+   "round_idx": 10,
+   "prompt_len": 24553,
+   "server_cached": 0,
+   "sim_cached": 0
+  },
+  {
+   "session_id": "14",
+   "round_idx": 4,
+   "prompt_len": 40805,
+   "server_cached": 0,
+   "sim_cached": 0
+  },
+  {
+   "session_id": "9",
+   "round_idx": 27,
+   "prompt_len": 69864,
+   "server_cached": 1008,
+   "sim_cached": 928
+  },
+  {
+   "session_id": "14",
+   "round_idx": 5,
+   "prompt_len": 51213,
+   "server_cached": 0,
+   "sim_cached": 0
+  },
+  {
+   "session_id": "11",
+   "round_idx": 9,
+   "prompt_len": 56062,
+   "server_cached": 0,
+   "sim_cached": 0
+  },
+  {
+   "session_id": "1",
+   "round_idx": 11,
+   "prompt_len": 25964,
+   "server_cached": 0,
+   "sim_cached": 0
+  },
+  {
+   "session_id": "9",
+   "round_idx": 28,
+   "prompt_len": 70295,
+   "server_cached": 0,
+   "sim_cached": 0
+  },
+  {
+   "session_id": "11",
+   "round_idx": 10,
+   "prompt_len": 56211,
+   "server_cached": 0,
+   "sim_cached": 0
+  },
+  {
+   "session_id": "1",
+   "round_idx": 12,
+   "prompt_len": 32264,
+   "server_cached": 0,
+   "sim_cached": 0
+  },
+  {
+   "session_id": "14",
+   "round_idx": 6,
+   "prompt_len": 54750,
+   "server_cached": 0,
+   "sim_cached": 0
+  },
+  {
+   "session_id": "9",
+   "round_idx": 29,
+   "prompt_len": 70980,
+   "server_cached": 0,
+   "sim_cached": 0
+  },
+  {
+   "session_id": "11",
+   "round_idx": 11,
+   "prompt_len": 56322,
+   "server_cached": 0,
+   "sim_cached": 0
+  },
+  {
+   "session_id": "14",
+   "round_idx": 7,
+   "prompt_len": 61264,
+   "server_cached": 0,
+   "sim_cached": 0
+  },
+  {
+   "session_id": "9",
+   "round_idx": 30,
+   "prompt_len": 71128,
+   "server_cached": 0,
+   "sim_cached": 0
+  },
+  {
+   "session_id": "11",
+   "round_idx": 12,
+   "prompt_len": 64763,
+   "server_cached": 0,
+   "sim_cached": 0
+  },
+  {
+   "session_id": "14",
+   "round_idx": 8,
+   "prompt_len": 63704,
+   "server_cached": 0,
+   "sim_cached": 0
+  },
+  {
+   "session_id": "9",
+   "round_idx": 31,
+   "prompt_len": 72281,
+   "server_cached": 0,
+   "sim_cached": 0
+  },
+  {
+   "session_id": "11",
+   "round_idx": 13,
+   "prompt_len": 69153,
+   "server_cached": 0,
+   "sim_cached": 0
+  },
+  {
+   "session_id": "14",
+   "round_idx": 9,
+   "prompt_len": 66704,
+   "server_cached": 0,
+   "sim_cached": 0
+  },
+  {
+   "session_id": "9",
+   "round_idx": 32,
+   "prompt_len": 72471,
+   "server_cached": 0,
+   "sim_cached": 0
+  },
+  {
+   "session_id": "11",
+   "round_idx": 14,
+   "prompt_len": 70793,
+   "server_cached": 0,
+   "sim_cached": 0
+  },
+  {
+   "session_id": "14",
+   "round_idx": 10,
+   "prompt_len": 68535,
+   "server_cached": 0,
+   "sim_cached": 0
+  },
+  {
+   "session_id": "9",
+   "round_idx": 33,
+   "prompt_len": 72624,
+   "server_cached": 0,
+   "sim_cached": 0
+  },
+  {
+   "session_id": "1",
+   "round_idx": 13,
+   "prompt_len": 36176,
+   "server_cached": 0,
+   "sim_cached": 0
+  },
+  {
+   "session_id": "11",
+   "round_idx": 15,
+   "prompt_len": 71999,
+   "server_cached": 0,
+   "sim_cached": 0
+  },
+  {
+   "session_id": "14",
+   "round_idx": 11,
+   "prompt_len": 70036,
+   "server_cached": 0,
+   "sim_cached": 0
+  },
+  {
+   "session_id": "9",
+   "round_idx": 34,
+   "prompt_len": 73325,
+   "server_cached": 0,
+   "sim_cached": 0
+  },
+  {
+   "session_id": "1",
+   "round_idx": 14,
+   "prompt_len": 45698,
+   "server_cached": 0,
+   "sim_cached": 0
+  },
+  {
+   "session_id": "11",
+   "round_idx": 16,
+   "prompt_len": 77706,
+   "server_cached": 0,
+   "sim_cached": 0
+  },
+  {
+   "session_id": "14",
+   "round_idx": 12,
+   "prompt_len": 71733,
+   "server_cached": 0,
+   "sim_cached": 0
+  },
+  {
+   "session_id": "9",
+   "round_idx": 35,
+   "prompt_len": 73593,
+   "server_cached": 0,
+   "sim_cached": 0
+  },
+  {
+   "session_id": "1",
+   "round_idx": 15,
+   "prompt_len": 46044,
+   "server_cached": 0,
+   "sim_cached": 0
+  },
+  {
+   "session_id": "11",
+   "round_idx": 17,
+   "prompt_len": 81669,
+   "server_cached": 0,
+   "sim_cached": 0
+  },
+  {
+   "session_id": "14",
+   "round_idx": 13,
+   "prompt_len": 72706,
+   "server_cached": 0,
+   "sim_cached": 0
+  },
+  {
+   "session_id": "9",
+   "round_idx": 36,
+   "prompt_len": 74480,
+   "server_cached": 0,
+   "sim_cached": 0
+  },
+  {
+   "session_id": "1",
+   "round_idx": 16,
+   "prompt_len": 46179,
+   "server_cached": 0,
+   "sim_cached": 0
+  },
+  {
+   "session_id": "11",
+   "round_idx": 18,
+   "prompt_len": 83824,
+   "server_cached": 0,
+   "sim_cached": 0
+  },
+  {
+   "session_id": "14",
+   "round_idx": 14,
+   "prompt_len": 73487,
+   "server_cached": 0,
+   "sim_cached": 0
+  },
+  {
+   "session_id": "9",
+   "round_idx": 37,
+   "prompt_len": 74638,
+   "server_cached": 0,
+   "sim_cached": 0
+  },
+  {
+   "session_id": "1",
+   "round_idx": 17,
+   "prompt_len": 47102,
+   "server_cached": 0,
+   "sim_cached": 0
+  },
+  {
+   "session_id": "11",
+   "round_idx": 19,
+   "prompt_len": 86313,
+   "server_cached": 0,
+   "sim_cached": 0
+  },
+  {
+   "session_id": "15",
+   "round_idx": 0,
+   "prompt_len": 17202,
+   "server_cached": 0,
+   "sim_cached": 0
+  },
+  {
+   "session_id": "9",
+   "round_idx": 38,
+   "prompt_len": 75206,
+   "server_cached": 0,
+   "sim_cached": 0
+  },
+  {
+   "session_id": "1",
+   "round_idx": 18,
+   "prompt_len": 47489,
+   "server_cached": 0,
+   "sim_cached": 0
+  },
+  {
+   "session_id": "15",
+   "round_idx": 1,
+   "prompt_len": 18329,
+   "server_cached": 0,
+   "sim_cached": 0
+  },
+  {
+   "session_id": "11",
+   "round_idx": 20,
+   "prompt_len": 87410,
+   "server_cached": 0,
+   "sim_cached": 0
+  },
+  {
+   "session_id": "9",
+   "round_idx": 39,
+   "prompt_len": 76895,
+   "server_cached": 0,
+   "sim_cached": 0
+  },
+  {
+   "session_id": "15",
+   "round_idx": 2,
+   "prompt_len": 23418,
+   "server_cached": 0,
+   "sim_cached": 0
+  },
+  {
+   "session_id": "1",
+   "round_idx": 19,
+   "prompt_len": 47947,
+   "server_cached": 0,
+   "sim_cached": 0
+  },
+  {
+   "session_id": "15",
+   "round_idx": 3,
+   "prompt_len": 25103,
+   "server_cached": 0,
+   "sim_cached": 0
+  },
+  {
+   "session_id": "9",
+   "round_idx": 40,
+   "prompt_len": 77071,
+   "server_cached": 48176,
+   "sim_cached": 48192
+  },
+  {
+   "session_id": "15",
+   "round_idx": 4,
+   "prompt_len": 25220,
+   "server_cached": 0,
+   "sim_cached": 0
+  },
+  {
+   "session_id": "1",
+   "round_idx": 20,
+   "prompt_len": 48470,
+   "server_cached": 13392,
+   "sim_cached": 13392
+  },
+  {
+   "session_id": "15",
+   "round_idx": 5,
+   "prompt_len": 27599,
+   "server_cached": 0,
+   "sim_cached": 0
+  },
+  {
+   "session_id": "15",
+   "round_idx": 6,
+   "prompt_len": 27743,
+   "server_cached": 27584,
+   "sim_cached": 27584
+  },
+  {
+   "session_id": "15",
+   "round_idx": 7,
+   "prompt_len": 29279,
+   "server_cached": 27728,
+   "sim_cached": 27728
+  },
+  {
+   "session_id": "1",
+   "round_idx": 21,
+   "prompt_len": 49862,
+   "server_cached": 48000,
+   "sim_cached": 48000
+  },
+  {
+   "session_id": "15",
+   "round_idx": 8,
+   "prompt_len": 29632,
+   "server_cached": 29264,
+   "sim_cached": 29264
+  },
+  {
+   "session_id": "15",
+   "round_idx": 9,
+   "prompt_len": 29763,
+   "server_cached": 29616,
+   "sim_cached": 29616
+  },
+  {
+   "session_id": "15",
+   "round_idx": 10,
+   "prompt_len": 31389,
+   "server_cached": 29760,
+   "sim_cached": 29760
+  },
+  {
+   "session_id": "15",
+   "round_idx": 11,
+   "prompt_len": 32158,
+   "server_cached": 31376,
+   "sim_cached": 31376
+  },
+  {
+   "session_id": "1",
+   "round_idx": 22,
+   "prompt_len": 56019,
+   "server_cached": 49536,
+   "sim_cached": 49536
+  },
+  {
+   "session_id": "15",
+   "round_idx": 12,
+   "prompt_len": 32567,
+   "server_cached": 32144,
+   "sim_cached": 32144
+  },
+  {
+   "session_id": "15",
+   "round_idx": 13,
+   "prompt_len": 33470,
+   "server_cached": 32560,
+   "sim_cached": 32560
+  },
+  {
+   "session_id": "15",
+   "round_idx": 14,
+   "prompt_len": 34764,
+   "server_cached": 33456,
+   "sim_cached": 33456
+  },
+  {
+   "session_id": "15",
+   "round_idx": 15,
+   "prompt_len": 36585,
+   "server_cached": 34752,
+   "sim_cached": 34752
+  },
+  {
+   "session_id": "15",
+   "round_idx": 16,
+   "prompt_len": 38073,
+   "server_cached": 36576,
+   "sim_cached": 36576
+  },
+  {
+   "session_id": "15",
+   "round_idx": 17,
+   "prompt_len": 38948,
+   "server_cached": 38064,
+   "sim_cached": 38064
+  },
+  {
+   "session_id": "15",
+   "round_idx": 18,
+   "prompt_len": 40843,
+   "server_cached": 38944,
+   "sim_cached": 38944
+  },
+  {
+   "session_id": "1",
+   "round_idx": 23,
+   "prompt_len": 56616,
+   "server_cached": 55680,
+   "sim_cached": 55680
+  },
+  {
+   "session_id": "15",
+   "round_idx": 19,
+   "prompt_len": 41245,
+   "server_cached": 40832,
+   "sim_cached": 40832
+  },
+  {
+   "session_id": "1",
+   "round_idx": 24,
+   "prompt_len": 56799,
+   "server_cached": 47488,
+   "sim_cached": 47488
+  },
+  {
+   "session_id": "15",
+   "round_idx": 20,
+   "prompt_len": 41900,
+   "server_cached": 41232,
+   "sim_cached": 41232
+  },
+  {
+   "session_id": "15",
+   "round_idx": 21,
+   "prompt_len": 43246,
+   "server_cached": 41888,
+   "sim_cached": 41888
+  },
+  {
+   "session_id": "15",
+   "round_idx": 22,
+   "prompt_len": 44070,
+   "server_cached": 43232,
+   "sim_cached": 43232
+  },
+  {
+   "session_id": "15",
+   "round_idx": 23,
+   "prompt_len": 44792,
+   "server_cached": 44064,
+   "sim_cached": 44064
+  },
+  {
+   "session_id": "15",
+   "round_idx": 24,
+   "prompt_len": 44988,
+   "server_cached": 44800,
+   "sim_cached": 44784
+  },
+  {
+   "session_id": "15",
+   "round_idx": 25,
+   "prompt_len": 45298,
+   "server_cached": 44976,
+   "sim_cached": 44976
+  },
+  {
+   "session_id": "1",
+   "round_idx": 25,
+   "prompt_len": 57658,
+   "server_cached": 56192,
+   "sim_cached": 56192
+  },
+  {
+   "session_id": "1",
+   "round_idx": 26,
+   "prompt_len": 58371,
+   "server_cached": 56704,
+   "sim_cached": 56704
+  },
+  {
+   "session_id": "1",
+   "round_idx": 27,
+   "prompt_len": 58494,
+   "server_cached": 58240,
+   "sim_cached": 58240
+  },
+  {
+   "session_id": "1",
+   "round_idx": 28,
+   "prompt_len": 58664,
+   "server_cached": 58240,
+   "sim_cached": 58240
+  },
+  {
+   "session_id": "1",
+   "round_idx": 29,
+   "prompt_len": 59470,
+   "server_cached": 58240,
+   "sim_cached": 58240
+  },
+  {
+   "session_id": "1",
+   "round_idx": 30,
+   "prompt_len": 59880,
+   "server_cached": 59264,
+   "sim_cached": 59264
+  },
+  {
+   "session_id": "1",
+   "round_idx": 31,
+   "prompt_len": 60034,
+   "server_cached": 59776,
+   "sim_cached": 59776
+  },
+  {
+   "session_id": "1",
+   "round_idx": 32,
+   "prompt_len": 60545,
+   "server_cached": 59776,
+   "sim_cached": 59776
+  },
+  {
+   "session_id": "1",
+   "round_idx": 33,
+   "prompt_len": 61077,
+   "server_cached": 60288,
+   "sim_cached": 60288
+  }
+ ],
+ "preemptions": 3,
+ "prefill_tok_s": Infinity
+}

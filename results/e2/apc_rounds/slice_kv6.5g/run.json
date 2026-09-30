@@ -1,0 +1,4 @@
+{"run": "slice_kv6.5g", "trace": "experiments/E1-calibration/apc_slice.csv", "kv_cache_memory_bytes": 6979321856, "kv_cache_size_tokens": 121696,
+ "block_size": 16, "model": "Qwen/Qwen2.5-7B-Instruct", "max_model_len": 114688, "max_active_sessions": 1,
+ "gpu": "NVIDIA H100 80GB HBM3", "slurm_job": "13278195",
+ "node": "atl1-1-03-008-32-0.pace.gatech.edu", "vllm": "0.29.0", "runner_rc": 0}
