@@ -826,3 +826,43 @@ rebuilds follow, and they are the schedule risk.
 
 This also un-serialises the chain: reimplementing CacheTTL needs its own paper read,
 not the whole SOTA matrix, so it can run alongside F-1 rather than after it.
+
+## 2026-09-30 — claude (PACE session, for dax) — E2 tier sweep — the full grid, three seeds, run and committed
+
+```
+config:       scripts/remote/pace/e2_sweep.sbatch (+ e2_prep.sbatch, e2_merge.py); tier_sweep defaults
+              (4 devices, 4 links, 5 regimes, 3 policies) x sessions 40,120 x seeds 0,1,2
+git_sha:      rows carry 4bc5483 / 34b49d7 / 8be9dae / 7495112 -- simulator identical across all (checked)
+calibration:  calibration/pace_gpu.yaml (measured), link_profiles.yaml (campus_wan_phoenix, campus_wan_ice
+              measured; constrained_100m/10m modelled)
+ran on:       PACE Phoenix cpu-small nodes (24 cores), embers; jobs 13756159-61, 13758627-29, 13759518-22,
+              13761309, 13761806-11, 13763073, 13763104; prep 13756158 (check.sh PASS, 49 tests, 6-cell smoke)
+```
+
+**result:** `results/e2/sweep_7495112_seed{0,1,2}.jsonl`, **1,080 cells per seed, verified
+complete** (expected cell set == actual, per seed). 3,240 rows, 348 core-hours. Also
+committed: `results/e2/apc_rounds/` (the E1 gate logs the handoff asked for, 2.2 MB).
+
+**verdict:** the rows exist; no verdict against P1/P4/P5 is drawn here by design (the
+handoff asks for the analysis to be a separate, agreed step). Two observations that are
+about the *data*, not the hypothesis: hit-rate spread across seeds is median 0.67 pt /
+p90 2.1 pt at 120 sessions on feasible devices (so three seeds is the minimum, not a
+luxury), and `lru_demote`'s TTFT changes ~1% when the link changes 10x, which should be
+checked against `cost.py` before being read either way.
+
+**notes — what went wrong, in order:**
+1. The handoff's ~7 s / 57 s / 15 s per-cell estimates were the laptop's; cpu-small nodes
+   measured 34 / 246 / 36 s at 40 sessions and 140 / 2,100 / 160 s at 120. A seed is ~116
+   core-hours, ~6 h on 23 workers, against the 4 h the first jobs asked for (and only
+   admins can extend a submitted job). Split by topology, then by device.
+2. **embers preempted four times** (1 h 55 min into the first three seeds; then edge_cpu
+   seeds 0, 1, 2 at 2 h). `tier_sweep.py` opens its output with "w" and has no resume, so
+   the `--requeue` I had set would have wiped completed rows: caught by hand the first
+   time, then requeue disabled on old-script jobs and the script made to move existing
+   output aside. Nothing was lost. **Recommendation for the runner: append mode + skip
+   cells already present.** Preemption is the normal case on embers, not the exception.
+3. `sbatch --export` splits values on commas, so `DEVICES=a,b,c` became `DEVICES=a`:
+   three edge_gpu jobs ran one device instead of three. One device per job now.
+4. The prep script ran `check.sh` twice (once for output, once for exit status): 10 wasted
+   minutes on a node. Fixed with PIPESTATUS.
+5. `squeue` returns empty under controller load; monitors must not treat that as "done".

@@ -52,7 +52,7 @@ def main() -> None:
                     dup += k in merged
                     merged[k] = r
                     sources[f] = sources.get(f, 0) + 1
-        sha = sorted(merged.values(), key=lambda r: r.get("git_sha", ""))[-1].get("git_sha", "x")
+        sha = max(merged.values(), key=lambda r: r.get("git_sha", "")).get("git_sha", "x")
         by_topo: dict[str, int] = {}
         for k in merged:
             by_topo[k[0]] = by_topo.get(k[0], 0) + 1

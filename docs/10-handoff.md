@@ -26,7 +26,7 @@ append-only now.
 | E3 `labgen` | **first build done** (malhar) — LLM-driven agent, real device contention, HIL gate, schema-conformant traces |
 | **F-1 SOTA matrix** | **still owed** — no longer blocks the freeze, but blocks *attributing* failures to A1/A2/A3 |
 | `sim/{cost,radix,engine}.py` + lru_drop / lru_demote / belady | **built**, bridge exact against F-2 at three capacities |
-| E2 tier sweep | **runner built**; grid not yet run — see `docs/11-handoff-e2-sweep.md` |
+| E2 tier sweep | **grid run, 3 seeds, 1,080 cells each, committed** — `results/e2/`, log entry 2026-09-30; analysis is the next step |
 | E2 interim finding | 68.8% of requests do not fit a Jetson Orin 8 GB at all — `experiments/E2-tier-sweep/finding-01-infeasibility.md` |
 
 ### The four measured results worth knowing by heart
@@ -45,8 +45,9 @@ append-only now.
 
 ## 1a. Open handoff
 
-`docs/11-handoff-e2-sweep.md` — run the E2 grid on PACE and bring back the rows,
-plus the E1 gate's per-round logs, which exist only there.
+`docs/11-handoff-e2-sweep.md` — **done 2026-09-30**: rows in `results/e2/`, gate logs in
+`results/e2/apc_rounds/`. Read `results/e2/README.md` before analysing (seed spread, one
+thing to check in the cost model, and how preemption shaped the files).
 
 ## 2. What to do next — in priority order
 

@@ -1,6 +1,10 @@
 # Handoff — run the E2 tier sweep on PACE
 
-**Written 2026-09-30 by the laptop session.** `docs/10-handoff.md` is the general
+**Written 2026-09-30 by the laptop session. Executed the same day by the PACE session —
+see `results/e2/README.md` and the 2026-09-30 E2 entry in `docs/04-experiment-log.md`.
+Two corrections from contact: per-cell costs on PACE cpu-small nodes are ~4x the figures
+below (a seed is ~6 h on 23 workers), and embers preempts long jobs routinely, which the
+runner cannot survive without a resume mode.** `docs/10-handoff.md` is the general
 state of play; `CLAUDE.md` is the durable context and the gotcha list. This file is
 one job: run E2's cells and bring the results back.
 

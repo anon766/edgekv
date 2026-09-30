@@ -28,7 +28,7 @@ cd "${SLURM_SUBMIT_DIR:-$(dirname "$0")/../../..}"
 SEED=${SEED:-0}
 SESSIONS=${SESSIONS:-40,120}
 TOPOS=${TOPOS:-server_only,edge_gpu,edge_cpu}   # subset to split a seed across jobs
-DEVICES=${DEVICES:-jetson_orin_8g,rtx3090_24g,jetson_agx_64g,a100_80g}
+DEVICES=${DEVICES:-jetson_orin_8g,rtx3090_24g,jetson_agx_64g,a100_80g}   # ONE device per job via --export: sbatch splits --export values on commas
 OUT=${OUT:-results/e2}                          # separate dir per subset: same filename per seed
 JOBS=$(( SLURM_CPUS_PER_TASK - 1 ))
 echo "== $(date -Is) job $SLURM_JOB_ID on $(hostname) $SLURM_JOB_PARTITION cpus=$SLURM_CPUS_PER_TASK seed=$SEED sessions=$SESSIONS topologies=$TOPOS out=$OUT"
