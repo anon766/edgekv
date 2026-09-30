@@ -6,7 +6,11 @@
 #   sbatch --export=ALL,SEED=0 scripts/remote/pace/e2_sweep.sbatch
 #   sbatch --export=ALL,SEED=1 scripts/remote/pace/e2_sweep.sbatch   # etc.
 #
-# Output: results/e2/sweep_<sha>_seed<SEED>.jsonl (NOT gitignored; commit it).
+# Output: $OUT/sweep_<sha>_seed<SEED>.jsonl (NOT gitignored; commit it).
+# Measured on cpu-small nodes: lru_demote takes ~35 min per cell at 120 sessions, so a
+# full seed is ~6 h on 23 workers. Split by topology across jobs (TOPOS=, OUT=) and
+# pass --time=06:00:00 on the sbatch line; embers allows 8 h and admins alone can
+# extend a submitted job.
 #
 #SBATCH --job-name=edgekv-e2
 #SBATCH --account=gts-ag117
@@ -23,13 +27,15 @@ set -uo pipefail
 cd "${SLURM_SUBMIT_DIR:-$(dirname "$0")/../../..}"
 SEED=${SEED:-0}
 SESSIONS=${SESSIONS:-40,120}
+TOPOS=${TOPOS:-server_only,edge_gpu,edge_cpu}   # subset to split a seed across jobs
+OUT=${OUT:-results/e2}                          # separate dir per subset: same filename per seed
 JOBS=$(( SLURM_CPUS_PER_TASK - 1 ))
-echo "== $(date -Is) job $SLURM_JOB_ID on $(hostname) $SLURM_JOB_PARTITION cpus=$SLURM_CPUS_PER_TASK seed=$SEED sessions=$SESSIONS"
+echo "== $(date -Is) job $SLURM_JOB_ID on $(hostname) $SLURM_JOB_PARTITION cpus=$SLURM_CPUS_PER_TASK seed=$SEED sessions=$SESSIONS topologies=$TOPOS out=$OUT"
 echo "== git $(git rev-parse --short HEAD); load $(cut -d' ' -f1-3 /proc/loadavg)"
 t0=$(date +%s)
-.venv/bin/python -m edgekv.analysis.tier_sweep --out results/e2 --jobs "$JOBS" \
-    --sessions "$SESSIONS" --seed "$SEED"
+.venv/bin/python -m edgekv.analysis.tier_sweep --out "$OUT" --jobs "$JOBS" \
+    --sessions "$SESSIONS" --seed "$SEED" --topologies "$TOPOS"
 rc=$?
 echo "== $(date -Is) done rc=$rc wall=$(( $(date +%s) - t0 ))s"
-ls -la results/e2/ | grep "seed${SEED}"
+ls -la "$OUT"/ | grep "seed${SEED}"
 exit $rc
