@@ -767,3 +767,26 @@ halves it; Llama-3.1-8B's geometry roughly doubles it and even the A100 starts b
 
 **E2 sweep running:** 90 cells (3 topologies x 3 devices x 3 regimes x 2 links x 2
 policies, 40 sessions, seed 0). ~1.2 min/cell on 7 workers.
+
+## 2026-09-30 — dax — DATA ERROR on a presentation slide, caught in review — FIXED
+
+The memory-versus-hit-rate chart in the 30 September deck had x-axis labels **ten
+times too small**: capacities of 3.7 to 294 GB were printed as 0.4 to 29. Caught by a
+teammate asking why the device sidebar did not seem to relate to the curve — the
+answer being that the devices (4, 8, 40 and 64 GB of cache budget) sat off an axis
+that appeared to stop at 29.
+
+Source: a hand-typed label array in the deck generator, not a computation. The
+underlying numbers in `experiments/F2-working-set/mrc.json` are correct, the sidebar
+hit rates were correct, and the finding stands unchanged. Only the printed axis was
+wrong.
+
+**Worth generalising.** Every number in that deck came from a measurement except the
+axis labels, which were typed. The typed ones were the ones that were wrong. Chart
+labels in future decks should be computed from the same JSON the values come from,
+not transcribed — `2026-09-30-context-deck.gen.js` still transcribes them and should
+be changed to read `mrc.json` directly.
+
+Also fixed on the same slide: the device sidebar now shows each device's cache budget
+alongside its hit rate, so a row reads as a lookup into the x-axis rather than an
+unexplained pair of numbers.

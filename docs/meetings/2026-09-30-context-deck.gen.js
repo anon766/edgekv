@@ -437,7 +437,7 @@ function illustrativeTag(s){
            "Cache hit rate against available memory, with the devices we would realistically deploy on marked", false, true);
   measuredTag(s, "MEASURED");
   s.addChart(p.ChartType.line, [
-    { name:"Cache hit rate", labels:["0.4","0.8","1.5","2.2","2.9","4.4","5.9","7.3","11","18","29"],
+    { name:"Cache hit rate", labels:["3.7","7.3","15","22","29","44","59","73","110","184","294"],
       values:[20.5, 33.3, 46.6, 54.9, 60.8, 69.2, 75.6, 80.1, 87.2, 92.3, 94.4] },
   ], { x:M, y:2.06, w:7.7, h:4.0, ...AX,
        lineSize:3, lineSmooth:false, showLegend:false,
@@ -450,24 +450,36 @@ function illustrativeTag(s){
   card(s, 8.55, 1.94, 4.15, 3.85);
   s.addText("Where real hardware lands", { x:8.85, y:2.12, w:3.6, h:0.26, isTextBox:true,
     margin:0, fontFace:BODY, fontSize:11, bold:true, color:INK });
-  const dev = [["Small edge board, 8 GB","~22%",RUST],["Desktop GPU, 24 GB","~35%",RUST],
-               ["Large edge board, 64 GB","~67%",TEAL],["Datacenter GPU, 80 GB","~77%",TEAL],
-               ["Eight datacenter GPUs","~94%",TEAL]];
-  let dy = 2.48;
+  s.addText("Find each budget on the axis at left; the curve gives the hit rate.",
+    { x:8.85, y:2.36, w:3.6, h:0.34, isTextBox:true, margin:0, fontFace:BODY, fontSize:9.5,
+      italic:true, color:MUTE, lineSpacingMultiple:1.05 });
+  // three columns so the row is a lookup: device -> its budget on the x-axis -> hit rate
+  s.addText("left for the cache", { x:10.45, y:2.72, w:1.1, h:0.22, isTextBox:true, margin:0,
+    align:"right", fontFace:BODY, fontSize:8.5, color:MUTE });
+  s.addText("hit rate", { x:11.6, y:2.72, w:0.85, h:0.22, isTextBox:true, margin:0, align:"right",
+    fontFace:BODY, fontSize:8.5, color:MUTE });
+  const dev = [["Small edge board, 8 GB","4 GB","~22%",RUST],
+               ["Desktop GPU, 24 GB","8 GB","~35%",RUST],
+               ["Large edge board, 64 GB","40 GB","~67%",TEAL],
+               ["Datacenter GPU, 80 GB","64 GB","~77%",TEAL],
+               ["Eight datacenter GPUs","560 GB","~94%",TEAL]];
+  let dy = 2.98;
   dev.forEach(d => {
-    s.addShape(p.ShapeType.ellipse, { x:8.87, y:dy+0.055, w:0.16, h:0.16, fill:{color:d[2]} });
-    s.addText(d[0], { x:9.13, y:dy, w:2.35, h:0.26, isTextBox:true, margin:0, fontFace:BODY,
-      fontSize:11, color:MUTE });
-    s.addText(d[1], { x:11.5, y:dy, w:0.95, h:0.26, isTextBox:true, margin:0, align:"right",
-      fontFace:BODY, fontSize:11, bold:true, color:d[2] });
-    dy += 0.42;
+    s.addShape(p.ShapeType.ellipse, { x:8.87, y:dy+0.055, w:0.16, h:0.16, fill:{color:d[3]} });
+    s.addText(d[0], { x:9.13, y:dy, w:1.35, h:0.26, isTextBox:true, margin:0, fontFace:BODY,
+      fontSize:9.5, color:MUTE });
+    s.addText(d[1], { x:10.45, y:dy, w:1.1, h:0.26, isTextBox:true, margin:0, align:"right",
+      fontFace:BODY, fontSize:10, color:INK });
+    s.addText(d[2], { x:11.6, y:dy, w:0.85, h:0.26, isTextBox:true, margin:0, align:"right",
+      fontFace:BODY, fontSize:10.5, bold:true, color:d[3] });
+    dy += 0.36;
   });
   s.addText("Two of these cannot serve the workload at all: a single request's cache is bigger than the whole device budget for 69% of requests on the 8 GB board and 31% on the desktop GPU. No eviction strategy can fix that — there is nothing to evict that would make room.",
     { x:8.85, y:4.68, w:3.6, h:1.05, isTextBox:true, margin:0, fontFace:BODY, fontSize:10.5,
       bold:true, color:INK, lineSpacingMultiple:1.12 });
-  s.addText("Memory figures use the 57 kilobytes per token we measured. A different model of similar size measured 2.3 times larger, which moves every device along this curve — so a memory size is meaningless unless the model is named.",
-    { x:M, y:6.10, w:W-2*M, h:0.5, isTextBox:true, margin:0, fontFace:BODY, fontSize:10,
-      color:MUTE, lineSpacingMultiple:1.14 });
+  s.addText("One line because this is one measurement: how well the simple rule does as you give it more memory. A second line would need a second measurement — running a model with different cache geometry would give one, and is on our list. Sizes here use the 57 kilobytes per token we measured; a comparable model measured 2.3 times larger, which slides every device along this curve, so a memory size means nothing unless the model is named.",
+    { x:M, y:6.18, w:7.7, h:0.75, isTextBox:true, margin:0, fontFace:BODY, fontSize:10,
+      color:MUTE, lineSpacingMultiple:1.12 });
   s.addNotes("The infeasibility point on the right changes what Phase Two can even be about for small devices: their problem is not eviction, it is that one request does not fit.");
 }
 
