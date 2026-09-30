@@ -120,38 +120,49 @@ function card(s, x, y, w, h, fill){
 
 /* ==================== 4. THE THREE ASSUMPTIONS ==================== */
 { const s = lightSlide();
-  title(s, "The three assumptions we are testing",
-           "Each is load-bearing in at least one published system. We wrote these down before running anything.");
+  title(s, "The three assumptions we expect to break",
+           "Each is load-bearing in at least one published system. We wrote these down before measuring anything.");
   const a = [
     ["Spare memory is cheap to reach",
      "Systems offload a stalled agent's cache to spare memory because moving it is assumed almost free.",
-     "Measured: moving a median context across our link takes 9 minutes. Recomputing it takes 15 seconds.",
-     "Strongly supported"],
+     "Moving a median context across our link takes 9 minutes. Recomputing it from scratch takes 15 seconds.",
+     "BREAKS", "strong evidence"],
     ["Stalls are short, so a round trip pays off",
      "If an agent pauses for two seconds, sending its cache away and fetching it back can still be worth it.",
-     "Measured: shifting only tool-call length moves most wasted work into the hours-long bucket.",
-     "Supported"],
+     "Re-timing only the tool calls moved the wasted work from 53% in gaps under 10 seconds to 59% in gaps over an hour.",
+     "BREAKS", "good evidence"],
     ["There is one cache, uniformly priced",
      "Whether a block is resident is the only thing that matters — not where it physically sits.",
-     "Not yet tested. Needs the full parameter sweep now running.",
-     "Open"],
+     "Nothing we have measured so far speaks to this. It needs the parameter sweep that is running now.",
+     "UNTESTED", "no evidence either way"],
   ];
-  let y = 2.04;
+  s.addText("What we measured", { x:M+0.92, y:1.92, w:7.5, h:0.24, isTextBox:true, margin:0,
+    fontFace:BODY, fontSize:10, bold:true, color:MUTE });
+  s.addText("Does the assumption\nsurvive in a lab?", { x:10.2, y:1.80, w:2.1, h:0.42, isTextBox:true,
+    margin:0, align:"center", fontFace:BODY, fontSize:10, bold:true, color:MUTE,
+    lineSpacingMultiple:1.0 });
+  let y = 2.34;
   a.forEach((r,i) => {
-    const open = r[3] === "Open";
+    const open = r[3] === "UNTESTED";
     card(s, M, y, W-2*M, 1.48, open ? "F2F4F5" : TINT);
     chip(s, M+0.28, y+0.30, i+1, open ? MUTE : TEAL);
     s.addText(r[0], { x:M+0.92, y:y+0.16, w:7.5, h:0.32, isTextBox:true, margin:0,
       fontFace:BODY, fontSize:15.5, bold:true, color:INK });
     s.addText(r[1], { x:M+0.92, y:y+0.52, w:7.5, h:0.30, isTextBox:true, margin:0,
       fontFace:BODY, fontSize:12, color:MUTE });
-    s.addText(r[2], { x:M+0.92, y:y+0.86, w:7.5, h:0.48, isTextBox:true, margin:0,
-      fontFace:BODY, fontSize:12, bold:true, color: open ? MUTE : RUST });
-    s.addText(r[3], { x:10.3, y:y+0.55, w:1.9, h:0.34, isTextBox:true, margin:0, align:"center",
-      fontFace:BODY, fontSize:12, bold:true, color: open ? MUTE : TEAL });
-    y += 1.64;
+    s.addText(r[2], { x:M+0.92, y:y+0.86, w:7.5, h:0.52, isTextBox:true, margin:0,
+      fontFace:BODY, fontSize:11.5, bold:true, color: open ? MUTE : RUST,
+      lineSpacingMultiple:1.08 });
+    // verdict reads on the ASSUMPTION, not on our claim -- the ambiguity this fixes
+    s.addShape(p.ShapeType.roundRect, { x:10.2, y:y+0.42, w:2.1, h:0.36, rectRadius:0.08,
+      fill:{ color: open ? "EDF1F3" : "FBE6E1" }, line:{ color: open ? "EDF1F3" : "FBE6E1", width:0 } });
+    s.addText(r[3], { x:10.2, y:y+0.42, w:2.1, h:0.36, isTextBox:true, margin:0, align:"center",
+      valign:"middle", fontFace:BODY, fontSize:12, bold:true, color: open ? MUTE : "9E3A20" });
+    s.addText(r[4], { x:10.2, y:y+0.80, w:2.1, h:0.26, isTextBox:true, margin:0, align:"center",
+      fontFace:BODY, fontSize:9, italic:true, color:MUTE });
+    y += 1.56;
   });
-  s.addNotes("Writing predictions down before measuring is why we can claim anything. The third row is honest: nothing we have measured so far speaks to it.");
+  s.addNotes("Read the right-hand column as a verdict on the ASSUMPTION, not on us: BREAKS means the published assumption does not hold in a lab, which is our claim. An earlier version of this slide said 'Supported', which read as the assumption being vindicated -- the exact opposite. Writing predictions down before measuring is why we can claim anything at all. Row three is honest: nothing measured so far speaks to it.");
 }
 
 /* ==================== 5. WORKLOAD PROVENANCE ==================== */
