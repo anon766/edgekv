@@ -37,7 +37,10 @@ def main() -> None:
         sources = {}
         # extra dirs first so their (complete) rows win over the main file's partial tail
         for d in extra_dirs:
-            for f in glob.glob(f"{d}/sweep_{sha}_seed{seed}.jsonl"):
+            # match by seed, not sha: a job submitted after a docs-only commit writes a
+            # different sha into the name. The caller must check the simulator code is
+            # identical between the shas (git diff --stat <a> <b> -- src/edgekv/sim ...).
+            for f in glob.glob(f"{d}/sweep_*_seed{seed}.jsonl"):
                 for r in load(f):
                     merged[tuple(r[k] for k in KEY)] = r
                     sources[f] = sources.get(f, 0) + 1
