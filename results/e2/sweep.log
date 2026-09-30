@@ -1,2 +1,0 @@
-90 cells, 7 workers
-  [1/90] server_only jetson_orin_8g  none                coding     LRU-leaf    hit= 25.52% ttft_p50= 11.165s blocked=3270  | 1.2m

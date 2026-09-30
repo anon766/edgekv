@@ -60,7 +60,7 @@ class BeladyLeaf(LRULeafDrop):
         a statement about position in the event list. Using seconds here would compare
         a timestamp against an index and silently rank by nothing meaningful.
         """
-        pool = [b for b in self.sample_leaves(cache, k) if cache.node[b].tier == tier]
+        pool = self.sample_leaves(cache, k, tier=tier)
         if not pool:
             return super().select_victim(cache, tier, t)
         best, best_v = None, -1.0
