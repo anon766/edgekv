@@ -25,8 +25,9 @@ append-only now.
 | E1 calibration (all 4 tasks + APC gate) | **done** — gate matches vLLM to 0.03 pt |
 | E3 `labgen` | **first build done** (malhar) — LLM-driven agent, real device contention, HIL gate, schema-conformant traces |
 | **F-1 SOTA matrix** | **still owed** — no longer blocks the freeze, but blocks *attributing* failures to A1/A2/A3 |
-| **`sim/engine.py` + `sim/radix.py`** | **still stubs. This is now the critical path.** |
-| E2 tier sweep | blocked on the above |
+| `sim/{cost,radix,engine}.py` + lru_drop / lru_demote / belady | **built**, bridge exact against F-2 at three capacities |
+| E2 tier sweep | **runner built**; grid not yet run — see `docs/11-handoff-e2-sweep.md` |
+| E2 interim finding | 68.8% of requests do not fit a Jetson Orin 8 GB at all — `experiments/E2-tier-sweep/finding-01-infeasibility.md` |
 
 ### The four measured results worth knowing by heart
 
@@ -42,12 +43,17 @@ append-only now.
   pt** with four sessions in flight. This is what makes directional predictions
   testable: **anything above ~0.1 pt is real signal.**
 
+## 1a. Open handoff
+
+`docs/11-handoff-e2-sweep.md` — run the E2 grid on PACE and bring back the rows,
+plus the E1 gate's per-round logs, which exist only there.
+
 ## 2. What to do next — in priority order
 
-### Priority 1 — `sim/tiers.py` wiring, then `sim/radix.py` and `sim/engine.py`
+### Priority 1 — run the E2 grid  ✅ simulator done, grid outstanding
 
-**This is the critical path and everything else waits on it.** `tiers.py` and
-`cost.py` exist; `radix.py` and `engine.py` raise `NotImplementedError`.
+The simulator is built and bridge-verified. What remains is running the cells and
+analysing them: `docs/11-handoff-e2-sweep.md`.
 
 Order, and why:
 
