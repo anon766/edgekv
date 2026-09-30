@@ -254,19 +254,23 @@ function card(s, x, y, w, h, fill){
     ["Offload during the pause",
      "When an agent stalls on a tool call, move its cache out of GPU memory, then fetch it back just before the agent returns.",
      "Assumes the round trip is cheaper than recomputing, and that spare memory is nearby.",
-     "no code released"],
+     "no code released",
+     "TokenCake", "arXiv 2510.18586", "Peking University + Alibaba"],
     ["Learn what the agent does next",
      "Watch how the agent moves between steps, and use that to decide what to keep and what to fetch ahead of time.",
      "Assumes a prefetch arrives before it is needed — which needs a fast path to wherever the cache went.",
-     "no code released"],
+     "no code released",
+     "CacheScout", "arXiv 2608.14624", "UC Santa Cruz, U. Washington, U. Chicago"],
     ["Expire caches on a timer",
      "Throw away anything untouched for five minutes, on the theory that idle sessions are wasting space.",
      "Assumes five minutes is a long idle gap.",
-     "preview released"],
+     "preview released",
+     "CacheTTL / Continuum", "arXiv 2511.02230", ""],
     ["Predict evictions from prefixes",
      "Use the shape of shared prefixes to schedule and to guess which blocks will not be needed.",
      "Assumes contention between requests, not within one request.",
-     "traces only"],
+     "traces only",
+     "CacheWise", "arXiv 2606.16824", "U. Washington + U. Virginia"],
   ];
   const cw = 2.95, gap = 0.22;
   sys.forEach((r,i) => {
@@ -282,12 +286,18 @@ function card(s, x, y, w, h, fill){
       margin:0, fontFace:BODY, fontSize:9.5, bold:true, color:INK });
     s.addText(r[2], { x:x+0.22, y:4.66, w:cw-0.44, h:0.86, isTextBox:true, margin:0,
       fontFace:BODY, fontSize:10.5, color:RUST, lineSpacingMultiple:1.12 });
-    s.addText(r[3], { x:x+0.22, y:5.58, w:cw-0.44, h:0.24, isTextBox:true, margin:0,
-      fontFace:BODY, fontSize:9.5, italic:true, color:MUTE });
+    // provenance: the deck drops internal shorthand, but a published system still
+    // needs its citation or nobody can go and read it
+    s.addText(r[4], { x:x+0.22, y:5.52, w:cw-0.44, h:0.24, isTextBox:true, margin:0,
+      fontFace:BODY, fontSize:11, bold:true, color:INK });
+    s.addText(r[5] + (r[6] ? "\n" + r[6] : ""), { x:x+0.22, y:5.76, w:cw-0.44, h:0.46,
+      isTextBox:true, margin:0, fontFace:BODY, fontSize:8.5, color:MUTE, lineSpacingMultiple:1.05 });
+    s.addText(r[3], { x:x+0.22, y:6.24, w:cw-0.44, h:0.22, isTextBox:true, margin:0,
+      fontFace:BODY, fontSize:8.5, italic:true, color: r[3]==="no code released" ? RUST : MUTE });
   });
   s.addText("Because two of these exist only as papers, we rebuild each policy against one shared interface and run them on identical traces. A rebuilt policy must first reproduce its own published number before we are allowed to test it in our setting.",
-    { x:M, y:6.20, w:W-2*M, h:0.7, isTextBox:true, margin:0, fontFace:BODY, fontSize:12.5,
-      color:INK, lineSpacingMultiple:1.14 });
+    { x:M, y:6.68, w:W-2*M, h:0.6, isTextBox:true, margin:0, fontFace:BODY, fontSize:12,
+      color:INK, lineSpacingMultiple:1.12 });
   s.addNotes("The rule in the last paragraph is the single most important methodological control we have. Without it, 'their system fails in our setting' is indistinguishable from 'we implemented it wrong'.");
 }
 
@@ -459,6 +469,82 @@ function illustrativeTag(s){
     { x:M, y:6.10, w:W-2*M, h:0.5, isTextBox:true, margin:0, fontFace:BODY, fontSize:10,
       color:MUTE, lineSpacingMultiple:1.14 });
   s.addNotes("The infeasibility point on the right changes what Phase Two can even be about for small devices: their problem is not eviction, it is that one request does not fit.");
+}
+
+/* ========== 11b. WHY THE MEASUREMENTS BREAK THE ASSUMPTIONS ========== */
+{ const s = lightSlide();
+  title(s, "Why those numbers break the assumptions",
+           "In each case the strategy does not get less effective — it starts choosing the wrong action, confidently");
+
+  // -- assumption one: a cost inversion, shown as a two-column comparison
+  card(s, M, 2.02, 6.05, 2.62);
+  s.addShape(p.ShapeType.ellipse, { x:M+0.28, y:2.22, w:0.3, h:0.3, fill:{color:RUST} });
+  s.addText("Spare memory is cheap to reach", { x:M+0.7, y:2.21, w:5.1, h:0.3, isTextBox:true,
+    margin:0, fontFace:BODY, fontSize:14.5, bold:true, color:INK });
+  s.addText("The strategy offloads because it assumes moving beats rebuilding. That was never a claim that moving is fast — only that it is cheaper than the alternative.",
+    { x:M+0.32, y:2.56, w:5.4, h:0.52, isTextBox:true, margin:0, fontFace:BODY, fontSize:10.5,
+      color:MUTE, lineSpacingMultiple:1.1 });
+  const t1 = [["","in a datacenter","on our link"],
+              ["move 5 GB out and back","0.4 s","18 min"],
+              ["throw it away, rebuild","15 s","15 s"],
+              ["so the cheaper action is","move — 40x","rebuild — 72x"]];
+  let ty = 3.20;
+  t1.forEach((r, ri) => {
+    const head = ri === 0, last = ri === 3;
+    s.addText(r[0], { x:M+0.32, y:ty, w:2.6, h:0.28, isTextBox:true, margin:0, fontFace:BODY,
+      fontSize:10.5, bold:last, color: head?MUTE:INK });
+    s.addText(r[1], { x:M+2.95, y:ty, w:1.35, h:0.28, isTextBox:true, margin:0, align:"right",
+      fontFace:BODY, fontSize:10.5, bold:head||last, color: last?TEAL:(head?MUTE:INK) });
+    s.addText(r[2], { x:M+4.35, y:ty, w:1.4, h:0.28, isTextBox:true, margin:0, align:"right",
+      fontFace:BODY, fontSize:10.5, bold:head||last, color: last?RUST:(head?MUTE:INK) });
+    ty += 0.31;
+  });
+  s.addText("The link is about 2,900 times slower than the internal bus the assumption was built on. That is enough to flip which action is correct — and the strategy cannot tell.",
+    { x:M+0.32, y:4.30, w:5.4, h:0.30, isTextBox:true, margin:0, fontFace:BODY, fontSize:10.5,
+      bold:true, color:INK });
+
+  // -- assumption two: breaks twice, for different reasons
+  card(s, 7.0, 2.02, 5.7, 2.62);
+  s.addShape(p.ShapeType.ellipse, { x:7.28, y:2.22, w:0.3, h:0.3, fill:{color:RUST} });
+  s.addText("Stalls are short, so a round trip pays off", { x:7.7, y:2.21, w:4.8, h:0.3,
+    isTextBox:true, margin:0, fontFace:BODY, fontSize:14.5, bold:true, color:INK });
+  s.addText("The mechanism has two halves: free the memory, then fetch it back. The bet is that the stall hides the fetch. It fails at both ends of the range, for different reasons.",
+    { x:7.32, y:2.56, w:5.1, h:0.52, isTextBox:true, margin:0, fontFace:BODY, fontSize:10.5,
+      color:MUTE, lineSpacingMultiple:1.1 });
+  const halves = [
+    ["At coding speeds", "the waste is not in the stalls at all — 53% of it sits in gaps under ten seconds, tight tool loops that never go idle. There is almost nothing for the mechanism to act on."],
+    ["At lab speeds", "the waste does move into the long gaps, so now there is something to act on. But fetching back costs nine minutes where discarding costs fifteen seconds of rebuild at the end of an hour-long wait."],
+  ];
+  let hy = 3.18;
+  halves.forEach(h => {
+    s.addText(h[0], { x:7.32, y:hy, w:1.42, h:0.5, isTextBox:true, margin:0, fontFace:BODY,
+      fontSize:10.5, bold:true, color:RUST });
+    s.addText(h[1], { x:8.80, y:hy, w:3.6, h:0.58, isTextBox:true, margin:0, fontFace:BODY,
+      fontSize:10, color:MUTE, lineSpacingMultiple:1.08 });
+    hy += 0.62;
+  });
+  s.addText("So the regime where the mechanism finally has work to do is exactly the regime where something simpler beats it.",
+    { x:7.32, y:4.30, w:5.1, h:0.30, isTextBox:true, margin:0, fontFace:BODY, fontSize:10.5,
+      bold:true, color:INK });
+
+  // -- assumption three: what would break it
+  card(s, M, 4.80, W-2*M, 1.42, "F2F4F5");
+  s.addShape(p.ShapeType.ellipse, { x:M+0.28, y:5.00, w:0.3, h:0.3, fill:{color:MUTE} });
+  s.addText("One cache, uniformly priced — untested, and here is the test", { x:M+0.7, y:4.99,
+    w:7.0, h:0.3, isTextBox:true, margin:0, fontFace:BODY, fontSize:14.5, bold:true, color:INK });
+  s.addText("Every strategy here ranks blocks by a single number — how recently used, how likely to be needed again. If all blocks cost the same to reach, one ranking is enough. Once the cache is spread across memory, local disk and a remote machine, the same block is worth different amounts depending where it sits, so one ranking is provably not enough.",
+    { x:M+0.32, y:5.34, w:8.4, h:0.72, isTextBox:true, margin:0, fontFace:BODY, fontSize:10.5,
+      color:MUTE, lineSpacingMultiple:1.1 });
+  s.addText([
+    { text:"The experiment that settles it\n", options:{ bold:true, color:INK, breakLine:true } },
+    { text:"Run a strategy that knows where each block lives against one that only knows whether it is present, at the same memory budget. If the location-blind one loses, the assumption is dead.", options:{ color:MUTE } },
+  ], { x:9.1, y:5.02, w:3.6, h:1.05, isTextBox:true, margin:0, fontFace:BODY, fontSize:10,
+       lineSpacingMultiple:1.08 });
+
+  s.addText("None of this says the published work is careless. Every one of these choices is correct in the setting it was measured in. The claim is narrower and more useful: the setting is doing more of the work than the papers state, and moving to a laboratory changes the answer rather than the margin.",
+    { x:M, y:6.42, w:W-2*M, h:0.62, isTextBox:true, margin:0, fontFace:BODY, fontSize:11.5,
+      italic:true, color:INK, lineSpacingMultiple:1.12 });
+  s.addNotes("This is the slide to slow down on. The word that matters is inversion: the strategies are not mistuned, they are making a choice that was right in a datacenter and is wrong in a lab, and nothing in them can detect the difference. The last line matters too -- we are not claiming anyone was sloppy.");
 }
 
 /* ========== 12. TARGET FIGURE ONE: the phase diagram ========== */
