@@ -7,7 +7,12 @@ job's file (results/e2/edge_cpu/) has edge_cpu in full. This merges them per see
 keying rows by their cell parameters and preferring the row from the file that
 holds that topology completely, and reports what is still missing.
 
-    .venv/bin/python scripts/remote/pace/e2_merge.py results/e2 results/e2/edge_cpu --write
+    .venv/bin/python scripts/remote/pace/e2_merge.py results/e2/main_partial results/e2/edge_gpu \
+        results/e2/edge_cpu --write --out-dir results/e2
+
+Every `sweep_*_seed<N>*.jsonl` in every directory is read (including the
+`.preempted-before-<job>` files the sbatch script leaves behind), later directories
+win on duplicate cells, and the merged seed is written to --out-dir.
 """
 from __future__ import annotations
 
@@ -26,38 +31,35 @@ def load(path: str) -> list[dict]:
 
 
 def main() -> None:
-    args = [a for a in sys.argv[1:] if not a.startswith("--")]
-    write = "--write" in sys.argv
-    main_dir, *extra_dirs = args
-    files = sorted(glob.glob(f"{main_dir}/sweep_*_seed*.jsonl"))
-    for main_file in files:
-        m = re.search(r"sweep_(\w+)_seed(\d+)\.jsonl$", main_file)
-        sha, seed = m.group(1), m.group(2)
+    argv = sys.argv[1:]
+    write = "--write" in argv
+    out_dir = argv[argv.index("--out-dir") + 1] if "--out-dir" in argv else None
+    dirs = [a for i, a in enumerate(argv) if not a.startswith("--")
+            and (i == 0 or argv[i - 1] != "--out-dir")]
+    seeds = sorted({re.search(r"_seed(\d+)", f).group(1)
+                    for d in dirs for f in glob.glob(f"{d}/sweep_*_seed*.jsonl*")})
+    for seed in seeds:
         merged: dict[tuple, dict] = {}
-        sources = {}
-        # extra dirs first so their (complete) rows win over the main file's partial tail
-        for d in extra_dirs:
-            # match by seed, not sha: a job submitted after a docs-only commit writes a
-            # different sha into the name. The caller must check the simulator code is
-            # identical between the shas (git diff --stat <a> <b> -- src/edgekv/sim ...).
-            for f in glob.glob(f"{d}/sweep_*_seed{seed}.jsonl"):
-                for r in load(f):
-                    merged[tuple(r[k] for k in KEY)] = r
-                    sources[f] = sources.get(f, 0) + 1
+        sources: dict[str, int] = {}
         dup = 0
-        for r in load(main_file):
-            k = tuple(r[k_] for k_ in KEY)
-            if k in merged:
-                dup += 1
-                continue
-            merged[k] = r
+        # match by seed, not sha: a job submitted after a docs-only commit writes a
+        # different sha into the name. The caller must check the simulator code is
+        # identical between the shas (git diff --stat <a> <b> -- src/edgekv/sim ...).
+        for d in dirs:                        # later directories win on duplicates
+            for f in sorted(glob.glob(f"{d}/sweep_*_seed{seed}.jsonl*")):
+                for r in load(f):
+                    k = tuple(r[k_] for k_ in KEY)
+                    dup += k in merged
+                    merged[k] = r
+                    sources[f] = sources.get(f, 0) + 1
+        sha = sorted(merged.values(), key=lambda r: r.get("git_sha", ""))[-1].get("git_sha", "x")
         by_topo: dict[str, int] = {}
         for k in merged:
             by_topo[k[0]] = by_topo.get(k[0], 0) + 1
-        print(f"seed {seed}: {len(merged)} unique cells {by_topo}; "
-              f"{dup} duplicated rows dropped from the main file; extra sources {sources}")
+        print(f"seed {seed}: {len(merged)} unique cells {by_topo}; {dup} duplicates; "
+              f"sources {sources}")
         if write:
-            out = pathlib.Path(main_dir) / f"sweep_{sha}_seed{seed}.jsonl"
+            out = pathlib.Path(out_dir or dirs[-1]) / f"sweep_{sha}_seed{seed}.jsonl"
             rows = sorted(merged.values(), key=lambda r: tuple(str(r[k]) for k in KEY))
             with out.open("w") as f:
                 for r in rows:

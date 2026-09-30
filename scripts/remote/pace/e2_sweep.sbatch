@@ -28,13 +28,21 @@ cd "${SLURM_SUBMIT_DIR:-$(dirname "$0")/../../..}"
 SEED=${SEED:-0}
 SESSIONS=${SESSIONS:-40,120}
 TOPOS=${TOPOS:-server_only,edge_gpu,edge_cpu}   # subset to split a seed across jobs
+DEVICES=${DEVICES:-jetson_orin_8g,rtx3090_24g,jetson_agx_64g,a100_80g}
 OUT=${OUT:-results/e2}                          # separate dir per subset: same filename per seed
 JOBS=$(( SLURM_CPUS_PER_TASK - 1 ))
 echo "== $(date -Is) job $SLURM_JOB_ID on $(hostname) $SLURM_JOB_PARTITION cpus=$SLURM_CPUS_PER_TASK seed=$SEED sessions=$SESSIONS topologies=$TOPOS out=$OUT"
 echo "== git $(git rev-parse --short HEAD); load $(cut -d' ' -f1-3 /proc/loadavg)"
+# The runner opens its output with "w" and has no resume. A requeued (preempted) job
+# would wipe the rows the first attempt wrote, so move any existing file aside first;
+# e2_merge.py picks up every sweep_*_seed<N>*.jsonl in a directory. (Lost 3 x 1.9 h of
+# rows to exactly this on 2026-09-30 before the backup was taken by hand.)
+for f in "$OUT"/sweep_*_seed"${SEED}".jsonl; do
+    [ -f "$f" ] && mv "$f" "$f.preempted-before-$SLURM_JOB_ID" && echo "== kept previous attempt as $f.preempted-before-$SLURM_JOB_ID"
+done
 t0=$(date +%s)
 .venv/bin/python -m edgekv.analysis.tier_sweep --out "$OUT" --jobs "$JOBS" \
-    --sessions "$SESSIONS" --seed "$SEED" --topologies "$TOPOS"
+    --sessions "$SESSIONS" --seed "$SEED" --topologies "$TOPOS" --devices "$DEVICES"
 rc=$?
 echo "== $(date -Is) done rc=$rc wall=$(( $(date +%s) - t0 ))s"
 ls -la "$OUT"/ | grep "seed${SEED}"
