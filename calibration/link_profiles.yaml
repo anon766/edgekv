@@ -156,3 +156,36 @@ profiles:
     rtt_s: 0.001
     availability: 1.0
     note: "measured campus bandwidth with a 1 ms RTT: isolates latency from bandwidth"
+
+  # --- 2026-10-12: low-end classes from docs/14-autolab-link-survey.md. UNMEASURED.
+  # Their UPLOAD side (the offload direction) is 5-30 Mb/s, below every profile above
+  # except constrained_10m; the survey found this is where cellular, satellite and
+  # commodity-broadband labs actually sit.
+  - name: cellular_field
+    measured: false
+    bandwidth_bps: 3.0e+07
+    bandwidth_up_bps: 5.0e+06
+    rtt_s: 0.060
+    availability: 1.0
+    note: "cellular modem in the field: 30 / 5 Mb/s, 60 ms (survey class D)"
+  - name: starlink
+    measured: false
+    bandwidth_bps: 1.0e+08
+    bandwidth_up_bps: 1.5e+07
+    rtt_s: 0.040
+    availability: 1.0
+    note: "LEO satellite: 100 / 15 Mb/s, 40 ms (survey class E)"
+  - name: broadband_business
+    measured: false
+    bandwidth_bps: 3.0e+08
+    bandwidth_up_bps: 3.0e+07
+    rtt_s: 0.020
+    availability: 1.0
+    note: "business fibre/cable: 300 / 30 Mb/s, 20 ms (survey class D)"
+  - name: vessel_vsat
+    measured: false
+    bandwidth_bps: 2.0e+07
+    bandwidth_up_bps: 2.0e+07
+    rtt_s: 0.600
+    availability: 1.0
+    note: "research vessel on GEO VSAT: 20 / 20 Mb/s (2023 UNOLS trial), ~600 ms GEO latency"
