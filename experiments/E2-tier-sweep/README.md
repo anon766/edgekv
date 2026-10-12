@@ -325,7 +325,10 @@ kv_bytes_scale, arrival_window_s, oracle_stalls, git_sha, wall_s, provenance`
 ## 8. Why the analysis asks what it asks
 
 `src/edgekv/analysis/e2_report.py` produces every table and figure in `figures/` from
-the rows; nothing in `result.md` is typed by hand. Reproduce:
+the rows; nothing in `result.md` is typed by hand. Every figure carries a plain-English
+title, a subtitle stating what is plotted, under which conditions and in which units, a
+legend naming each series, and labelled axes, so it can be read without its caption.
+The scenario itself is drawn in `docs/figures/edgekv-scenario.svg`. Reproduce:
 
 ```bash
 python -m edgekv.analysis.e2_report --rows results/e2 --out experiments/E2-tier-sweep/figures --tag v1
@@ -347,6 +350,7 @@ Each analysis maps to one of the TA's three questions or to a frozen prediction:
 | How much of the result is the model fix? | the same slice under `legacy`, `v2_unconstrained`, `v2` | `ablation_cost_model_a100_80g_v2.csv` |
 | Is the edge GPU's speed decisive? | ranking under ×3 / ×10 slower edge prefill | `fig7_sens_prefill_jetson_agx_64g_v2` |
 | Is it tool-call duration or request rate (F-3's confound)? | LRU-leaf and offload at 4× / 16× wider arrival windows | `result.md` §5b.7 |
+| Does the assumed edge storage decide the result? | offload and local spill vs LRU-leaf at 128 GB – 1 TB of edge NVMe; link bytes | `fig10_sens_edge_nvme_v2`, `nvme_sensitivity_v2.csv`, `result.md` §5b.8 |
 | link accounting | bytes and utilisation per link | `link_bytes_by_link_v*.csv`, `link_utilisation_a100_80g_v2.csv` |
 
 Hit rate is reported but never used to rank policies across classes, for the reason in

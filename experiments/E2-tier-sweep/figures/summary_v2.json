@@ -1,12 +1,12 @@
 {
   "seed_hit_range_pt": {
     "median": 0.0,
-    "p90": 1.791468499762959,
+    "p90": 1.4118094060736133,
     "max": 10.158867180202602
   },
   "seed_ttft_relrange": {
-    "median": 0.016939196562513036,
-    "p90": 0.13397721636397725,
+    "median": 0.0,
+    "p90": 0.11887846961579907,
     "max": 1.2600329082161148
   },
   "verdict_counts": {
@@ -23,7 +23,7 @@
     "LRU-leaf|edge_gpu": {
       "beats": 0,
       "loses": 0,
-      "same": 130
+      "same": 280
     },
     "LRU-leaf|server_only": {
       "beats": 0,
@@ -41,9 +41,9 @@
       "same": 1
     },
     "LRU-leaf+demote|edge_gpu": {
-      "beats": 63,
+      "beats": 149,
       "loses": 61,
-      "same": 6
+      "same": 70
     },
     "LRU-leaf+demote|server_only": {
       "beats": 39,
@@ -51,9 +51,9 @@
       "same": 1
     },
     "LRU-leaf+demote-local|edge_gpu": {
-      "beats": 120,
+      "beats": 206,
       "loses": 0,
-      "same": 0
+      "same": 64
     },
     "LRU-leaf+demote-local|server_only": {
       "beats": 30,
@@ -62,8 +62,8 @@
     },
     "stall-offload(300s)|edge_gpu": {
       "beats": 0,
-      "loses": 116,
-      "same": 4
+      "loses": 264,
+      "same": 6
     },
     "stall-offload(300s)|server_only": {
       "beats": 25,

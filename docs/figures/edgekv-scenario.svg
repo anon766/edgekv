@@ -1,0 +1,214 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1200" height="1330" viewBox="0 0 1200 1330" font-family="Helvetica, Arial, sans-serif" font-size="13" fill="#0b0b0b">
+  <defs>
+    <marker id="arr" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="8" markerHeight="8" orient="auto-start-reverse">
+      <path d="M0,0 L10,5 L0,10 z" fill="#52514e"/>
+    </marker>
+    <marker id="arrRed" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="8" markerHeight="8" orient="auto-start-reverse">
+      <path d="M0,0 L10,5 L0,10 z" fill="#e34948"/>
+    </marker>
+    <marker id="arrAqua" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="8" markerHeight="8" orient="auto-start-reverse">
+      <path d="M0,0 L10,5 L0,10 z" fill="#1baf7a"/>
+    </marker>
+  </defs>
+  <rect width="1200" height="1330" fill="#ffffff"/>
+
+  <!-- ===================== A. HARDWARE ===================== -->
+  <text x="30" y="36" font-size="19" font-weight="bold">A. Hardware: where the agent, its memory, and the big GPU sit</text>
+  <text x="30" y="56" fill="#52514e">An agent runs an autonomous chemistry lab. Its conversation context must be in GPU memory as a KV cache to be served; the big GPU is across a network link.</text>
+
+  <!-- Lab bench -->
+  <rect x="30" y="80" width="260" height="300" rx="10" fill="#f1f0ec" stroke="#8a8984"/>
+  <text x="45" y="104" font-weight="bold" font-size="14">Autonomous lab bench</text>
+  <text x="45" y="122" fill="#52514e" font-size="12">instruments the agent operates ("tool calls")</text>
+  <rect x="45" y="138" width="230" height="60" rx="6" fill="#ffffff" stroke="#eda100"/>
+  <text x="57" y="160" font-weight="bold">Liquid handler</text>
+  <text x="57" y="180" fill="#52514e" font-size="12">one step: 30 s – 2 min ("lab fast")</text>
+  <rect x="45" y="208" width="230" height="60" rx="6" fill="#ffffff" stroke="#eb6834"/>
+  <text x="57" y="230" font-weight="bold">Chromatograph / imaging</text>
+  <text x="57" y="250" fill="#52514e" font-size="12">2 – 20 min   ("lab medium")</text>
+  <rect x="45" y="278" width="230" height="60" rx="6" fill="#ffffff" stroke="#e34948"/>
+  <text x="57" y="300" font-weight="bold">Synthesis reactor</text>
+  <text x="57" y="320" fill="#52514e" font-size="12">20 min – 4 h   ("lab slow")</text>
+  <text x="45" y="365" fill="#52514e" font-size="12">A coding agent's tools, by contrast: seconds.</text>
+
+  <!-- arrow bench -> edge -->
+  <line x1="290" y1="230" x2="343" y2="230" stroke="#52514e" stroke-width="2" marker-end="url(#arr)" marker-start="url(#arr)"/>
+  <text x="317" y="217" fill="#52514e" font-size="10" text-anchor="middle">start step</text>
+  <text x="317" y="249" fill="#52514e" font-size="10" text-anchor="middle">read result</text>
+
+  <!-- Edge node -->
+  <rect x="345" y="80" width="285" height="300" rx="10" fill="#e3eefb" stroke="#2a78d6"/>
+  <text x="355" y="104" font-weight="bold" font-size="14">Edge node (next to the instruments)</text>
+  <text x="355" y="122" fill="#52514e" font-size="12">small GPU: Jetson Orin, RTX 3090, Jetson AGX</text>
+  <text x="355" y="140" fill="#52514e" font-size="12">serves the agent: its KV cache lives here</text>
+  <!-- tier stack -->
+  <rect x="355" y="152" width="260" height="52" rx="6" fill="#2a78d6" />
+  <text x="367" y="172" fill="#ffffff" font-weight="bold">GPU memory (HBM) — the KV cache</text>
+  <text x="367" y="192" fill="#ffffff" font-size="12">4 – 64 GB for KV, by device (swept)</text>
+  <rect x="355" y="210" width="260" height="44" rx="6" fill="#ffffff" stroke="#2a78d6"/>
+  <text x="367" y="228" font-weight="bold">DRAM</text>
+  <text x="367" y="246" fill="#52514e" font-size="12">16 GB (assumed) · 19 GB/s read (laptop-measured)</text>
+  <rect x="355" y="260" width="260" height="44" rx="6" fill="#ffffff" stroke="#2a78d6"/>
+  <text x="367" y="278" font-weight="bold">NVMe SSD</text>
+  <text x="367" y="296" fill="#52514e" font-size="12">128 GB – 1 TB (assumed, swept) · 1.35 GB/s read</text>
+  <text x="355" y="330" fill="#52514e" font-size="12">Evicted KV can be dropped (recompute later),</text>
+  <text x="355" y="346" fill="#52514e" font-size="12">spilled down this stack, or shipped over the link →</text>
+  <text x="355" y="370" fill="#2a78d6" font-size="12" font-weight="bold">Few sessions: one node runs one lab component.</text>
+
+  <!-- Link -->
+  <line x1="632" y1="200" x2="903" y2="200" stroke="#e34948" stroke-width="3" marker-end="url(#arrRed)"/>
+  <line x1="903" y1="260" x2="632" y2="260" stroke="#e34948" stroke-width="3" marker-end="url(#arrRed)"/>
+  <text x="640" y="190" fill="#e34948" font-size="12" font-weight="bold">offload (edge → server): 121 Mb/s</text>
+  <text x="640" y="282" fill="#e34948" font-size="12" font-weight="bold">fetch back (server → edge): 74.7 Mb/s</text>
+  <text x="645" y="225" fill="#52514e" font-size="12">campus link, measured 2026-09-22</text>
+  <text x="645" y="241" fill="#52514e" font-size="12">over the GT VPN · 14 ms round trip</text>
+  <text x="640" y="312" fill="#52514e" font-size="11">One shared pipe for every session's traffic.</text>
+  <text x="640" y="328" fill="#52514e" font-size="11">Moving one 5 GB context, alone on it:</text>
+  <text x="640" y="344" fill="#e34948" font-size="11" font-weight="bold">≈ 6 min up, ≈ 9 min down; recompute: 15 s</text>
+
+  <!-- Server -->
+  <rect x="905" y="80" width="265" height="300" rx="10" fill="#fdeae3" stroke="#eb6834"/>
+  <text x="918" y="104" font-weight="bold" font-size="14">Server / cloud GPU</text>
+  <text x="918" y="122" fill="#52514e" font-size="12">A100-class; the datacenter the</text>
+  <text x="918" y="138" fill="#52514e" font-size="12">published managers were built for</text>
+  <rect x="918" y="152" width="240" height="44" rx="6" fill="#eb6834"/>
+  <text x="930" y="170" fill="#ffffff" font-weight="bold">GPU memory (HBM)</text>
+  <text x="930" y="188" fill="#ffffff" font-size="12">64 GB for this edge's KV (assumed, swept)</text>
+  <rect x="918" y="202" width="240" height="44" rx="6" fill="#ffffff" stroke="#eb6834"/>
+  <text x="930" y="220" font-weight="bold">DRAM</text>
+  <text x="930" y="238" fill="#52514e" font-size="12">512 GB (assumed, swept) · 27 GB/s (measured)</text>
+  <rect x="918" y="252" width="240" height="44" rx="6" fill="#ffffff" stroke="#eb6834"/>
+  <text x="930" y="270" font-weight="bold">NVMe SSD</text>
+  <text x="930" y="288" fill="#52514e" font-size="12">4 TB (assumed)</text>
+  <text x="918" y="322" fill="#52514e" font-size="12">In the simulator: idle, dedicated spill target.</text>
+  <text x="918" y="338" fill="#52514e" font-size="12">In reality: busy with many other streams,</text>
+  <text x="918" y="354" fill="#52514e" font-size="12">so less of it is free for this lab's KV.</text>
+  <text x="918" y="372" fill="#eb6834" font-size="12" font-weight="bold">Many sessions here.</text>
+
+  <!-- ===================== B. SOFTWARE ===================== -->
+  <text x="30" y="430" font-size="19" font-weight="bold">B. Software: who decides what — and what EdgeKV adds</text>
+  <text x="30" y="450" fill="#52514e">Published managers (TokenCake, CacheScout, CacheTTL) are an eviction policy inside one serving engine. EdgeKV is the layer around both engines.</text>
+
+  <!-- Agent/orchestrator -->
+  <rect x="30" y="470" width="300" height="110" rx="10" fill="#f1f0ec" stroke="#8a8984"/>
+  <text x="45" y="494" font-weight="bold" font-size="14">Agent + lab orchestrator</text>
+  <text x="45" y="514" fill="#52514e" font-size="12">LLM plans, calls instruments, reads results.</text>
+  <text x="45" y="532" fill="#52514e" font-size="12">The protocol says what the next step is and</text>
+  <text x="45" y="548" fill="#52514e" font-size="12">roughly how long it takes — a signal no</text>
+  <text x="45" y="564" fill="#52514e" font-size="12">datacenter cache manager has.</text>
+
+  <line x1="330" y1="525" x2="372" y2="525" stroke="#52514e" stroke-width="2" marker-end="url(#arr)"/>
+  <text x="351" y="511" fill="#52514e" font-size="10" text-anchor="middle">requests,</text>
+  <text x="351" y="545" fill="#52514e" font-size="10" text-anchor="middle">step plan</text>
+
+  <!-- EdgeKV service -->
+  <rect x="375" y="470" width="795" height="190" rx="10" fill="#e0f5ec" stroke="#1baf7a" stroke-width="2"/>
+  <text x="390" y="494" font-weight="bold" font-size="14" fill="#0b0b0b">EdgeKV service (Phase II) — the KV-context service between the orchestrator and the serving engines</text>
+  <text x="390" y="512" fill="#52514e" font-size="12">Decides, per session context: where it lives, when and over which budgeted link it moves, where the next prefill runs, how much to keep.</text>
+  <!-- component chips -->
+  <rect x="390" y="526" width="148" height="56" rx="6" fill="#ffffff" stroke="#1baf7a"/>
+  <text x="398" y="545" font-weight="bold" font-size="12">1 Edge tier manager</text>
+  <text x="398" y="561" fill="#52514e" font-size="11">keep KV on the edge host</text>
+  <text x="398" y="575" fill="#52514e" font-size="11">GPU → DRAM → NVMe</text>
+  <rect x="546" y="526" width="148" height="56" rx="6" fill="#ffffff" stroke="#1baf7a"/>
+  <text x="554" y="545" font-weight="bold" font-size="12">2 Link scheduler</text>
+  <text x="554" y="561" fill="#52514e" font-size="11">the link is one budgeted</text>
+  <text x="554" y="575" fill="#52514e" font-size="11">shared resource</text>
+  <rect x="702" y="526" width="148" height="56" rx="6" fill="#ffffff" stroke="#1baf7a"/>
+  <text x="710" y="545" font-weight="bold" font-size="12">3 Retention</text>
+  <text x="710" y="561" fill="#52514e" font-size="11">keep KV of sessions that</text>
+  <text x="710" y="575" fill="#52514e" font-size="11">return soon (protocol signal)</text>
+  <rect x="858" y="526" width="148" height="56" rx="6" fill="#ffffff" stroke="#1baf7a"/>
+  <text x="866" y="545" font-weight="bold" font-size="12">4 Footprint</text>
+  <text x="866" y="561" fill="#52514e" font-size="11">quantised / chunked KV so</text>
+  <text x="866" y="575" fill="#52514e" font-size="11">small devices fit a request</text>
+  <rect x="1014" y="526" width="148" height="56" rx="6" fill="#ffffff" stroke="#1baf7a"/>
+  <text x="1022" y="545" font-weight="bold" font-size="12">5 Prefill placement</text>
+  <text x="1022" y="561" fill="#52514e" font-size="11">next prefill on the edge</text>
+  <text x="1022" y="575" fill="#52514e" font-size="11">GPU or on the server?</text>
+  <!-- engines -->
+  <rect x="390" y="596" width="360" height="52" rx="6" fill="#e3eefb" stroke="#2a78d6"/>
+  <text x="402" y="616" font-weight="bold" font-size="12">Serving engine on the edge GPU (vLLM)</text>
+  <text x="402" y="634" fill="#52514e" font-size="11">prefix KV cache; eviction-policy slot = LRU-leaf today (all the simulator exposes)</text>
+  <rect x="800" y="596" width="360" height="52" rx="6" fill="#fdeae3" stroke="#eb6834"/>
+  <text x="812" y="616" font-weight="bold" font-size="12">Serving engine on the server GPU (vLLM)</text>
+  <text x="812" y="634" fill="#52514e" font-size="11">its own KV cache, shared with many other streams</text>
+  <line x1="750" y1="622" x2="798" y2="622" stroke="#e34948" stroke-width="2" marker-end="url(#arrRed)" marker-start="url(#arrRed)"/>
+  <text x="752" y="612" fill="#e34948" font-size="10">link</text>
+  <text x="30" y="600" fill="#52514e" font-size="11">Evidence so far (E2): components</text>
+  <text x="30" y="615" fill="#52514e" font-size="11">1 and 4 measured, 2 has a measured</text>
+  <text x="30" y="630" fill="#52514e" font-size="11">requirement, 3 a measured ceiling,</text>
+  <text x="30" y="645" fill="#52514e" font-size="11">5 not yet expressible in the harness.</text>
+
+  <!-- ===================== C. TIMELINE ===================== -->
+  <text x="30" y="700" font-size="19" font-weight="bold">C. One agent session over time — and what happens to its KV while it waits</text>
+  <text x="30" y="720" fill="#52514e">The simulator replays real agent requests; only the length of the tool-call wait is rescaled to lab timescales. TTFT = time to first token = what the user waits.</text>
+
+  <!-- time axis -->
+  <line x1="40" y1="800" x2="1160" y2="800" stroke="#52514e" stroke-width="2" marker-end="url(#arr)"/>
+  <text x="1120" y="822" fill="#52514e" font-size="11">time →</text>
+  <!-- segments -->
+  <rect x="60" y="745" width="90" height="42" rx="6" fill="#f1f0ec" stroke="#8a8984"/>
+  <text x="105" y="762" text-anchor="middle" font-size="11" font-weight="bold">request n</text>
+  <text x="105" y="778" text-anchor="middle" font-size="10" fill="#52514e">arrives</text>
+  <rect x="160" y="745" width="150" height="42" rx="6" fill="#e3eefb" stroke="#2a78d6"/>
+  <text x="235" y="762" text-anchor="middle" font-size="11" font-weight="bold">prefill = TTFT</text>
+  <text x="235" y="778" text-anchor="middle" font-size="10" fill="#52514e">recompute any KV not cached</text>
+  <rect x="320" y="745" width="130" height="42" rx="6" fill="#e3eefb" stroke="#2a78d6"/>
+  <text x="385" y="762" text-anchor="middle" font-size="11" font-weight="bold">LLM generates</text>
+  <text x="385" y="778" text-anchor="middle" font-size="10" fill="#52514e">the next action</text>
+  <rect x="460" y="745" width="520" height="42" rx="6" fill="#fdeae3" stroke="#eb6834" stroke-dasharray="6 3"/>
+  <text x="720" y="762" text-anchor="middle" font-size="11" font-weight="bold">tool call: the instrument runs, the session is idle</text>
+  <text x="720" y="778" text-anchor="middle" font-size="10" fill="#52514e">coding agent: seconds · lab: 30 s to 4 h · its ~5 GB of KV sits in the cache, or is evicted</text>
+  <rect x="990" y="745" width="120" height="42" rx="6" fill="#f1f0ec" stroke="#8a8984"/>
+  <text x="1050" y="762" text-anchor="middle" font-size="11" font-weight="bold">request n+1</text>
+  <text x="1050" y="778" text-anchor="middle" font-size="10" fill="#52514e">context grew</text>
+
+  <text x="30" y="850" font-weight="bold" font-size="13">What the cache does with this session's KV during the wait, and what request n+1 pays when it returns:</text>
+
+  <!-- lane 1: drop -->
+  <rect x="30" y="866" width="1140" height="100" rx="8" fill="#f8f8f6" stroke="#e6e5e1"/>
+  <text x="45" y="890" font-weight="bold" font-size="13">Drop and recompute</text>
+  <text x="45" y="908" fill="#52514e" font-size="11">LRU-leaf — the baseline;</text>
+  <text x="45" y="923" fill="#52514e" font-size="11">what vLLM / SGLang do today</text>
+  <rect x="300" y="880" width="420" height="34" rx="6" fill="#ffffff" stroke="#8a8984"/>
+  <text x="310" y="902" font-size="12">during the wait: other sessions' requests evict it (recency)</text>
+  <rect x="740" y="880" width="420" height="34" rx="6" fill="#e3eefb" stroke="#2a78d6"/>
+  <text x="750" y="902" font-size="12">on return: <tspan font-weight="bold">re-prefill the context — 15 s</tspan> (measured curve, 5 GB context)</text>
+  <text x="300" y="945" fill="#52514e" font-size="11">Measured in E2: hit rate falls 79 % → 42 % and TTFT 4.3 s → 12.9 s on an A100 as tool calls go from seconds to hours; a perfect policy would gain 8–18 points.</text>
+
+  <!-- lane 2: offload across link -->
+  <rect x="30" y="976" width="1140" height="116" rx="8" fill="#fdf3f0" stroke="#e6e5e1"/>
+  <text x="45" y="1000" font-weight="bold" font-size="13" fill="#e34948">Offload across the link</text>
+  <text x="45" y="1018" fill="#52514e" font-size="11">what the published managers do:</text>
+  <text x="45" y="1033" fill="#52514e" font-size="11">park KV on the server, fetch it back</text>
+  <rect x="300" y="990" width="420" height="34" rx="6" fill="#ffffff" stroke="#e34948"/>
+  <text x="310" y="1004" font-size="12">during the wait: write 5 GB to the server at 15 MB/s —</text>
+  <text x="310" y="1018" font-size="12"><tspan font-weight="bold">≈ 6 min alone</tspan>, hours when queued behind other sessions</text>
+  <line x1="720" y1="1007" x2="738" y2="1007" stroke="#e34948" stroke-width="2" marker-end="url(#arrRed)"/>
+  <rect x="740" y="990" width="420" height="34" rx="6" fill="#ffffff" stroke="#e34948"/>
+  <text x="750" y="1004" font-size="12">on return: fetch 5 GB back at 9 MB/s —</text>
+  <text x="750" y="1018" font-size="12"><tspan font-weight="bold">≈ 9 min alone</tspan> (vs 15 s to recompute it)</text>
+  <text x="300" y="1052" fill="#52514e" font-size="11">Measured in E2: at the real link with 120 sessions, every offload variant — even one told the true wait and prefetching just in time — is 10³–10⁴× slower than</text>
+  <text x="300" y="1067" fill="#52514e" font-size="11">plain LRU, because the link is one finite pipe nobody owns. The same mechanisms win 2–8× in the datacenter, where the "link" is 27 GB/s local DRAM.</text>
+  <text x="300" y="1084" fill="#52514e" font-size="11">With few edge sessions the link is idle, but only as long as the edge's own storage holds the working set (~27 GB per session).</text>
+
+  <!-- lane 3: local spill -->
+  <rect x="30" y="1102" width="1140" height="100" rx="8" fill="#eefaf4" stroke="#e6e5e1"/>
+  <text x="45" y="1126" font-weight="bold" font-size="13" fill="#1baf7a">Spill locally, never cross the link</text>
+  <text x="45" y="1144" fill="#52514e" font-size="11">EdgeKV component 1; the strongest</text>
+  <text x="45" y="1159" fill="#52514e" font-size="11">candidate so far</text>
+  <rect x="300" y="1116" width="420" height="34" rx="6" fill="#ffffff" stroke="#1baf7a"/>
+  <text x="310" y="1130" font-size="12">during the wait: write 5 GB to edge NVMe at 0.38 GB/s —</text>
+  <text x="310" y="1144" font-size="12"><tspan font-weight="bold">≈ 13 s</tspan>, no link traffic</text>
+  <line x1="720" y1="1133" x2="738" y2="1133" stroke="#1baf7a" stroke-width="2" marker-end="url(#arrAqua)"/>
+  <rect x="740" y="1116" width="420" height="34" rx="6" fill="#ffffff" stroke="#1baf7a"/>
+  <text x="750" y="1130" font-size="12">on return: read 5 GB back at 1.35 GB/s —</text>
+  <text x="750" y="1144" font-size="12"><tspan font-weight="bold">≈ 4 s</tspan> (vs 15 s to recompute)</text>
+  <text x="300" y="1178" fill="#52514e" font-size="11">Measured in E2: 4–5× lower mean TTFT than plain LRU in every edge cell, zero link bytes — provided the edge NVMe is large enough (1 TB assumed; swept 128 GB–1 TB).</text>
+
+  <!-- footnote -->
+  <text x="30" y="1240" fill="#52514e" font-size="11">Numbers: link, prefill curve, KV size and server DRAM path measured (E1, 2026-09-16/22); edge DRAM/NVMe rates measured on a laptop standing in for the edge; all capacities except the device's KV budget are assumptions.</text>
+  <text x="30" y="1256" fill="#52514e" font-size="11">"5 GB context" = the median AgentX request, 88,768 tokens × 57,344 bytes per token (Qwen2.5-7B, measured). Transfer times are for one transfer alone on the link; under load they queue.</text>
+  <text x="30" y="1272" fill="#52514e" font-size="11">Sources: docs/12-problem-statement.md, experiments/E2-tier-sweep/result.md, calibration/*.yaml.</text>
+</svg>

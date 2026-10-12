@@ -395,6 +395,43 @@ amortised stall-offload with oracle prefetch approaches LRU-leaf only in `coding
 the widest window (1.08×) and loses by 9–4,000× in the lab regimes. Local spill is
 the only policy that beats LRU-leaf at every window and regime.
 
+### 5b.8 Edge local storage as an axis (`fig10_sens_edge_nvme_v2.png`, `nvme_sensitivity_v2.csv`, `results/e2b/sweep_e2b-nvme{128,256,512}-j*_seed0.jsonl`)
+
+Every other cell in this document assumes 1 TB of NVMe behind the edge device. That
+number was a literal in the sweep driver, and the unique KV of the 40-session sample is
+1.08 TB, so at 40 sessions the whole working set fit locally and "offload never crosses
+the link" was the constant, not the regime (§5b.3's "beats in 55/60 cells at 40
+sessions"). Jobs 13984821–23 swept edge NVMe at 128 / 256 / 512 GB (seed 0, `edge_gpu`,
+A100 + Jetson AGX + RTX 3090, measured link + 1 Gb/s, five regimes, 40 + 120 sessions,
+`lru_drop` / `lru_demote` / `lru_demote_local`).
+
+Offload ÷ LRU-leaf mean TTFT, median over the five regimes, measured link:
+
+| sessions | device | 128 GB | 256 GB | 512 GB | 1 TB |
+|---|---|---|---|---|---|
+| 40 | A100 | 2,025× | 99× | 8.7× | 0.20× |
+| 40 | Jetson AGX | 1,625× | 131× | 5.9× | 0.30× |
+| 40 | RTX 3090 | 165× | 6.3× | 1.5× | 0.83× |
+| 120 | A100 | 69,055× | 28,900× | 10,150× | 2,015× |
+| 120 | Jetson AGX | 71,638× | 26,279× | 8,302× | 1,600× |
+| 120 | RTX 3090 | 8,765× | 3,068× | 1,601× | 319× |
+
+Bytes offload pushes across the link (TB per run, A100): 40 sessions 2.0 / 1.1 / 0.5 /
+0.0; 120 sessions 37.9 / 20.6 / 6.7 / 3.3. At 1 Gb/s and 40 sessions the same policy
+is 2.3× / 1.3× / 0.4× / 0.2× (A100), i.e. it only wins once most of the set fits locally.
+
+Local spill (`LRU-leaf+demote-local`) degrades gracefully instead: A100 0.29 → 0.20× at
+40 sessions and 0.60 → 0.20× at 120 as NVMe grows from 128 GB to 1 TB; RTX 3090 stays at
+0.80–0.85× at every size because its requests are capacity-bound before storage matters.
+
+**Reading.** The "offload is near-free at 40 sessions" condition in §5b.3 is an artefact
+of the assumed 1 TB: with a 128 GB edge drive, offload at 40 sessions loses by three
+orders of magnitude at the measured link, exactly as at 120 sessions with 1 TB. What
+decides whether the link is touched is *working set ÷ local storage*, not the session
+count as such. Candidate A's margin depends on the same quantity, but its worst case
+(128 GB, 120 sessions) is still 0.6× LRU-leaf, while offload's best case below 1 TB is
+1.5× (RTX 3090, 40 sessions, 512 GB). Seed 0 only; not a three-seed verdict.
+
 ## 6. What this means
 
 **Established (v1, robust to the cost-model bugs because they push the other way):**

@@ -25,6 +25,14 @@ was produced, job IDs).
 
 ## 0. The system in one paragraph
 
+![The scenario: hardware placement, software placement, and one session's timeline](figures/edgekv-scenario.svg)
+
+*Figure 0 — the scenario E2 tests. (A) where the agent, its KV cache and the big GPU sit
+and what each path costs; (B) which software decides what, and the five components
+EdgeKV adds; (C) one agent session over time and what each cache strategy does with its
+KV during a tool-call wait. Source: `docs/figures/edgekv-scenario.svg` (PNG alongside).*
+
+
 An LLM agent drives an autonomous laboratory. Each of its requests carries the whole
 conversation so far (median 88,768 tokens in the AgentX trace we replay); serving it
 needs that context's KV cache (57,344 bytes per token for Qwen2.5-7B, measured) in GPU
@@ -181,8 +189,10 @@ the link per run. The datacenter version never meets this because 27 GB/s local 
 is 1,800× faster. **Conditions:** (i) contention — at 40 sessions on an A100 (hit 93 %,
 little churn) offload is near-free at every link speed, **because the 40-session working
 set (1.08 TB unique KV) fits in the assumed 64 GB + 16 GB + 1 TB of edge storage and
-almost nothing crosses the link** (0.6 GB vs 3.1 TB at 120 sessions; with a smaller
-edge NVMe this condition moves, see the edge-NVMe axis below); (ii) burstiness — with the same
+almost nothing crosses the link** (0.6 GB vs 3.1 TB at 120 sessions). **Swept:** with a
+128 GB edge drive instead of 1 TB, offload at 40 sessions loses by 165–2,025× at the
+measured link and pushes 1–2.5 TB over it; what matters is working set ÷ local storage,
+not the session count (`fig10`, `result.md` §5b.8, seed 0); (ii) burstiness — with the same
 bytes spread over the longer `lab_slow` span, offload at 1 Gb/s *beats* LRU-leaf
 (0.5×) while at `coding` it loses (262×). That second condition is the request-rate
 confound F-3 warned about, now visible in a policy ranking — and bounded: with the
@@ -248,7 +258,7 @@ in this document.
 
 | component of EdgeKV | what it does | proxy tested, and evidence | status |
 |---|---|---|---|
-| **1. Edge storage tier manager** — the KV lives on the edge host by default: device → DRAM → NVMe with write-back; the host boundary is where it is *dropped*, not shipped | removes the write-back queue on the link entirely; local NVMe at 1.35 GB/s read is 90× faster than the measured link | **A. local spill** (`LRU-leaf+demote-local`): **beats LRU-leaf in all 120 three-seed edge cells**: mean TTFT 0.21× (0.18–0.88×), p95 6–9 s vs 31–65 s; zero link bytes; implied NVMe write utilisation 2–18 % of the span; ranking unchanged at ×3 / ×10 slower edge prefill `[fig9, candidates_summary_edge_gpu_v2.csv]`. **Caveat:** rests on an *assumed* 1 TB of edge NVMe; the edge-NVMe axis (§0, jobs 13984821–23) says how much | proxy implemented and swept; the component itself (capacity sizing, write-back, the sequential-vs-random NVMe question) is design work |
+| **1. Edge storage tier manager** — the KV lives on the edge host by default: device → DRAM → NVMe with write-back; the host boundary is where it is *dropped*, not shipped | removes the write-back queue on the link entirely; local NVMe at 1.35 GB/s read is 90× faster than the measured link | **A. local spill** (`LRU-leaf+demote-local`): **beats LRU-leaf in all 120 three-seed edge cells**: mean TTFT 0.21× (0.18–0.88×), p95 6–9 s vs 31–65 s; zero link bytes; implied NVMe write utilisation 2–18 % of the span; ranking unchanged at ×3 / ×10 slower edge prefill `[fig9, candidates_summary_edge_gpu_v2.csv]`. **Swept 128 GB – 1 TB:** still beats LRU-leaf at every size, 0.6× in the worst case (128 GB, 120 sessions) and 0.2× at 1 TB; the RTX 3090 stays at 0.8× because its requests are capacity-bound first `[fig10, result.md §5b.8]` | proxy implemented and swept; the component itself (capacity sizing, write-back, the sequential-vs-random NVMe question) is design work |
 | **2. Link transfer scheduler** — the edge↔server link is a *budgeted, shared* resource owned by one component, not a price inside each eviction decision | admits transfers against a bandwidth budget per direction; bounds staging; decides *when* a transfer is worth starting | **B. cost-aware placement** (`LRU-leaf+cost-aware`) is the per-decision version and is the *negative result* that motivates the component: identical to A in every default cell (never crosses the link: a 5.5 GB prefix fetches in 44 s at 1 Gb/s, prefills in 15 s); at ×10 slower prefill it starts to offload at ≥ 500 Mb/s and queues behind its own traffic (16 s vs 5 s for A) — a per-block rule under-prices the backlog it creates `[§3.1]`. §2.2–2.3: every offload mechanism, even with true stall lengths and JIT prefetch, oversubscribes the link because nothing owns it | not built; the simulator's FIFO `LinkQueue` is the resource, not the scheduler |
 | **3. Retention driven by protocol signals** — what to *keep* on the device through a stall, using the lab orchestrator's knowledge of the next step and its duration instead of recency | the 8–18 pt oracle headroom in §2.1 is the KV LRU throws away mid-stall; §2.1b shows LRU already frees ¾ of stalled KV, so the lever is *which* to keep. §2.3 says the same signal must drive *retention*, not offload: given the true stall lengths, offloading during stalls still loses | **C. stall-aware retention**: oracle only (Belady-leaf 0.66× LRU-leaf median, beats in 116/130 cells); no online policy yet `[fig2, fig6]` | characterised, not built; the one component that *is* a policy, and the one that needs an interface to the orchestrator (UniLabOS step plans; TraceLab tool-time distributions as the fallback predictor) |
 | **4. Footprint layer** for small devices — quantised KV, chunked or windowed contexts, smaller model | makes infeasible requests feasible before any of the above matters | **D.** int8 → RTX 3090 0 % infeasible; int4 → Jetson Orin 0 %; with local spill, Orin mean TTFT 19.8 → 0.43 s `[fig8, §2.4]` | sensitivity only; needs a measured quantised-KV geometry |

@@ -1,44 +1,44 @@
 policy,regime,link,legacy,v2,v2_unconstrained
-Belady-leaf (offline),coding,campus_wan_phoenix,,2.355313132892047,2.5383245945909994
+Belady-leaf (offline),coding,campus_wan_phoenix,,1.734333532201612,2.5383245945909994
 Belady-leaf (offline),coding,cloud_wan,,2.355313132892047,2.5383245945909994
 Belady-leaf (offline),coding,constrained_10m,,2.355313132892047,2.5383245945909994
-Belady-leaf (offline),coding,lan_1g,,2.355313132892047,2.5383245945909994
-Belady-leaf (offline),lab_fast,campus_wan_phoenix,,6.7312945227868255,6.833655645013559
+Belady-leaf (offline),coding,lan_1g,,1.734333532201612,2.5383245945909994
+Belady-leaf (offline),lab_fast,campus_wan_phoenix,,5.248014864534074,6.833655645013559
 Belady-leaf (offline),lab_fast,cloud_wan,,6.7312945227868255,6.833655645013559
 Belady-leaf (offline),lab_fast,constrained_10m,,6.7312945227868255,6.833655645013559
-Belady-leaf (offline),lab_fast,lan_1g,,6.7312945227868255,6.833655645013559
-Belady-leaf (offline),lab_mid,campus_wan_phoenix,,8.006784284970038,7.965858400264439
+Belady-leaf (offline),lab_fast,lan_1g,,5.248014864534074,6.833655645013559
+Belady-leaf (offline),lab_mid,campus_wan_phoenix,,7.59111323345422,7.965858400264439
 Belady-leaf (offline),lab_mid,cloud_wan,,8.006784284970038,7.965858400264439
 Belady-leaf (offline),lab_mid,constrained_10m,,8.006784284970038,7.965858400264439
-Belady-leaf (offline),lab_mid,lan_1g,,8.006784284970038,7.965858400264439
-Belady-leaf (offline),lab_mixed,campus_wan_phoenix,,3.8592421190224626,4.012136289785575
+Belady-leaf (offline),lab_mid,lan_1g,,7.59111323345422,7.965858400264439
+Belady-leaf (offline),lab_mixed,campus_wan_phoenix,,3.6418714742642933,4.012136289785575
 Belady-leaf (offline),lab_mixed,cloud_wan,,3.8592421190224626,4.012136289785575
 Belady-leaf (offline),lab_mixed,constrained_10m,,3.8592421190224626,4.012136289785575
-Belady-leaf (offline),lab_mixed,lan_1g,,3.8592421190224626,4.012136289785575
-Belady-leaf (offline),lab_slow,campus_wan_phoenix,,8.450204144903088,8.327561568851605
+Belady-leaf (offline),lab_mixed,lan_1g,,3.6418714742642933,4.012136289785575
+Belady-leaf (offline),lab_slow,campus_wan_phoenix,,8.380301607992632,8.327561568851605
 Belady-leaf (offline),lab_slow,cloud_wan,,8.450204144903088,8.327561568851605
 Belady-leaf (offline),lab_slow,constrained_10m,,8.450204144903088,8.327561568851605
-Belady-leaf (offline),lab_slow,lan_1g,,8.450204144903088,8.327561568851605
-LRU-leaf,coding,campus_wan_phoenix,,4.301752954787192,4.602772104550646
+Belady-leaf (offline),lab_slow,lan_1g,,8.380301607992632,8.327561568851605
+LRU-leaf,coding,campus_wan_phoenix,,3.1149390016842466,4.602772104550646
 LRU-leaf,coding,cloud_wan,,4.301752954787192,4.602772104550646
 LRU-leaf,coding,constrained_10m,,4.301752954787192,4.602772104550646
-LRU-leaf,coding,lan_1g,,4.301752954787192,4.602772104550646
-LRU-leaf,lab_fast,campus_wan_phoenix,,10.339600405952018,10.448914552100243
+LRU-leaf,coding,lan_1g,,3.1149390016842466,4.602772104550646
+LRU-leaf,lab_fast,campus_wan_phoenix,,8.628870079035872,10.448914552100243
 LRU-leaf,lab_fast,cloud_wan,,10.339600405952018,10.448914552100243
 LRU-leaf,lab_fast,constrained_10m,,10.339600405952018,10.448914552100243
-LRU-leaf,lab_fast,lan_1g,,10.339600405952018,10.448914552100243
-LRU-leaf,lab_mid,campus_wan_phoenix,,12.354785788030691,12.307920119353234
+LRU-leaf,lab_fast,lan_1g,,8.628870079035872,10.448914552100243
+LRU-leaf,lab_mid,campus_wan_phoenix,,12.077824951277677,12.307920119353234
 LRU-leaf,lab_mid,cloud_wan,,12.354785788030691,12.307920119353234
 LRU-leaf,lab_mid,constrained_10m,,12.354785788030691,12.307920119353234
-LRU-leaf,lab_mid,lan_1g,,12.354785788030691,12.307920119353234
-LRU-leaf,lab_mixed,campus_wan_phoenix,,6.505647452495559,6.7304247539457736
+LRU-leaf,lab_mid,lan_1g,,12.077824951277677,12.307920119353234
+LRU-leaf,lab_mixed,campus_wan_phoenix,,6.123388906631429,6.7304247539457736
 LRU-leaf,lab_mixed,cloud_wan,,6.505647452495559,6.7304247539457736
 LRU-leaf,lab_mixed,constrained_10m,,6.505647452495559,6.7304247539457736
-LRU-leaf,lab_mixed,lan_1g,,6.505647452495559,6.7304247539457736
-LRU-leaf,lab_slow,campus_wan_phoenix,,12.89659576834085,12.812156962567386
+LRU-leaf,lab_mixed,lan_1g,,6.123388906631429,6.7304247539457736
+LRU-leaf,lab_slow,campus_wan_phoenix,,12.838619630515861,12.812156962567386
 LRU-leaf,lab_slow,cloud_wan,,12.89659576834085,12.812156962567386
 LRU-leaf,lab_slow,constrained_10m,,12.89659576834085,12.812156962567386
-LRU-leaf,lab_slow,lan_1g,,12.89659576834085,12.812156962567386
+LRU-leaf,lab_slow,lan_1g,,12.838619630515861,12.812156962567386
 LRU-leaf+cost-aware,coding,campus_wan_phoenix,1.8805790166073553,0.9702409543399796,1.0483790377553914
 LRU-leaf+cost-aware,coding,cloud_wan,2.0513694273375447,0.9702409543399796,1.0483790377553914
 LRU-leaf+cost-aware,coding,constrained_10m,1.8805790166073553,0.9702409543399796,1.0483790377553914
@@ -59,66 +59,66 @@ LRU-leaf+cost-aware,lab_slow,campus_wan_phoenix,3.4756893921375953,2.49134169238
 LRU-leaf+cost-aware,lab_slow,cloud_wan,3.5183490651836604,2.491341692382896,2.485035495480773
 LRU-leaf+cost-aware,lab_slow,constrained_10m,3.4756893921375953,2.491341692382896,2.485035495480773
 LRU-leaf+cost-aware,lab_slow,lan_1g,3.4677701254850204,2.491341692382896,2.485035495480773
-LRU-leaf+demote,coding,campus_wan_phoenix,3.9006068561282876,45925.4451304866,2.114883609011072
+LRU-leaf+demote,coding,campus_wan_phoenix,3.9006068561282876,41873.817492990274,2.114883609011072
 LRU-leaf+demote,coding,cloud_wan,3.104661729035067,4983.4527915816825,1.2189092633514316
 LRU-leaf+demote,coding,constrained_10m,16.125611382310332,944931.0266363412,10.10880172565832
-LRU-leaf+demote,coding,lan_1g,2.1145926486473936,1128.9907240913085,1.1058814682182758
-LRU-leaf+demote,lab_fast,campus_wan_phoenix,4.458743312369229,44789.762997028236,3.6756803815677235
+LRU-leaf+demote,coding,lan_1g,2.1145926486473936,724.8800217932202,1.1058814682182758
+LRU-leaf+demote,lab_fast,campus_wan_phoenix,4.458743312369229,40677.673143626365,3.6756803815677235
 LRU-leaf+demote,lab_fast,cloud_wan,3.8225812963622308,3857.6265557321717,2.362924687872056
 LRU-leaf+demote,lab_fast,constrained_10m,14.229622309357826,979722.0170932623,14.881197022478858
-LRU-leaf+demote,lab_fast,lan_1g,3.031265009942096,717.9611651293009,2.212012255195978
-LRU-leaf+demote,lab_mid,campus_wan_phoenix,5.132494476352414,20779.310595131203,3.92019906240753
+LRU-leaf+demote,lab_fast,lan_1g,3.031265009942096,442.5168544209264,2.212012255195978
+LRU-leaf+demote,lab_mid,campus_wan_phoenix,5.132494476352414,18940.245178236102,3.92019906240753
 LRU-leaf+demote,lab_mid,cloud_wan,4.355528493491561,100.01562691869329,2.6123880873945446
 LRU-leaf+demote,lab_mid,constrained_10m,17.06599633954248,936744.927236876,15.128664336364812
-LRU-leaf+demote,lab_mid,lan_1g,3.3890674021938696,11.015685773591414,2.4607191369045482
-LRU-leaf+demote,lab_mixed,campus_wan_phoenix,6.618325842998237,13106.337506858743,3.3859216912732872
+LRU-leaf+demote,lab_mid,lan_1g,3.3890674021938696,9.835259423767532,2.4607191369045482
+LRU-leaf+demote,lab_mixed,campus_wan_phoenix,6.618325842998237,11785.410628598469,3.3859216912732872
 LRU-leaf+demote,lab_mixed,cloud_wan,5.2790442128503114,41.70186960196836,1.692509394214376
 LRU-leaf+demote,lab_mixed,constrained_10m,27.18849259580467,944458.0389038661,17.517803080580016
-LRU-leaf+demote,lab_mixed,lan_1g,3.6131236778717817,7.663608511870034,1.50720016031026
-LRU-leaf+demote,lab_slow,campus_wan_phoenix,5.233077550357901,91.25952784263761,4.036466841813886
+LRU-leaf+demote,lab_mixed,lan_1g,3.6131236778717817,7.639545896138282,1.50720016031026
+LRU-leaf+demote,lab_slow,campus_wan_phoenix,5.233077550357901,91.32328863928024,4.036466841813886
 LRU-leaf+demote,lab_slow,cloud_wan,4.415892295696375,14.335674046027906,2.7181644887153857
 LRU-leaf+demote,lab_slow,constrained_10m,17.784311419268565,384446.99846053217,15.316698144728443
-LRU-leaf+demote,lab_slow,lan_1g,3.3994028091109794,6.5140011318511,2.565802244342289
-LRU-leaf+demote-local,coding,campus_wan_phoenix,1.8805790166073553,0.9702409543399796,1.0483790377553914
+LRU-leaf+demote,lab_slow,lan_1g,3.3994028091109794,6.46945167875729,2.565802244342289
+LRU-leaf+demote-local,coding,campus_wan_phoenix,1.8805790166073553,0.7952497051303462,1.0483790377553914
 LRU-leaf+demote-local,coding,cloud_wan,1.8805790166073553,0.9702409543399796,1.0483790377553914
 LRU-leaf+demote-local,coding,constrained_10m,1.8805790166073553,0.9702409543399796,1.0483790377553914
-LRU-leaf+demote-local,coding,lan_1g,1.8805790166073553,0.9702409543399796,1.0483790377553914
-LRU-leaf+demote-local,lab_fast,campus_wan_phoenix,2.870628584674742,2.1065945299269453,2.132416385662062
+LRU-leaf+demote-local,coding,lan_1g,1.8805790166073553,0.7952497051303462,1.0483790377553914
+LRU-leaf+demote-local,lab_fast,campus_wan_phoenix,2.870628584674742,1.7430426849054708,2.132416385662062
 LRU-leaf+demote-local,lab_fast,cloud_wan,2.870628584674742,2.1065945299269453,2.132416385662062
 LRU-leaf+demote-local,lab_fast,constrained_10m,2.870628584674742,2.1065945299269453,2.132416385662062
-LRU-leaf+demote-local,lab_fast,lan_1g,2.870628584674742,2.1065945299269453,2.132416385662062
-LRU-leaf+demote-local,lab_mid,campus_wan_phoenix,3.70217562181109,2.375684009172168,2.378976860266459
+LRU-leaf+demote-local,lab_fast,lan_1g,2.870628584674742,1.7430426849054708,2.132416385662062
+LRU-leaf+demote-local,lab_mid,campus_wan_phoenix,3.70217562181109,2.2997831949023024,2.378976860266459
 LRU-leaf+demote-local,lab_mid,cloud_wan,3.70217562181109,2.375684009172168,2.378976860266459
 LRU-leaf+demote-local,lab_mid,constrained_10m,3.70217562181109,2.375684009172168,2.378976860266459
-LRU-leaf+demote-local,lab_mid,lan_1g,3.70217562181109,2.375684009172168,2.378976860266459
-LRU-leaf+demote-local,lab_mixed,campus_wan_phoenix,3.2336881874501793,1.3851765642008613,1.4048767650859473
+LRU-leaf+demote-local,lab_mid,lan_1g,3.70217562181109,2.2997831949023024,2.378976860266459
+LRU-leaf+demote-local,lab_mixed,campus_wan_phoenix,3.2336881874501793,1.3144209146300228,1.4048767650859473
 LRU-leaf+demote-local,lab_mixed,cloud_wan,3.2336881874501793,1.3851765642008613,1.4048767650859473
 LRU-leaf+demote-local,lab_mixed,constrained_10m,3.2336881874501793,1.3851765642008613,1.4048767650859473
-LRU-leaf+demote-local,lab_mixed,lan_1g,3.2336881874501793,1.3851765642008613,1.4048767650859473
-LRU-leaf+demote-local,lab_slow,campus_wan_phoenix,3.4756893921375953,2.491341692382896,2.485035495480773
+LRU-leaf+demote-local,lab_mixed,lan_1g,3.2336881874501793,1.3144209146300228,1.4048767650859473
+LRU-leaf+demote-local,lab_slow,campus_wan_phoenix,3.4756893921375953,2.4777392337754707,2.485035495480773
 LRU-leaf+demote-local,lab_slow,cloud_wan,3.4756893921375953,2.491341692382896,2.485035495480773
 LRU-leaf+demote-local,lab_slow,constrained_10m,3.4756893921375953,2.491341692382896,2.485035495480773
-LRU-leaf+demote-local,lab_slow,lan_1g,3.4756893921375953,2.491341692382896,2.485035495480773
-stall-offload(300s),coding,campus_wan_phoenix,,484.4083940590669,8.539728458065639
+LRU-leaf+demote-local,lab_slow,lan_1g,3.4756893921375953,2.4777392337754707,2.485035495480773
+stall-offload(300s),coding,campus_wan_phoenix,,379.5331782393411,8.539728458065639
 stall-offload(300s),coding,cloud_wan,,27.721432653767703,4.990394829489881
 stall-offload(300s),coding,constrained_10m,,13134.283026001076,35.52064863635493
-stall-offload(300s),coding,lan_1g,,5.62828840239263,4.67861283123134
-stall-offload(300s),lab_fast,campus_wan_phoenix,,596.717273698062,16.81176647244319
+stall-offload(300s),coding,lan_1g,,4.003980595950445,4.67861283123134
+stall-offload(300s),lab_fast,campus_wan_phoenix,,508.6042530869875,16.81176647244319
 stall-offload(300s),lab_fast,cloud_wan,,35.58580028483503,11.099847379368502
 stall-offload(300s),lab_fast,constrained_10m,,15586.719306039764,60.23146870922254
-stall-offload(300s),lab_fast,lan_1g,,10.781642279846023,10.598175251604586
-stall-offload(300s),lab_mid,campus_wan_phoenix,,351742.91288602276,102.87123223755204
+stall-offload(300s),lab_fast,lan_1g,,8.967833407541107,10.598175251604586
+stall-offload(300s),lab_mid,campus_wan_phoenix,,340220.8603799214,102.87123223755204
 stall-offload(300s),lab_mid,cloud_wan,,39054.656824977304,23.743643868656886
 stall-offload(300s),lab_mid,constrained_10m,,4709023.2639622465,704.3674366895798
-stall-offload(300s),lab_mid,lan_1g,,8809.369487688598,16.793912435377475
-stall-offload(300s),lab_mixed,campus_wan_phoenix,,77881.10276417881,55.07614417639902
+stall-offload(300s),lab_mid,lan_1g,,7263.544078021898,16.793912435377475
+stall-offload(300s),lab_mixed,campus_wan_phoenix,,77498.70551251518,55.07614417639902
 stall-offload(300s),lab_mixed,cloud_wan,,4503.856658900838,12.691059979955563
 stall-offload(300s),lab_mixed,constrained_10m,,1389918.0409944898,377.2723892243639
-stall-offload(300s),lab_mixed,lan_1g,,334.5279948199828,8.968129654026608
-stall-offload(300s),lab_slow,campus_wan_phoenix,,389638.1694846554,169.61811973109332
+stall-offload(300s),lab_mixed,lan_1g,,253.56765877129456,8.968129654026608
+stall-offload(300s),lab_slow,campus_wan_phoenix,,389896.7291846122,169.61811973109332
 stall-offload(300s),lab_slow,cloud_wan,,2168.3261750540264,35.287561306637755
 stall-offload(300s),lab_slow,constrained_10m,,11616353.553344177,1190.742243208384
-stall-offload(300s),lab_slow,lan_1g,,23.83314675695792,23.489820571799036
+stall-offload(300s),lab_slow,lan_1g,,23.919970753273095,23.489820571799036
 stall-offload(60s),coding,campus_wan_phoenix,,9534.012021443237,
 stall-offload(60s),coding,cloud_wan,,1000.1221793684612,
 stall-offload(60s),coding,constrained_10m,,132409.45087276204,
@@ -159,23 +159,23 @@ stall-offload(amortised×2),lab_slow,campus_wan_phoenix,,54216.52077120767,
 stall-offload(amortised×2),lab_slow,cloud_wan,,1140.2717814208556,
 stall-offload(amortised×2),lab_slow,constrained_10m,,17284.994361211728,
 stall-offload(amortised×2),lab_slow,lan_1g,,24.30936407997731,
-"stall-offload(amortised×2,JIT-prefetch)",coding,campus_wan_phoenix,,15.183924542363785,
+"stall-offload(amortised×2,JIT-prefetch)",coding,campus_wan_phoenix,,6.1642221603073155,
 "stall-offload(amortised×2,JIT-prefetch)",coding,cloud_wan,,13.092320310595882,
 "stall-offload(amortised×2,JIT-prefetch)",coding,constrained_10m,,17.44442065984372,
-"stall-offload(amortised×2,JIT-prefetch)",coding,lan_1g,,15.95950696726836,
-"stall-offload(amortised×2,JIT-prefetch)",lab_fast,campus_wan_phoenix,,19.0629349667656,
+"stall-offload(amortised×2,JIT-prefetch)",coding,lan_1g,,6.178480484459727,
+"stall-offload(amortised×2,JIT-prefetch)",lab_fast,campus_wan_phoenix,,11.274132790234082,
 "stall-offload(amortised×2,JIT-prefetch)",lab_fast,cloud_wan,,34.125379241249924,
 "stall-offload(amortised×2,JIT-prefetch)",lab_fast,constrained_10m,,22.27467749703432,
-"stall-offload(amortised×2,JIT-prefetch)",lab_fast,lan_1g,,105.3972559883254,
-"stall-offload(amortised×2,JIT-prefetch)",lab_mid,campus_wan_phoenix,,566.2819896412013,
+"stall-offload(amortised×2,JIT-prefetch)",lab_fast,lan_1g,,41.996109573562876,
+"stall-offload(amortised×2,JIT-prefetch)",lab_mid,campus_wan_phoenix,,394.40261631789076,
 "stall-offload(amortised×2,JIT-prefetch)",lab_mid,cloud_wan,,7081.9863354543195,
 "stall-offload(amortised×2,JIT-prefetch)",lab_mid,constrained_10m,,14.074381221666114,
-"stall-offload(amortised×2,JIT-prefetch)",lab_mid,lan_1g,,12471.581601846203,
-"stall-offload(amortised×2,JIT-prefetch)",lab_mixed,campus_wan_phoenix,,1201.7368340071291,
+"stall-offload(amortised×2,JIT-prefetch)",lab_mid,lan_1g,,9980.020430896053,
+"stall-offload(amortised×2,JIT-prefetch)",lab_mixed,campus_wan_phoenix,,836.2142350628695,
 "stall-offload(amortised×2,JIT-prefetch)",lab_mixed,cloud_wan,,1460.7789700977885,
 "stall-offload(amortised×2,JIT-prefetch)",lab_mixed,constrained_10m,,212.61573254958185,
-"stall-offload(amortised×2,JIT-prefetch)",lab_mixed,lan_1g,,1004.7447712724514,
-"stall-offload(amortised×2,JIT-prefetch)",lab_slow,campus_wan_phoenix,,54190.202506707275,
+"stall-offload(amortised×2,JIT-prefetch)",lab_mixed,lan_1g,,661.1886352393332,
+"stall-offload(amortised×2,JIT-prefetch)",lab_slow,campus_wan_phoenix,,60792.969869251276,
 "stall-offload(amortised×2,JIT-prefetch)",lab_slow,cloud_wan,,1121.5997198364182,
 "stall-offload(amortised×2,JIT-prefetch)",lab_slow,constrained_10m,,17280.83554141616,
-"stall-offload(amortised×2,JIT-prefetch)",lab_slow,lan_1g,,12.042683860488609,
+"stall-offload(amortised×2,JIT-prefetch)",lab_slow,lan_1g,,11.933513896150643,
