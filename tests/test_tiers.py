@@ -39,7 +39,54 @@ def test_cross_host_move_charges_link():
 def test_link_transfer_includes_rtt():
     link = Link(bandwidth_bps=1e8, rtt_s=0.03)
     assert link.transfer_time(0) == pytest.approx(0.03)
-    assert link.transfer_time(1e8) == pytest.approx(1.03)
+    # 1e8 bits/s carries 1.25e7 BYTES per second
+    assert link.transfer_time(1.25e7) == pytest.approx(1.03)
+
+
+def test_link_bandwidth_is_bits_and_payload_is_bytes():
+    """The 2026-09-30 grid divided bytes by bits/s and priced every link transfer 8x
+    too cheap. This pins the units: 1e8 bytes over 1e8 bit/s is 8 s, not 1 s."""
+    link = Link(bandwidth_bps=1e8, rtt_s=0.0)
+    assert link.transfer_time(1e8) == pytest.approx(8.0)
+    legacy = Link(bandwidth_bps=1e8, rtt_s=0.0, legacy_units=True)
+    assert legacy.transfer_time(1e8) == pytest.approx(1.0)
+
+
+def test_link_directions_use_their_own_bandwidth():
+    link = Link(bandwidth_bps=1e8, rtt_s=0.0, bandwidth_up_bps=2e8)
+    assert link.transfer_time(1e8, "down") == pytest.approx(8.0)
+    assert link.transfer_time(1e8, "up") == pytest.approx(4.0)
+    # no up figure -> symmetric
+    assert Link(bandwidth_bps=1e8, rtt_s=0.0).transfer_time(1e8, "up") == pytest.approx(8.0)
+
+
+def test_fifo_link_serialises_transfers():
+    """Two 8-second transfers issued at t=0 on a shared link finish at 8 and 16, not
+    both at 8. The queue, not the per-transfer price, is what makes an oversubscribed
+    link hurt."""
+    s = _stack()
+    s.link_model = "fifo"
+    s.__post_init__()
+    dt1, end1 = s.move(1e8, "edge_hbm", "server_hbm", 0.0)
+    dt2, end2 = s.move(1e8, "edge_hbm", "server_hbm", 0.0)
+    local = s.local_move_time(1e8, "edge_hbm", "server_hbm")
+    assert end1 == pytest.approx(8.0 + 0.03 + local)
+    assert end2 == pytest.approx(16.0 + 0.03 + local)
+    assert s.link_backlog("up", 0.0) == pytest.approx(16.0)
+    # the other direction is idle
+    assert s.link_backlog("down", 0.0) == 0.0
+    # a transfer may not start before its data is available
+    _dt3, end3 = s.move(1e8, "server_hbm", "edge_hbm", 0.0, not_before=100.0)
+    assert end3 == pytest.approx(108.0 + 0.03 + local)
+
+
+def test_unconstrained_link_prices_each_transfer_alone():
+    s = _stack()
+    s.link_model = "unconstrained"
+    s.__post_init__()
+    dt1, _ = s.move(1e8, "edge_hbm", "server_hbm", 0.0)
+    dt2, _ = s.move(1e8, "edge_hbm", "server_hbm", 0.0)
+    assert dt1 == pytest.approx(dt2) == pytest.approx(s.move_time(1e8, "edge_hbm", "server_hbm"))
 
 
 def test_missing_link_is_an_error_not_a_free_move():

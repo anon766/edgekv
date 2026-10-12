@@ -43,10 +43,15 @@ import collections
 
 
 class Node:
-    __slots__ = ("bid", "parent", "kids", "last", "hits", "sess", "depth", "ins", "tier")
+    __slots__ = ("bid", "parent", "kids", "last", "hits", "sess", "depth", "ins", "tier",
+                 "avail")
 
     def __init__(self, bid, parent, depth, t, tier):
         self.bid = bid
+        # When the block's bytes finished ARRIVING in `tier`. A block demoted across a
+        # busy link is "resident" on the server from the moment it is queued, but it
+        # cannot be fetched back before it has actually got there.
+        self.avail = t
         self.parent = parent
         # Resident children, by block id. Stored explicitly rather than as a count
         # because leaf-ness is now per-tier and needs each child's tier -- see the
@@ -74,12 +79,24 @@ class TieredCache:
     """
 
     def __init__(self, stack, policy, tok_per_block: int, kv_bytes_per_token: int,
-                 max_cascade: int = 64):
+                 max_cascade: int = 64, legacy_moves: bool = False):
         self.stack = stack
         self.policy = policy
         self.tpb = tok_per_block
         self.block_bytes = tok_per_block * kv_bytes_per_token
         self.max_cascade = max_cascade
+        # legacy_moves=True reproduces the 2026-09-30 engine: demotion time discarded,
+        # one RTT per promoted block, no queue. Regression guard only.
+        self.legacy_moves = legacy_moves
+        # Completion time of the last link-crossing demotion triggered since the engine
+        # last reset it. The engine charges max(0, this - t) to the request that forced
+        # the eviction: freed space is not usable until the write-back has left.
+        self.evict_complete_t = 0.0
+        self.demote_seconds = 0.0
+        self.link_demote_seconds = 0.0
+        # The most recent chain each session inserted. Lets a stall-aware policy find
+        # a session's blocks in O(chain) instead of scanning every resident node.
+        self.last_chain: dict = {}
 
         # Replay step index, set by the engine each request. Wall-clock `t` is what
         # policies see in their hooks, but an OFFLINE oracle needs position in the
@@ -152,41 +169,90 @@ class TieredCache:
         self.policy.on_touch(self, b, t)
 
     # --- movement -------------------------------------------------------
-    def _account_move(self, src: str, dst: str, nbytes: float) -> float:
-        dt = self.stack.move_time(nbytes, src, dst)
+    def _account_move(self, src: str, dst: str, nbytes: float, t: float,
+                      not_before: float = 0.0) -> tuple[float, float]:
+        """Charge a move of `nbytes` issued at `t`. Returns (latency, completion)."""
+        if self.legacy_moves:
+            dt = self.stack.move_time(nbytes, src, dst)
+            end = t + dt
+        else:
+            dt, end = self.stack.move(nbytes, src, dst, t, not_before)
         self.bytes_moved[(src, dst)] += nbytes
         self.move_seconds += dt
         if self.stack.crosses_link(src, dst):
             self.link_bytes += nbytes
-        return dt
+        return dt, end
 
     def promote(self, b, dst: str, t: float) -> float:
-        """Move a block to a faster tier so it can be used. Returns seconds."""
+        """Move ONE block to a faster tier so it can be used. Returns seconds.
+
+        Legacy path: one RTT per block, make_room after each. Prefer promote_many()."""
         nd = self.node[b]
         if nd.tier == dst:
             return 0.0
         src = nd.tier
-        dt = self._account_move(src, dst, self.block_bytes)
+        dt, end = self._account_move(src, dst, self.block_bytes, t, nd.avail)
         self.bytes_in[src] -= self.block_bytes
         self.bytes_in[dst] += self.block_bytes
         nd.tier = dst
+        nd.avail = end
         self.promotions += 1
         self._notify_tier_change(nd, src, dst)
         self._make_room(dst, t)
         return dt
 
+    def promote_many(self, blocks, dst: str, t: float) -> tuple[float, float]:
+        """Bring a set of resident blocks into `dst` as ONE pipelined transfer per
+        source tier: RTT once, bytes serialised on the link queue, and no fetch starts
+        before the data has finished arriving at its source tier.
+
+        Returns (latency, queue_wait): total seconds the request waits, and how much
+        of that was waiting for the link/data rather than moving bytes.
+        """
+        by_src: dict[str, list] = {}
+        for b in blocks:
+            nd = self.node.get(b)
+            if nd is not None and nd.tier != dst:
+                by_src.setdefault(nd.tier, []).append(nd)
+        total, wait = 0.0, 0.0
+        for src, nds in by_src.items():
+            nbytes = len(nds) * self.block_bytes
+            not_before = max(nd.avail for nd in nds)
+            unloaded = self.stack.move_time(nbytes, src, dst)
+            dt, end = self._account_move(src, dst, nbytes, t, not_before)
+            total += dt
+            wait += max(0.0, dt - unloaded)
+            for nd in nds:
+                self.bytes_in[src] -= self.block_bytes
+                self.bytes_in[dst] += self.block_bytes
+                nd.tier = dst
+                nd.avail = end
+                self.promotions += 1
+                self._notify_tier_change(nd, src, dst)
+        if by_src:
+            self._make_room(dst, t)
+        return total, wait
+
     def demote(self, b, dst: str, t: float) -> float:
+        """Move a block down. Returns its COMPLETION time (wall-clock), not a duration:
+        a link-crossing demotion may queue behind earlier traffic."""
         nd = self.node[b]
         src = nd.tier
         if self.tier_names.index(dst) <= self.tier_names.index(src):
             raise ValueError(f"demote must move down: {src} -> {dst}")
-        dt = self._account_move(src, dst, self.block_bytes)
+        dt, end = self._account_move(src, dst, self.block_bytes, t, nd.avail)
         self.bytes_in[src] -= self.block_bytes
         self.bytes_in[dst] += self.block_bytes
         nd.tier = dst
+        nd.avail = end
         self.demotions += 1
+        self.demote_seconds += dt
+        if self.stack.crosses_link(src, dst):
+            self.link_demote_seconds += dt
+            if end > self.evict_complete_t:
+                self.evict_complete_t = end
         self._notify_tier_change(nd, src, dst)
-        return dt
+        return end
 
     def _notify_tier_change(self, nd, src: str, dst: str) -> None:
         """A tier change can make the parent a leaf (child left the parent's tier) or
@@ -237,7 +303,12 @@ class TieredCache:
         evictions in 5.16M on the bridge test. Small, but the bridge has to be exact
         or it is not a bridge.
         """
-        for _ in range(self.max_cascade):
+        # Bound the loop by how far over capacity the tier is, plus a cascade
+        # allowance. With a fixed 64, a bulk promotion of 1,500 blocks into a full
+        # tier could never be drained, and every later insert was reported `blocked`.
+        over = self.bytes_in[tier] + need - self.cap[tier]
+        budget = self.max_cascade + (int(over / self.block_bytes) + 1 if over > 0 else 0)
+        for _ in range(budget):
             if self.bytes_in[tier] + need <= self.cap[tier]:
                 return True
             victim = self.policy.select_victim(self, tier, t)
@@ -262,6 +333,7 @@ class TieredCache:
 
     def insert(self, chain, start: int, t: float, sess) -> None:
         """Admit chain[start:] into the fastest tier, pinning the whole chain."""
+        self.last_chain[sess] = chain
         self.pinned = set(chain)
         try:
             for i in range(start, len(chain)):
@@ -286,3 +358,12 @@ class TieredCache:
         for nd in self.node.values():
             c[nd.tier] += 1
         return c
+
+    def chain_blocks_in(self, chain, tier: str) -> int:
+        """How many of `chain`'s blocks are resident in `tier`. O(len(chain))."""
+        n = 0
+        for b in chain:
+            nd = self.node.get(b)
+            if nd is not None and nd.tier == tier:
+                n += 1
+        return n

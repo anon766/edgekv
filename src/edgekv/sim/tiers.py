@@ -50,9 +50,20 @@ class Tier:
 class Link:
     """The edge<->server link. A first-class costed resource, not a free pipe.
 
+    UNITS. `bandwidth_bps` and `bandwidth_up_bps` are BITS per second, as iperf3 and
+    calibration/link_profiles.yaml report them. `transfer_time()` takes BYTES. The
+    E2 grid committed on 2026-09-30 divided bytes by bits/s, making every link
+    transfer 8x too cheap; `legacy_units=True` reproduces that arithmetic so the old
+    rows can be regenerated exactly, and nothing else should ever set it.
+
+    DIRECTION. A KV fetch (server -> edge, "down") and a KV offload (edge -> server,
+    "up") run on different bandwidths on the measured links (74.7 vs 121.2 Mb/s on
+    Phoenix). `bandwidth_up_bps` falls back to `bandwidth_bps` when a profile has
+    only one figure.
+
     `availability` and `outage_mean_s` exist because no system in
     docs/02-sota-matrix.md handles link loss, which makes it a cheap place to find
-    a real difference.
+    a real difference. They are loaded but not yet modelled.
     """
     bandwidth_bps: float
     rtt_s: float
@@ -60,9 +71,58 @@ class Link:
     outage_mean_s: float | None = None
     measured: bool = False
     name: str = "unnamed"
+    bandwidth_up_bps: float | None = None
+    legacy_units: bool = False
 
-    def transfer_time(self, nbytes: float) -> float:
-        return self.rtt_s + nbytes / self.bandwidth_bps
+    def bw_bytes_per_s(self, direction: str = "down") -> float:
+        bits = self.bandwidth_bps if direction == "down" else (
+            self.bandwidth_up_bps or self.bandwidth_bps)
+        if self.legacy_units:
+            return bits          # the 2026-09-30 arithmetic: bits/s read as bytes/s
+        return bits / 8.0
+
+    def serialisation_time(self, nbytes: float, direction: str = "down") -> float:
+        """Time the link is BUSY carrying nbytes, excluding RTT."""
+        return nbytes / self.bw_bytes_per_s(direction)
+
+    def transfer_time(self, nbytes: float, direction: str = "down") -> float:
+        """Unloaded latency of one transfer: one RTT plus serialisation."""
+        return self.rtt_s + self.serialisation_time(nbytes, direction)
+
+
+class LinkQueue:
+    """The link as a SHARED resource: one FIFO per direction.
+
+    Without this, every transfer is priced as if it had the link to itself. The
+    committed E2 grid shipped 6.7-11 TB per run across a 75 Mb/s link whose capacity
+    over the ~52 h simulated span is ~1.7 TB -- physically impossible, and invisible
+    because nothing tracked when the link was busy. A transfer issued at `t` now
+    starts at max(t, when the link frees up, when the data is available) and holds
+    the link for its serialisation time. RTT is paid once per transfer, not per block.
+    """
+
+    def __init__(self, link: Link):
+        self.link = link
+        self.free_at = {"up": 0.0, "down": 0.0}
+        self.busy_s = {"up": 0.0, "down": 0.0}
+        self.bytes = {"up": 0.0, "down": 0.0}
+        self.max_backlog_s = {"up": 0.0, "down": 0.0}
+
+    def backlog(self, direction: str, t: float) -> float:
+        return max(0.0, self.free_at[direction] - t)
+
+    def reserve(self, nbytes: float, direction: str, t: float,
+                not_before: float = 0.0) -> tuple[float, float]:
+        """Queue a transfer. Returns (start, end) in wall-clock seconds, where `end`
+        includes one RTT. Advances the per-direction free time."""
+        start = max(t, not_before, self.free_at[direction])
+        ser = self.link.serialisation_time(nbytes, direction)
+        self.free_at[direction] = start + ser
+        self.busy_s[direction] += ser
+        self.bytes[direction] += nbytes
+        self.max_backlog_s[direction] = max(self.max_backlog_s[direction],
+                                            self.free_at[direction] - t)
+        return start, start + ser + self.link.rtt_s
 
 
 @dataclass
@@ -83,10 +143,17 @@ class TierStack:
     # Tiers whose constants came from literature_defaults rather than measurement.
     # Non-empty => every figure from this stack is UNCALIBRATED.
     uncalibrated_tiers: list[str] = field(default_factory=list)
+    # "fifo": the link is a shared per-direction queue (LinkQueue). "unconstrained":
+    # every transfer is priced in isolation, as the 2026-09-30 grid did.
+    link_model: str = "fifo"
     _by_name: dict[str, int] = field(default_factory=dict, init=False, repr=False)
+    queue: LinkQueue | None = field(default=None, init=False, repr=False)
 
     def __post_init__(self) -> None:
         self._by_name = {t.name: i for i, t in enumerate(self.tiers)}
+        if self.link_model not in ("fifo", "unconstrained"):
+            raise ValueError(f"link_model must be fifo|unconstrained, got {self.link_model!r}")
+        self.queue = LinkQueue(self.link) if self.link is not None else None
 
     def index(self, tier_name: str) -> int:
         return self._by_name[tier_name]
@@ -94,8 +161,23 @@ class TierStack:
     def crosses_link(self, src: str, dst: str) -> bool:
         return self.tiers[self.index(src)].side != self.tiers[self.index(dst)].side
 
+    def direction(self, src: str, dst: str) -> str:
+        """"up" = edge -> server (an offload), "down" = server -> edge (a fetch)."""
+        return "up" if self.tiers[self.index(dst)].side == "server" else "down"
+
+    def local_move_time(self, nbytes: float, src: str, dst: str) -> float:
+        """The host-side part of a move: source read + destination write, or the
+        measured end-to-end path rate when one exists. No link."""
+        s, d = self.tiers[self.index(src)], self.tiers[self.index(dst)]
+        pb = self.path_bw.get((src, dst)) or self.path_bw.get((dst, src))
+        if pb is not None:
+            return max(s.latency_s, d.latency_s) + nbytes / pb
+        return s.read_time(nbytes) + d.write_time(nbytes)
+
     def move_time(self, nbytes: float, src: str, dst: str) -> float:
-        """Wall-clock cost of relocating `nbytes` from tier `src` to tier `dst`.
+        """UNLOADED wall-clock cost of relocating `nbytes` from tier `src` to `dst`:
+        what the transfer would cost if the link were idle. Stateless -- policies use
+        it to estimate; the engine uses `move()` to actually charge.
 
         Charges the source read, the destination write, and the link crossing if the
         move changes host. This is THE function the hypothesis turns on: make it
@@ -117,8 +199,34 @@ class TierStack:
         if s.side != d.side:
             if self.link is None:
                 raise ValueError(f"{src}->{dst} crosses hosts but stack has no link")
-            t += self.link.transfer_time(nbytes)
+            t += self.link.transfer_time(nbytes, self.direction(src, dst))
         return t
+
+    def move(self, nbytes: float, src: str, dst: str, t: float,
+             not_before: float = 0.0) -> tuple[float, float]:
+        """Actually perform a move at wall-clock `t`. Returns (latency, completion).
+
+        `latency` is what the mover waits (completion - t); `completion` is when the
+        bytes are usable at `dst`. Under `link_model="fifo"` a cross-host move waits
+        for the link to free up and for `not_before` (e.g. the moment the data finished
+        arriving at `src` from an earlier move). Under "unconstrained" it is just
+        `move_time()` -- the old arithmetic.
+        """
+        if not self.crosses_link(src, dst) or self.link_model == "unconstrained":
+            dt = self.move_time(nbytes, src, dst)
+            return dt, t + dt
+        if self.link is None:
+            raise ValueError(f"{src}->{dst} crosses hosts but stack has no link")
+        local = self.local_move_time(nbytes, src, dst)
+        _start, end = self.queue.reserve(nbytes, self.direction(src, dst), t, not_before)
+        end += local
+        return end - t, end
+
+    def link_backlog(self, direction: str, t: float) -> float:
+        """Seconds of already-queued traffic ahead of a transfer issued now."""
+        if self.queue is None or self.link_model != "fifo":
+            return 0.0
+        return self.queue.backlog(direction, t)
 
     @property
     def is_calibrated(self) -> bool:
