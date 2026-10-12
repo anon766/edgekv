@@ -32,6 +32,14 @@ points of hit rate (E1), replaying 4,751–17,622 real agent requests per run wi
 tool-call gaps rescaled to lab timescales (F-3). Policies see the same events through
 one interface.
 
+**What is measured and what is assumed.** Measured: the link (over the VPN), KV bytes per
+token, the prefill curve and HBM↔DRAM path (all on a PACE L40S), and edge DRAM/NVMe
+bandwidth (on a laptop standing in for the edge). Assumed: every tier *capacity* other
+than the device's KV budget — edge DRAM 16 GB, edge NVMe 1 TB, server HBM 64 GB, DRAM
+512 GB, NVMe 4 TB — which were literals in the sweep driver until 2026-10-12, when edge
+NVMe became a sweep axis (§2.2, §3). No Jetson or RTX 3090 has been measured; those
+names denote KV budgets only.
+
 ## 1. Baseline performance
 
 **Setting.** Plain LRU-leaf (what vLLM / SGLang / LMCache ship: evict the least recently
@@ -160,7 +168,10 @@ eviction queues behind the write-backs before it. **Why:** a 121 Mb/s upstream c
 15 MB/s; one evicted 64-token block is 3.67 MB; the policy evicts ~0.9 M blocks across
 the link per run. The datacenter version never meets this because 27 GB/s local DRAM
 is 1,800× faster. **Conditions:** (i) contention — at 40 sessions on an A100 (hit 93 %,
-little churn) offload is near-free at every link speed; (ii) burstiness — with the same
+little churn) offload is near-free at every link speed, **because the 40-session working
+set (1.08 TB unique KV) fits in the assumed 64 GB + 16 GB + 1 TB of edge storage and
+almost nothing crosses the link** (0.6 GB vs 3.1 TB at 120 sessions; with a smaller
+edge NVMe this condition moves, see the edge-NVMe axis below); (ii) burstiness — with the same
 bytes spread over the longer `lab_slow` span, offload at 1 Gb/s *beats* LRU-leaf
 (0.5×) while at `coding` it loses (262×). That second condition is the request-rate
 confound F-3 warned about, now visible in a policy ranking — and bounded: with the
@@ -291,7 +302,10 @@ shares at fp16.
 
 **Model-derived, magnitude depends on stated modelling choices:** the *size* of the
 §2.2/2.3 losses (eviction waits for write-back; a 2 h arrival burst; local tier moves
-assumed asynchronous; no GPU queueing or decode). The ablation in §2.2 bounds it:
+assumed asynchronous; no GPU queueing or decode); **everything that depends on the
+assumed 1 TB of edge NVMe** — the 40-session "offload is near-free" condition in §2.2
+and candidate A's margin both rest on the working set (1.08 TB unique KV at 40
+sessions) fitting locally, see §2.2 and §3. The ablation in §2.2 bounds it:
 without the queue, offload *wins* at ≥ 75 Mb/s. The KV-scale and prefill-slowdown
 results are sensitivities on uncalibrated factors.
 

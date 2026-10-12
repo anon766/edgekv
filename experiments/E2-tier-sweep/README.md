@@ -105,8 +105,13 @@ decode: TTFT is a **lower bound** on real latency, and the quantity H1 is about.
 
 **Tiers** are sized in bytes (not blocks, because KV bytes per token differ 2.3×
 between comparable 7–8B models). The *fast* tier's capacity is the sweep axis
-"device"; the others are fixed: edge DRAM 16 GB (in `edge_cpu` it *is* the device), edge
-NVMe 1 TB, server HBM 64 GB, server DRAM 512 GB, server NVMe 4 TB.
+"device". The others are **assumptions, not measurements**: edge DRAM 16 GB (in
+`edge_cpu` it *is* the device), edge NVMe 1 TB, server HBM 64 GB, server DRAM 512 GB,
+server NVMe 4 TB, all literals in `tier_sweep.one_cell()`. The 1 TB edge NVMe turned out
+to be load-bearing (the 40-session working set is 1.08 TB of unique KV, so at 40
+sessions everything fits locally and offload never crosses the link); it became a sweep
+axis, `--edge-nvme-bytes`, on 2026-10-12 (§5.2). The server tiers are also an idealised,
+otherwise-idle spill target with no other tenants.
 
 **Cost model** (`src/edgekv/sim/cost.py`, `tiers.py`). Every constant comes from a
 `calibration/*.yaml`; a literal number in the code is a bug by rule. Prefill time is a
@@ -213,10 +218,17 @@ direction):
 | `cloud_wan` | 500 / 500 | 30 ms | no (v2 only) |
 | `lan_1g` | 1,000 / 1,000 | 1 ms | no (v2 only) |
 
-**Calibration files**: `calibration/pace_gpu.yaml` (L40S prefill fit, KV bytes/token,
-HBM↔DRAM 27 GB/s), `thinkpad_cpu_edge.yaml` (edge DRAM / NVMe rates),
-`link_profiles.yaml`, `literature_defaults.yaml` (the three unmeasured tiers). Each
-row records the SHA of every file it used (`provenance`).
+**Where the hardware numbers come from.** Each row records the SHA of every file it
+used (`provenance`).
+
+| quantity | source | status |
+|---|---|---|
+| edge DRAM / NVMe bandwidth and latency | `calibration/thinkpad_cpu_edge.yaml`: dax's laptop (TigerLake, 15 GB, ext4 NVMe, O_DIRECT), 2026-09-14 | measured, on a laptop standing in for the edge. The NVMe rate used is the *sequential* 1.35 GB/s; the file also measured 63 MB/s for 4 KiB random reads and the choice between them was never made |
+| KV bytes/token, prefill curve, HBM↔DRAM path | `calibration/pace_gpu.yaml`: PACE L40S, vLLM 0.29, 2026-09-16/17 | measured, on an L40S standing in for every GPU including the Jetsons |
+| link bandwidth / RTT | `calibration/link_profiles.yaml` | two profiles measured (over the VPN), the rest placeholders |
+| server HBM, server NVMe, edge HBM rates | `calibration/literature_defaults.yaml` | vendor specs; every row stamped UNCALIBRATED |
+| Jetson Orin, RTX 3090 | `calibration/jetson_orin.yaml`, `rtx3090.yaml` | empty templates, nothing measured; the device names in results denote KV budgets only |
+| tier capacities other than the device's | literals in `src/edgekv/analysis/tier_sweep.py` | assumed (see §2); edge NVMe swept since 2026-10-12 |
 
 ## 5. The grids that were actually run
 
@@ -254,6 +266,7 @@ window), 4,460 in all.
 | `sweep_e2b-legacy_seed0.jsonl` | 60 (of 120 planned) | `--cost-model legacy`, same slice; **job crashed**, see §9 | 13967075 |
 | `sweep_e2b-aw{28800,115200}-j*_seed0.jsonl` | 180 each | arrival window ×4 and ×16 at fixed regime, A100 + AGX, 120 sessions, measured link + `lan_1g` | 13968239–40 |
 | `idle_kv/sweep_e2b-idle_seed{0,1,2}.jsonl` | 80 each | `lru_drop` only, all four devices, measured link, with the idle-KV columns | 13967600–02 |
+| `sweep_e2b-nvme{128,256,512}-j*_seed0.jsonl` | 180 each | `--edge-nvme-bytes` 128 / 256 / 512 GB (1 TB is the main grid), `edge_gpu`, A100 + AGX + RTX 3090, measured link + `lan_1g`, 5 regimes, `lru_drop` + `lru_demote` + `lru_demote_local`, 40 + 120 sessions | 13984821–23 |
 
 The 3,120 "default-parameter" cells quoted in `result.md` are the 2,700 main-grid cells
 plus the seed-0 stall-offload variants (300) and the `jetson_orin_8g` LRU-leaf /
@@ -381,7 +394,10 @@ seed spread (median 0.67 pt, max 2.4 pt of hit rate) is far above the simulator'
   every cost model, and at the measured link it holds whenever the link is treated as a
   shared resource;
 - links were measured over a VPN (a lower bound on bandwidth); edge prefill uses an
-  L40S fit (no Jetson calibration); TTFT has no queueing or decode;
+  L40S fit (no Jetson calibration); edge DRAM/NVMe rates are a laptop's; TTFT has no
+  queueing or decode;
+- every tier capacity except the device's is assumed, and the assumed 1 TB of edge NVMe
+  decides whether the 40-session working set (1.08 TB) crosses the link at all;
 - three seeds, and request rate swept at one seed on two devices.
 
 ## 11. Rerunning or extending it

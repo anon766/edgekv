@@ -69,7 +69,7 @@ tool-call gaps (`edgekv.traces.retime`, F-3), so the context *shape* is a coding
 | policy | `LRU-leaf` (drop), `LRU-leaf+demote` (spill down the hierarchy, across the link when local tiers are full), `Belady-leaf (offline)` (drop-only oracle over the 256 LRU-most leaves) |
 | sessions | 40 (4,751 requests), 120 (17,622 requests); arrival window 7,200 s |
 | seeds | 0, 1, 2 (session sample + retiming draws) |
-| other tiers (fixed) | edge DRAM 16 GB, edge NVMe 1 TB, server HBM 64 GB, server DRAM 512 GB, server NVMe 4 TB |
+| other tiers (fixed) | edge DRAM 16 GB, edge NVMe 1 TB, server HBM 64 GB, server DRAM 512 GB, server NVMe 4 TB — **assumed**: literals in `tier_sweep.one_cell()`, not calibration constants and not measured on any edge device. Edge NVMe became a sweep axis on 2026-10-12 (§5b.8) |
 
 Cells: 1,080 per seed, 3,240 total. Each row records all of the above plus the
 calibration SHAs (`provenance`), so a number can always be traced to its inputs.
@@ -456,4 +456,16 @@ stands and now visibly drives a ranking); real-hardware confirmation (E4 not run
 - **Links were measured over the GT VPN** and are a lower bound on bandwidth; an
   on-campus off-VPN measurement is still owed.
 - **Request rate** was swept only at seed 0 on two devices (§5b.7); the main grid is at 7,200 s.
+- **Tier capacities other than the device's are assumptions.** Edge DRAM 16 GB, edge NVMe
+  1 TB, server HBM 64 GB / DRAM 512 GB / NVMe 4 TB were literals in the sweep driver, not
+  measured on any edge device. The 1 TB edge NVMe is load-bearing: the 40-session sample's
+  unique KV is 1.08 TB, so at 40 sessions the whole working set fits locally and offload
+  never crosses the link (§5b.3's "beats in 55/60 cells" is this, not a property of low
+  concurrency). Edge NVMe is now a sweep axis (§5b.8); edge DRAM and the server tiers are not.
+- **Edge tier rates are a laptop's, GPU rates an L40S's.** `thinkpad_cpu_edge.yaml` (TigerLake,
+  ext4 NVMe) supplies edge DRAM/NVMe bandwidth; `pace_gpu.yaml` (L40S) supplies prefill, KV
+  geometry and HBM↔DRAM for every device. `jetson_orin.yaml` and `rtx3090.yaml` are empty
+  templates. The NVMe rate used is the measured *sequential* 1.35 GB/s; the same file
+  measured 63 MB/s for 4 KiB random reads and flagged that the tier model must choose. It
+  never did; sequential is defensible for 3.67 MB blocks only if they are stored contiguously.
 - Three seeds is thin given the measured spread.
