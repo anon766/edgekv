@@ -228,3 +228,41 @@ Two consequences we must hold ourselves to:
 *(Empty until the week-4 go/no-go. Fill in against each prediction above, including
 the ones that failed. A documented negative result closes Phase I successfully and
 redirects Phase II; it does not mean the project failed.)*
+
+### Result entry 1 — 2026-10-12, from E2 (v1) and E2b (v2 cost model)
+
+Full write-up: `experiments/E2-tier-sweep/result.md`; synthesis `docs/12-problem-statement.md`.
+Appended, not edited. Three seeds; "in every seed" rule for loses/beats.
+
+- **P1 — untested.** No named SOTA system has passed the control gate. What was tested
+  is the *mechanism class* each depends on (offload-by-default; offload-during-stalls
+  with fixed thresholds, with amortisation, with oracle just-in-time prefetch).
+- **P2 — not supported for the offload mechanism as stated.** At fixed bandwidth, the
+  ranking does flip with tool-call regime, but in the opposite direction: at 1 Gb/s and
+  120 sessions offload loses in `coding` (262×) and wins in `lab_slow` (0.51×), because
+  longer stalls thin the request rate and let the link drain. F2's concern (bandwidth-
+  driven, not duration-driven) is half right: the boundary is in session count × link
+  × request rate. Tool-call duration enters through request rate, which is exactly the
+  confound F-3 flagged. A duration effect at *fixed* request rate is still open.
+- **P3 — not applicable yet** (no named reimplementation).
+- **P4 — directionally supported on feasible devices; F3 met on infeasible ones.**
+  Oracle − LRU-leaf hit rate grows 8.3 → 18.4 pt (A100) and 11.4 → 15.6 pt (Jetson AGX)
+  from `coding` to lab regimes; ≤ 1.5 pt on RTX 3090 / Jetson Orin 8 GB, where 24–57 %
+  of requests do not fit at all. Phase II eviction work applies only to the large
+  device class.
+- **P5 — supported at the measured link; F5 not triggered, and the cost model WAS
+  checked first, as this file instructed.** At 75 Mb/s and 120 sessions, every
+  offload-restricted policy loses to discard-and-recompute in every seed, on every
+  device and regime; the same policies beat it in `server_only`. The magnitude
+  (10³–10⁴× under a FIFO link where eviction waits for write-back; ~0.5× i.e. offload
+  *wins* under per-transfer pricing without a queue) is model-dependent and is
+  reported as such. The *direction* at the measured link is robust to the queue
+  model only below ~75 Mb/s; at the measured link itself it depends on treating the
+  link as a finite shared resource — which it is.
+- **New, not predicted:** spilling locally and never crossing the link by default
+  beats LRU-leaf by 4–5× in all 120 three-seed edge cells with zero link traffic.
+  Candidate Phase II baseline.
+- **Model corrections made before reading any of the above:** link priced in bytes
+  against bits/s (was 8× too cheap), per-direction FIFO link, write-back charged,
+  pipelined fetch, chain pinned during fetch, infeasible requests charged full
+  prefill. `--cost-model legacy` regenerates the 2026-09-30 rows to 1e-9.

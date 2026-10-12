@@ -122,7 +122,21 @@ both feasible devices**, by 1.2–4.5× in mean TTFT; at ~0.6–0.8 Gb/s it wins
 prefill to fetch. `[fig4_cost_decomp_a100_80g_lab_mid_v1.png]`
 
 **v2 (corrected model: bytes vs bits fixed, link a per-direction FIFO, a request waits for
-the write-backs its eviction forced):** `[v2 — filled from results/e2b, see §2.2-v2 below]`
+the write-backs its eviction forced; 3,120 cells, 3 seeds):** at 120 sessions the policy
+loses to LRU-leaf **in every seed in 51 of 60 edge cells** and wins only at 1 Gb/s in the
+slow regimes `[fig3_phase_LRU-leaf_demote_edge_gpu_120s_v2.png, fig9_headline_campus_wan_phoenix_120s_v2.png]`:
+
+| mean TTFT ÷ LRU-leaf, A100, 120 sessions | 10 Mb/s | **75 Mb/s (measured)** | 500 Mb/s | 1 Gb/s |
+|---|---|---|---|---|
+| coding | 219,662× | **10,676×** | 1,158× | 262× |
+| lab_fast | 94,754× | **4,332×** | 373× | 69× |
+| lab_mid | 75,820× | **1,682×** | 8.1× | 0.89× |
+| lab_slow | 29,810× | **7.1×** | 1.11× | 0.51× |
+| lab_mixed | 145,175× | **2,015×** | 6.4× | 1.18× |
+
+At 40 sessions the same policy *beats* LRU-leaf in 55 of 60 cells. Absolute numbers at
+the measured link: LRU-leaf 4.3–12.9 s mean TTFT; offload 91 s (`lab_slow`) to
+46,000 s (`coding`) — i.e. unusable.
 
 **What the ablation says the collapse is made of** `[ablation_cost_model_a100_80g_v2.csv,
 link_utilisation_a100_80g_v2.csv]` (A100, 120 sessions, `coding`, mean TTFT of
@@ -162,7 +176,16 @@ case), and its strongest form (`stall-offload(amortised)`: offload only if the s
 ≥ 2× the round-trip time for those bytes, and prefetch back just in time with oracle
 return times).
 
-`[v2 — filled from results/e2b]`
+`[fig9_headline_campus_wan_phoenix_120s_v2.png, fig3_phase_stall-offload*_v2.png, candidates_summary_*_v2.csv]`
+At 120 sessions in `edge_gpu`, **every variant loses to LRU-leaf in every seed, on every
+device, link and regime** (300 s threshold: 60/60 cells; 60 s: 40/40; amortised: 40/40;
+amortised + JIT prefetch: 36/40, the 4 "wins" being 1 Gb/s `lab_slow`-type cells). At
+the measured link and 120 sessions on the A100, mean TTFT is 484–390,000 s (300 s
+threshold) and 15–54,000 s (amortised with oracle prefetch) against LRU-leaf's
+4.3–12.9 s; oracle prefetch changes the amortised variant by < 4 %. **The control:** in
+`server_only`, where the spill target is local DRAM at 27 GB/s, the *same* policies
+beat LRU-leaf in every cell (amortised 0.13×, 300 s threshold 0.83×, 60 s 0.20×). The
+mechanism works where it was designed and fails across the link.
 
 **Why:** longer stalls qualify *more* sessions for offload, so the lab regime makes the
 mechanism ship more bytes (10 TB in coding → 104 TB in lab_slow per run for T = 60 s),
@@ -193,10 +216,10 @@ spill, not eviction policy.
 
 | approach | mechanism | evidence | status |
 |---|---|---|---|
-| **A. Never cross the link by default: spill locally (DRAM → NVMe), drop at the host boundary** | removes the write-back queue entirely; local NVMe at 1.35 GB/s read is still 90× faster than the measured link | `[v2: LRU-leaf+demote-local vs LRU-leaf and vs +demote, all cells]` | implemented (`policies/edge_aware.py`), swept |
-| **B. Cost-aware placement: spill across the link only when the estimated round trip (through the live queue) beats re-prefilling the prefix** | the rule M1 implies; degenerates to A on slow links and to offload on fast ones | `[v2: LRU-leaf+cost-aware; where it differs from A]` | implemented, swept |
-| **C. Stall-aware eviction (keep, don't spill, the KV of sessions that will return)** | the 8–18 pt oracle headroom in §2.1 is exactly the KV LRU throws away mid-stall | `[fig6_idle_kv_*_v2.png — share of device KV held by stalled sessions by stall length]` | characterised, not yet built |
-| **D. Footprint reduction for small devices (KV quantisation, chunking, smaller model)** | infeasible requests become feasible | `[fig8_sens_kv_scale_v2.png]` | sensitivity only |
+| **A. Never cross the link by default: spill locally (DRAM → NVMe), drop at the host boundary** | removes the write-back queue entirely; local NVMe at 1.35 GB/s read is 90× faster than the measured link | **beats LRU-leaf in all 120 three-seed edge cells**: mean TTFT 0.21× (0.18–0.88×), p95 6–9 s vs 31–65 s; zero link bytes; implied NVMe write utilisation 2–18 % of the span; ranking unchanged at ×3 / ×10 slower edge prefill `[fig9, candidates_summary_edge_gpu_v2.csv]` | implemented (`policies/edge_aware.py`), swept, **strongest candidate** |
+| **B. Cost-aware placement: spill across the link only when the estimated round trip (through the live queue) beats re-prefilling the prefix** | the rule M1 implies; degenerates to A on slow links and to offload on fast ones | identical to A in every default cell (never crosses the link: a 5.5 GB prefix fetches in 44 s at 1 Gb/s, prefills in 15 s); at ×10 slower prefill it starts to offload at ≥ 500 Mb/s and queues behind its own traffic (16 s vs 5 s for A) — a per-block cost rule under-prices the backlog it creates `[§3.1]` | implemented, swept; needs a link *budget*, not a per-block price |
+| **C. Stall-aware retention (keep, don't spill, the KV of sessions that will return)** | the 8–18 pt oracle headroom in §2.1 is the KV LRU throws away mid-stall; §2.1b shows LRU already frees ¾ of stalled KV, so the lever is *which* to keep | oracle only (Belady-leaf 0.66× LRU-leaf median, beats in 116/130 cells); no online policy yet `[fig2, fig6]` | characterised, not yet built; needs a return-time predictor (TraceLab tool-time distributions exist) |
+| **D. Footprint reduction for small devices (KV quantisation, chunking, smaller model)** | infeasible requests become feasible | int8 → RTX 3090 0 % infeasible; int4 → Jetson Orin 0 %; with local spill, Orin mean TTFT 19.8 → 0.43 s `[fig8, §2.4]` | sensitivity only; needs a measured quantised-KV geometry |
 
 ### 3.1 Sensitivity: does a slower edge GPU change the ranking? (`fig7_sens_prefill_jetson_agx_64g_v2.png`, `results/e2b/sweep_e2b-slow{3,10}_seed0.jsonl`)
 
@@ -224,17 +247,48 @@ point.
 
 ## 4. The research problem, stated
 
-`[finalised after v2]`
+> **Agent-aware KV-cache managers treat spilling KV as cheap and recomputing it as the
+> loss to avoid. At the edge the costs invert — fetching a median context over the
+> measured link takes 9 min against 15 s to re-prefill (M1) — and, more importantly,
+> the link is a *shared, finite* resource that per-request offload reasoning never
+> sees. Under autolab workloads (120 sessions, contexts of ~5 GB, tool calls of
+> minutes to hours) every offload-based mechanism we tested — including one given the
+> true stall lengths and just-in-time prefetch — oversubscribes a 75 Mb/s link and
+> loses to plain LRU by 10³–10⁴× in mean TTFT, while the identical mechanisms win by
+> 2–8× in a datacenter. Meanwhile plain LRU itself leaves 8–18 points of hit rate on
+> the table because recency evicts exactly the sessions about to return from an
+> instrument, and the two small devices cannot hold a single request at all.**
+>
+> **The problem for Phase II is therefore a *placement and retention* policy for a
+> two-host, link-limited KV hierarchy that (i) spills locally and treats the link as
+> a budgeted resource rather than a per-block price, (ii) decides what to *keep* on
+> the device through a stall using return-time information rather than recency, and
+> (iii) for sub-24 GB devices, reduces footprint before any of that matters.** The
+> first of these already exists as a baseline that beats LRU by 4–5× in every cell;
+> the second has a measured 8–18 pt ceiling; the third has a measured sensitivity.
+
+What makes this *defensible* rather than anecdotal: the baseline is a production
+policy on real agent traces with calibrated constants and a vLLM-validated cache
+model; every comparison is over three seeds with an in-every-seed rule; the
+offload-favouring bugs were found and fixed *before* the verdicts were read, and the
+legacy arithmetic is pinned by a test; the datacenter control reproduces the
+literature's result with the same code; and the one modelling choice that sets the
+magnitude (eviction waits for write-back) is isolated by an ablation and stated.
 
 ## 5. What is and is not established
 
-**Established (simulation on real traces, calibrated constants, 3 seeds):** B1–B3; §2.1
-headroom and its device-class split; §2.2's direction (offload loses at the measured
-link; link-oblivious byte counts); §2.4.
+**Established (simulation on real traces, calibrated constants, 3 seeds, in every
+seed):** B1–B3; §2.1 headroom and its device-class split; §2.1b (LRU frees ¾ of stalled
+KV; 15–23 % retained); §2.2 and §2.3 *direction* at the measured link and 120 sessions
+(offload and every stall-offload variant lose; the same mechanisms win in
+`server_only`); candidates A/B beat LRU-leaf in all 120 edge cells; §2.4's infeasibility
+shares at fp16.
 
-**Model-derived, magnitude depends on stated modelling choices:** the size of §2.2/2.3
-under v2 (write-back blocks eviction; local tier moves assumed asynchronous; no GPU
-queueing). The ablations `[v2_unconstrained, legacy]` bound how much is the queue.
+**Model-derived, magnitude depends on stated modelling choices:** the *size* of the
+§2.2/2.3 losses (eviction waits for write-back; a 2 h arrival burst; local tier moves
+assumed asynchronous; no GPU queueing or decode). The ablation in §2.2 bounds it:
+without the queue, offload *wins* at ≥ 75 Mb/s. The KV-scale and prefill-slowdown
+results are sensitivities on uncalibrated factors.
 
 **Not established:** anything about TokenCake / CacheScout / CacheTTL *by name* (no
 reimplementation has passed the control gate); the effect of tool-call duration

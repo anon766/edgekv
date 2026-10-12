@@ -1,9 +1,8 @@
 # E2 — Tier sweep: baseline, inefficiencies, and the cost-model correction
 
-**Status (2026-10-11): analysis of the committed 2026-09-30 grid (3,240 rows, "v1") is
-complete and is §5. The corrected cost model ("v2") and the mechanism-proxy policies are
-built and the rerun ("E2b") is in flight on PACE; its results are §5b, filled as rows
-arrive. Read §6 for what is established and what is not.**
+**Status (2026-10-12): analysis of the committed 2026-09-30 grid (3,240 rows, "v1") is
+§5; the corrected cost model ("v2") rerun ("E2b", 3,120 default cells + sensitivities)
+is §5b. Read §6 for what is established and what is not.**
 
 Written for someone who joined this morning. Vocabulary: `docs/09-glossary.md`.
 
@@ -244,7 +243,122 @@ not by the tier names. Settle the topology's semantics before using it.
 
 ## 5b. Results — v2 grid (corrected cost model, E2b)
 
-*(filled as `results/e2b/` rows arrive; see `docs/13-progress-2026-10-11.md` for job IDs)*
+Reproduce: `python -m edgekv.analysis.e2_report --rows results/e2b results/e2b/idle_kv --out experiments/E2-tier-sweep/figures --tag v2 --cost-model v2`.
+Rows: `results/e2b/sweep_e2b-j<JOBID>_seed<N>.jsonl` (main grid: `edge_gpu` +
+`server_only`, devices RTX 3090 / Jetson AGX / A100, links 10 Mb/s / 75 Mb/s measured /
+500 Mb/s / 1 Gb/s, 5 regimes, 6 policies, 40 + 120 sessions, 3 seeds — 3,120 default
+cells, every expected cell present, 0 unparseable rows) plus single-seed sensitivity
+files (`-slow3`, `-slow10`, `-kv*`, `-so60`, `-amort`, `-legacy`, `-v2unc`) and
+`idle_kv/` (LRU-leaf, 3 seeds, retained-idle-KV metric). Seed spread is smaller than
+v1's: hit-rate range median 0.0 pt, p90 1.8 pt; mean-TTFT relative range median 2 %.
+
+**Operational note.** The first main-grid run wrote three jobs into one file per seed;
+appends from different nodes are not atomic on `/storage/project` and the files were
+corrupted (quarantined with a README in `results/e2b/corrupt-shared-append/`). The
+grid was rerun with one file per job. Nothing from the corrupted files is used.
+
+### 5b.1 Headline: every policy at the measured link (`fig9_headline_campus_wan_phoenix_120s_v2.png`)
+
+Mean TTFT (s), 120 sessions, `edge_gpu`, 75 Mb/s measured link, 3-seed means
+(the four stall-offload variants: fixed 300 s / 60 s threshold; "amortised" = fire only
+if the oracle stall ≥ 2× the unloaded round trip; "+JIT" = oracle just-in-time prefetch):
+
+| policy | A100: coding | lab_fast | lab_mid | lab_slow | lab_mixed | Jetson AGX: coding | lab_slow |
+|---|---|---|---|---|---|---|---|
+| LRU-leaf (drop + recompute) | 4.3 | 10.3 | 12.4 | 12.9 | 6.5 | 6.7 | 14.5 |
+| Belady-leaf (offline, drop) | 2.4 | 6.7 | 8.0 | 8.5 | 3.9 | 4.0 | 10.7 |
+| **LRU + demote-local** | **1.0** | **2.1** | **2.4** | **2.5** | **1.4** | **1.3** | **2.7** |
+| **LRU + cost-aware** | **1.0** | **2.1** | **2.4** | **2.5** | **1.4** | **1.3** | **2.7** |
+| LRU + demote (offload) | 45,925 | 44,790 | 20,779 | 91 | 13,106 | 47,139 | 94 |
+| stall-offload(300 s) | 484 | 597 | 351,743 | 389,638 | 77,881 | 500 | 375,966 |
+| stall-offload(60 s) | 9,534 | 351,301 | 1,114,443 | 424,743 | 712,178 | 10,407 | 398,280 |
+| stall-offload(amortised) | 15.7 | 19.5 | 569 | 54,217 | 1,206 | 16.6 | 33,567 |
+| stall-offload(amortised, JIT prefetch) | 15.2 | 19.1 | 566 | 54,190 | 1,202 | 16.0 | 33,543 |
+
+p95 TTFT tells the same story (`cells_v2.csv`): LRU-leaf 31–65 s; demote-local /
+cost-aware **6–9 s**; offload 569–112,909 s; amortised stall-offload 32–572,000 s.
+
+### 5b.2 Verdicts over the whole edge grid (`verdict_counts_v2.csv`, `candidates_summary_edge_gpu_v2.csv`)
+
+`edge_gpu`, 3-seed cells, all devices × links × regimes; ratio = policy mean TTFT ÷
+LRU-leaf mean TTFT; "loses"/"beats" = in every seed:
+
+| policy | sessions | beats | same | loses | ratio median (min–max) |
+|---|---|---|---|---|---|
+| LRU + demote-local | 40 / 120 | 60 / 60 | 0 / 0 | 0 / 0 | 0.21 (0.18–0.88) |
+| LRU + cost-aware | 40 / 120 | 60 / 60 | 0 / 0 | 0 / 0 | 0.23 (0.18–0.99) |
+| Belady-leaf (offline) | 40 / 120 | 56 / 60 | 4 / 0 | 0 / 0 | 0.66 (0.44–1.00) |
+| LRU + demote (offload) | 40 / 120 | 55 / **4** | 0 / 5 | 5 / **51** | 0.98 (0.18–219,662) |
+| stall-offload(300 s) | 40 / 120 | 0 / 0 | 4 / 0 | 56 / 60 | 83 (1.01–900,730) |
+| stall-offload(60 s) (seed 0) | both | 0 | 0 | 80 | 6,232 (1.75–1.35 M) |
+| stall-offload(amortised) (seed 0) | both | 0 | 0 | 80 | 4.5 (1.3–4,204) |
+| stall-offload(amortised, JIT) (seed 0) | both | 8 | 1 | 71 | 3.4 (0.69–4,202) |
+
+The two candidates beat LRU-leaf in **all 120 three-seed cells**, by 4–5× on the
+feasible devices and 1.2× on the RTX 3090 (where 24 % of requests are infeasible and
+untouched by any policy). They are identical in every default cell: cost-aware never
+crosses the link, because at these prefill speeds re-prefilling a prefix is cheaper
+than fetching it even at 1 Gb/s (a 5.5 GB prefix: 44 s to fetch, 15 s to prefill).
+
+### 5b.3 The offload phase diagram (`fig3_phase_LRU-leaf_demote_edge_gpu_120s_v2.png`)
+
+Offload ÷ LRU-leaf mean TTFT, 120 sessions:
+
+| device | regime | 10 Mb/s | 75 Mb/s (measured) | 500 Mb/s | 1 Gb/s |
+|---|---|---|---|---|---|
+| A100 | coding | 219,662 ▼ | 10,676 ▼ | 1,158 ▼ | 262 ▼ |
+| | lab_fast | 94,754 ▼ | 4,332 ▼ | 373 ▼ | 69 ▼ |
+| | lab_mid | 75,820 ▼ | 1,682 ▼ | 8.1 ▼ | 0.89 ▲ |
+| | lab_slow | 29,810 ▼ | 7.1 ▼ | 1.11 ▼ | 0.51 ▲ |
+| | lab_mixed | 145,175 ▼ | 2,015 ▼ | 6.4 ▼ | 1.18 = |
+| Jetson AGX | coding … lab_slow | 143,020 … 27,660 ▼ | 7,009 … 6.5 ▼ | 768 … 1.02 ▼ | 176 … 0.47 ▲ |
+
+At 40 sessions the same policy beats LRU-leaf in 55 of 60 cells (little churn, the link
+keeps up). The boundary is therefore in (sessions × link × regime) space, and the
+regime enters through *request rate*: `lab_slow` spreads the same bytes over a longer
+span (upstream utilisation 1 % vs 36 % in `coding`, `link_utilisation_a100_80g_v2.csv`),
+so the queue never builds. That is the opposite direction from what P2 predicted for
+offload, and it is the F-3 request-rate confound made visible.
+
+### 5b.4 What the collapse is made of — ablation (`ablation_cost_model_a100_80g_v2.csv`)
+
+A100, 120 sessions, `coding`, `LRU+demote` mean TTFT; LRU-leaf is 4.3–4.6 s:
+
+| cost model | 10 Mb/s | 75 Mb/s | 500 Mb/s | 1 Gb/s |
+|---|---|---|---|---|
+| legacy (v1) | 16.1 | 3.9 | 3.1 | 2.1 |
+| v2_unconstrained (correct units, write-back priced, no queue) | 10.1 | 2.1 | 1.2 | 1.1 |
+| v2 (FIFO link, eviction waits for write-back) | 945,000 | 45,925 | 4,983 | 1,129 |
+
+Priced transfer by transfer, offload wins at ≥ 75 Mb/s. The collapse is entirely the
+queue: 3.1–3.5 TB per run (`link_bytes_by_link_v2.csv`; identical across links) pushed
+through a 15 MB/s upstream while 120 sessions are active, peak backlog 1.3 days.
+Average upstream utilisation over the 154 h span is only 36 %, so this is a burst
+phenomenon; its magnitude depends on the modelling choice that an eviction cannot
+complete until its write-back has left. The *ordering* offload < drop holds at
+10 Mb/s under every model and everywhere below 1 Gb/s under the queue model.
+
+### 5b.5 Stall-offload: the mechanism, its strongest form, and the control
+
+- Every stall-offload variant loses to LRU-leaf in `edge_gpu` at 120 sessions on every
+  device, link and regime (threshold 300 s: 60/60 cells; 60 s: 40/40; amortised and
+  amortised + JIT prefetch: 40/40 and 36/40, seed 0). Link bytes grow with stall
+  length — 300 s threshold: 3.2 TB (coding) → 98 TB (lab_slow); amortised: 0.9 → 53 TB
+  — because longer stalls qualify more sessions; upstream utilisation reaches 177 %.
+- Oracle just-in-time prefetch changes the amortised variant's TTFT by < 4 %: the
+  fetch is not the problem, the shared link is.
+- **Control:** in `server_only` (spill into local DRAM at 27 GB/s) the *same* policies
+  beat LRU-leaf in every cell — stall-offload(300 s) 0.83×, (60 s) 0.20×, amortised
+  0.13–0.14×, offload 0.55×, demote-local 0.08× (`candidates_summary_server_only_v2.csv`).
+  The mechanism is fine where it was designed; the edge link is what breaks it.
+
+### 5b.6 Idle KV, infeasibility, sensitivities
+
+See `docs/12-problem-statement.md` §2.1b (retained idle KV: 15–23 % of a large device's
+KV byte-seconds survive a whole stall; LRU already evicts ~¾ of what stalled sessions
+held), §2.4 (KV scale: int8 makes the RTX 3090 fully feasible, int4 both small
+devices), §3.1 (edge prefill ×3/×10 leaves the ranking unchanged and exposes the
+cost-aware rule's blind spot to its own induced backlog).
 
 ## 6. What this means
 
@@ -265,11 +379,28 @@ not by the tier names. Settle the topology's semantics before using it.
   at the measured bandwidth. The *mechanism* is visible in the decomposition (fetch >
   prefill).
 
-**Not established by v1:** the magnitude of B and the exact crossover bandwidth (the
-link was 8× too cheap and write-back free, so v1's "beats" region is too large); any
-claim about TokenCake/CacheScout/CacheTTL by name (P1 untestable: control gate unmet);
-anything over "tool-call duration as such" independent of request rate (the arrival
-window was fixed; F-3's 21-pt confound stands).
+**Established by v2 (3 seeds, every cell):**
+
+- At the measured link and 120 sessions, offload-by-default and every form of
+  offload-during-stalls — including the most favourable one, with oracle stall lengths
+  and just-in-time prefetch — lose to plain LRU-leaf in every seed; the same policies
+  beat LRU-leaf in `server_only`. **P5 holds** at the measured link; the mechanism's
+  failure is aggregate link capacity, not per-request amortisation (§5b.4–5b.5).
+- Spilling locally and never crossing the link by default (demote-local; cost-aware
+  behaves identically here) beats LRU-leaf in all 120 cells by 4–5× on feasible
+  devices, with zero link traffic and feasible NVMe write load. This is the first
+  positive Phase II evidence.
+- The boundary where offload stops losing is in (session count × link × request
+  rate) space, not in tool-call duration alone (§5b.3); P2 as written is not
+  supported for the offload mechanism — longer stalls *help* offload by thinning
+  the request rate.
+
+**Not established:** the *magnitude* of the collapse under v2 (it depends on eviction
+waiting for write-back and on the 2 h arrival burst; the unconstrained model says
+offload wins at ≥ 75 Mb/s); any claim about TokenCake/CacheScout/CacheTTL by name (P1
+untestable: control gate unmet); anything over "tool-call duration as such"
+independent of request rate (the arrival window was fixed; F-3's 21-pt confound
+stands and now visibly drives a ranking); real-hardware confirmation (E4 not run).
 
 ## 7. Limitations
 

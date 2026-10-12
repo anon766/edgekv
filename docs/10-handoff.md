@@ -27,9 +27,9 @@ The 2026-09-17 text is kept below under "Previous handoff" because its history m
 
 ## 0a. Next actions, in order (also §6 of `docs/12-problem-statement.md`)
 
-1. Confirm all E2b seeds landed (`wc -l results/e2b/*.jsonl`; expected cell sets in the
-   progress log), rerun `e2_report`, and fill the `[v2 — …]` slots in
-   `docs/12-problem-statement.md` if any remain; append the hypothesis "Result" section.
+1. Read `docs/12-problem-statement.md` (complete) and `experiments/E2-tier-sweep/result.md`
+   §5b–§7; decide what goes on the TA slides. All E2b cells landed (3,120 default + 
+   sensitivities, verified); hypothesis "Result entry 1" is appended.
 2. Rebuild CacheTTL behind the ABC and pass its control gate (owed since 7 Oct).
 3. F-1 SOTA matrix (dax) — attribution of the mechanism failures to A1/A2 by paper.
 4. Request rate as an explicit axis (`--arrival-window` sweep at fixed regime).

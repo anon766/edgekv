@@ -911,3 +911,36 @@ stall-offload(60 s), legacy-model ablation). Output `results/e2b/`.
 **Mistakes this session:** `pkill -f` matched its own shell (the CLAUDE.md gotcha,
 again). A test fixture with zero-capacity local tiers made every eviction cascade three
 times; the assertions, not the code, were wrong.
+
+---
+
+## 2026-10-12 — E2b complete: corrected cost model, 3,120 cells + sensitivities; verdicts recorded
+
+**Who:** autonomous Claude Code session (branch `e2-analysis-cost-model`).
+
+**What ran:** `scripts/remote/pace/e2b_sweep.sbatch` on `embers` (job IDs in
+`docs/13-progress-2026-10-11.md`). Main grid 9 jobs × 13–32 min (cost model v2 is
+3.5–15× faster per cell than v1). Sensitivities: edge prefill ×3/×10, KV ×1/×0.5/×0.25,
+stall-offload 60 s, amortised ± JIT prefetch, `legacy` and `v2_unconstrained` ablations,
+idle-KV characterisation (3 seeds). Every expected cell present; 0 unparseable rows.
+
+**Failure recorded:** the first main-grid run let three jobs append to one seed file;
+appends across nodes on `/storage/project` are not atomic → 49/41 corrupt lines and a
+few spliced-but-parseable rows. Quarantined (`results/e2b/corrupt-shared-append/`),
+one file per job from then on, grid rerun. Caught because a drop-only oracle row
+showed 56 TB of link traffic — consistency checks on rows are worth automating.
+
+**Results:** `experiments/E2-tier-sweep/result.md` §5b; `docs/12-problem-statement.md`;
+hypothesis "Result entry 1" appended. Headline: at the measured link and 120
+sessions every offload-based mechanism (incl. oracle-prefetch amortised stall-offload)
+loses to LRU-leaf in every seed; the same mechanisms win in `server_only`; local spill
+beats LRU-leaf in all 120 edge cells by 4–5×. Ablation: without the link queue,
+offload wins at ≥ 75 Mb/s — the collapse is aggregate link capacity under burst, not
+per-transfer price. P4 directional (feasible devices), P5 supported at the measured
+link, P2 not supported for offload (request-rate confound drives the regime effect),
+P1 untested.
+
+**Negative results worth keeping:** cost-aware == demote-local in every default cell
+(it never offloads); at ×10 prefill slowdown it offloads and queues behind itself;
+oracle JIT prefetch buys < 4 %; v1's demote numbers carried a ping-pong artefact
+(4.6 M vs 1.0 M demotions) on top of the units bug.
