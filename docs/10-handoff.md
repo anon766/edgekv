@@ -23,7 +23,7 @@ The 2026-09-17 text is kept below under "Previous handoff" because its history m
    If any job was preempted, resubmit the same `sbatch` line from
    `docs/13-progress-2026-10-11.md`; the runner resumes (append + skip existing cells).
 5. **Branch state:** everything is committed on `e2-analysis-cost-model`. Merge or PR
-   it to `main` (dax). Nothing was pushed.
+   it to `main` (dax). Pushed to `origin` on 2026-10-12; no PR opened yet.
 
 ## 0a. Next actions, in order (also §6 of `docs/12-problem-statement.md`)
 

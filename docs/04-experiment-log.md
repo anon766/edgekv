@@ -944,3 +944,16 @@ P1 untested.
 (it never offloads); at ×10 prefill slowdown it offloads and queues behind itself;
 oracle JIT prefetch buys < 4 %; v1's demote numbers carried a ping-pong artefact
 (4.6 M vs 1.0 M demotions) on top of the units bug.
+
+### 2026-10-12 — E2b legacy-ablation job 13967075 FAILED (recorded late)
+
+`--cost-model legacy`, `edge_gpu`, `a100_80g`, 120 sessions, all six policies: a worker
+raised `KeyError` in `radix.touch` and the pool aborted at 60/120 cells
+(`results/raw/pace/slurm-13967075.out`). Surviving rows in
+`results/e2b/sweep_e2b-legacy_seed0.jsonl`: `LRU-leaf+demote`, `+demote-local`,
+`+cost-aware` only. The ablation table (`result.md` §5b.4) uses only the complete
+`LRU-leaf+demote` legacy rows, so nothing cited changes. Not rerun: the v2-only
+policies in legacy mode are not a supported combination, and `lru_drop` under legacy
+is covered by the pinned reproduction test at 40 sessions. Found while rewriting
+`experiments/E2-tier-sweep/README.md`; the 2026-10-11 progress log lists the job ID
+without its outcome.
