@@ -87,13 +87,20 @@ DEFAULT_POLICIES = ["lru_drop", "lru_demote", "belady"]
 # the simulated system must be here, or a resumed run will skip cells it should run.
 CELL_KEY = ("topology", "device", "link", "regime", "policy", "sessions", "seed",
             "cost_model", "edge_prefill_slowdown", "kv_bytes_scale", "arrival_window_s",
-            "edge_nvme_bytes")
+            "edge_nvme_bytes", "server_hbm_bytes", "server_dram_bytes")
 
 # Edge local storage behind the device. Until 2026-10-12 this was a literal 1 TB, which
 # happens to equal the 40-session working set (1.08 TB unique KV), so "offload never
 # crosses the link at 40 sessions" was an artefact of the constant. Now a sweep axis;
 # the default keeps every earlier row's identity.
 DEFAULT_EDGE_NVME_BYTES = 1e12
+
+# Server-side capacity available to THIS edge's spilled KV. The server is otherwise
+# modelled as idle and dedicated; shrinking these is the one proxy the engine offers for
+# a cloud that is busy serving many other streams (it captures the capacity contention,
+# not the server GPU's compute queue). Defaults are the literals every earlier row used.
+DEFAULT_SERVER_HBM_BYTES = 64e9
+DEFAULT_SERVER_DRAM_BYTES = 512e9
 
 
 def git_sha() -> str:
@@ -120,8 +127,9 @@ def one_cell(cell: dict) -> dict:
     fast = "server_hbm" if cell["topology"] == "server_only" else (
         "edge_hbm" if cell["topology"] == "edge_gpu" else "edge_dram")
     caps = {fast: cell["device_bytes"],
-            "server_hbm": cell.get("server_hbm_bytes", 64e9),
-            "server_dram": 512e9, "server_nvme": 4e12,
+            "server_hbm": float(cell.get("server_hbm_bytes", DEFAULT_SERVER_HBM_BYTES)),
+            "server_dram": float(cell.get("server_dram_bytes", DEFAULT_SERVER_DRAM_BYTES)),
+            "server_nvme": 4e12,
             "edge_dram": cell["device_bytes"] if fast == "edge_dram" else 16e9,
             "edge_nvme": float(cell.get("edge_nvme_bytes", DEFAULT_EDGE_NVME_BYTES))}
     caps[fast] = cell["device_bytes"]
@@ -174,6 +182,8 @@ def build_grid(a) -> list[dict]:
                 "edge_prefill_slowdown": a.edge_prefill_slowdown,
                 "kv_bytes_scale": a.kv_bytes_scale,
                 "edge_nvme_bytes": a.edge_nvme_bytes,
+                "server_hbm_bytes": a.server_hbm_bytes,
+                "server_dram_bytes": a.server_dram_bytes,
             })
     # server_only is the control and does not vary with link, so it appears once per
     # (device, regime, policy, sessions) -- dedupe rather than running it N times.
@@ -191,7 +201,9 @@ def cell_key(row: dict) -> tuple:
     """Identity of a cell for resume purposes. Rows written before 2026-10-11 lack the
     newer fields; they default to the legacy values those rows were produced under."""
     defaults = {"cost_model": "legacy", "edge_prefill_slowdown": 1.0, "kv_bytes_scale": 1.0,
-                "arrival_window_s": 7200.0, "edge_nvme_bytes": DEFAULT_EDGE_NVME_BYTES}
+                "arrival_window_s": 7200.0, "edge_nvme_bytes": DEFAULT_EDGE_NVME_BYTES,
+                "server_hbm_bytes": DEFAULT_SERVER_HBM_BYTES,
+                "server_dram_bytes": DEFAULT_SERVER_DRAM_BYTES}
     key = []
     for k in CELL_KEY:
         v = row.get(k, defaults.get(k))
@@ -253,6 +265,10 @@ def main() -> None:
     ap.add_argument("--edge-nvme-bytes", type=float, default=DEFAULT_EDGE_NVME_BYTES,
                     help="edge NVMe capacity behind the device (edge topologies). An "
                          "ASSUMPTION, not a measurement: sweep it. Default 1e12")
+    ap.add_argument("--server-hbm-bytes", type=float, default=DEFAULT_SERVER_HBM_BYTES,
+                    help="server HBM available to this edge's spilled KV (proxy for a busy cloud)")
+    ap.add_argument("--server-dram-bytes", type=float, default=DEFAULT_SERVER_DRAM_BYTES,
+                    help="server DRAM available to this edge's spilled KV (proxy for a busy cloud)")
     ap.add_argument("--no-resume", action="store_true",
                     help="run every cell even if a row for it already exists in --out")
     ap.add_argument("--dry-run", action="store_true")

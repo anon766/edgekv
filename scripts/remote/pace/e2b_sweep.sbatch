@@ -33,6 +33,8 @@ COST_MODEL=${COST_MODEL:-v2}
 SLOWDOWN=${SLOWDOWN:-1.0}
 KVSCALE=${KVSCALE:-1.0}
 NVME=${NVME:-1e12}                               # edge NVMe bytes (assumed, swept)
+SHBM=${SHBM:-64e9}                               # server HBM for this edge's spill (busy-cloud proxy)
+SDRAM=${SDRAM:-512e9}                            # server DRAM for this edge's spill
 OUT=${OUT:-results/e2b}
 # ONE OUTPUT FILE PER JOB. Appends from several nodes to one file are NOT atomic on
 # /storage/project (2026-10-11: 49 corrupt lines and spliced-but-parseable rows from
@@ -42,13 +44,13 @@ EXTRA=${EXTRA:-}
 JOBS=$(( SLURM_CPUS_PER_TASK - 1 ))
 tr_() { echo "$1" | tr '+' ','; }
 echo "== $(date -Is) job $SLURM_JOB_ID on $(hostname) $SLURM_JOB_PARTITION cpus=$SLURM_CPUS_PER_TASK"
-echo "== seed=$SEED sessions=$SESSIONS devices=$DEVICES topos=$TOPOS links=$LINKS policies=$POLICIES cost_model=$COST_MODEL slowdown=$SLOWDOWN kvscale=$KVSCALE nvme=$NVME out=$OUT tag=$TAG extra=$EXTRA"
+echo "== seed=$SEED sessions=$SESSIONS devices=$DEVICES topos=$TOPOS links=$LINKS policies=$POLICIES cost_model=$COST_MODEL slowdown=$SLOWDOWN kvscale=$KVSCALE nvme=$NVME shbm=$SHBM sdram=$SDRAM out=$OUT tag=$TAG extra=$EXTRA"
 echo "== git $(git rev-parse --short HEAD) branch $(git branch --show-current); load $(cut -d' ' -f1-3 /proc/loadavg)"
 t0=$(date +%s)
 .venv/bin/python -m edgekv.analysis.tier_sweep --out "$OUT" --out-tag "$TAG" --jobs "$JOBS" \
     --sessions "$(tr_ "$SESSIONS")" --seed "$SEED" --topologies "$(tr_ "$TOPOS")" --devices "$(tr_ "$DEVICES")" \
     --links "$(tr_ "$LINKS")" --regimes "$(tr_ "$REGIMES")" --policies "$(tr_ "$POLICIES")" \
-    --cost-model "$COST_MODEL" --edge-prefill-slowdown "$SLOWDOWN" --kv-bytes-scale "$KVSCALE" --edge-nvme-bytes "$NVME" $EXTRA
+    --cost-model "$COST_MODEL" --edge-prefill-slowdown "$SLOWDOWN" --kv-bytes-scale "$KVSCALE" --edge-nvme-bytes "$NVME" --server-hbm-bytes "$SHBM" --server-dram-bytes "$SDRAM" $EXTRA
 rc=$?
 echo "== $(date -Is) done rc=$rc wall=$(( $(date +%s) - t0 ))s"
 wc -l "$OUT"/sweep_*_seed"${SEED}".jsonl 2>/dev/null
