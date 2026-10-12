@@ -33,7 +33,10 @@ COST_MODEL=${COST_MODEL:-v2}
 SLOWDOWN=${SLOWDOWN:-1.0}
 KVSCALE=${KVSCALE:-1.0}
 OUT=${OUT:-results/e2b}
-TAG=${TAG:-e2b}
+# ONE OUTPUT FILE PER JOB. Appends from several nodes to one file are NOT atomic on
+# /storage/project (2026-10-11: 49 corrupt lines and spliced-but-parseable rows from
+# three jobs sharing a seed file). The resume logic globs every sweep_*_seed<N>*.jsonl.
+TAG=${TAG:-e2b}-j${SLURM_JOB_ID}
 EXTRA=${EXTRA:-}
 JOBS=$(( SLURM_CPUS_PER_TASK - 1 ))
 tr_() { echo "$1" | tr '+' ','; }
