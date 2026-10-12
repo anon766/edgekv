@@ -360,6 +360,41 @@ held), §2.4 (KV scale: int8 makes the RTX 3090 fully feasible, int4 both small
 devices), §3.1 (edge prefill ×3/×10 leaves the ranking unchanged and exposes the
 cost-aware rule's blind spot to its own induced backlog).
 
+### 5b.7 Request rate as an explicit axis (`results/e2b/sweep_e2b-aw{28800,115200}-j*_seed0.jsonl`)
+
+Same 120 sessions, same regimes, arrival window 7,200 s (default) → 28,800 s (4×) →
+115,200 s (16×); A100 and Jetson AGX, measured link and 1 Gb/s, seed 0. This is the
+F-3 confound run as a control: if "tool-call duration" effects were really
+"compressed arrivals" effects, a 16× longer window would remove them.
+
+| LRU-leaf, A100 | coding | lab_fast | lab_mid | lab_slow |
+|---|---|---|---|---|
+| hit rate, window 7.2 k / 28.8 k / 115 k s | 0.78 / 0.90 / **0.94** | 0.52 / 0.57 / 0.85 | 0.44 / 0.45 / **0.50** | 0.42 / 0.42 / **0.43** |
+| mean TTFT (s) | 4.6 / 1.9 / 0.8 | 10.4 / 9.3 / 2.8 | 12.3 / 12.2 / 11.1 | 12.8 / 12.7 / 12.8 |
+
+In `coding` and `lab_fast` the baseline's loss is mostly arrival contention and
+disappears with a wider window. In `lab_mid` and `lab_slow` it does not move: with
+stalls of 2 min–4 h, a session's KV is evicted during its own stall whatever the
+arrival rate. **Inefficiency A at lab timescales is a tool-call-duration effect at
+fixed request rate** — the open question left by F-3 is closed for the baseline.
+
+Policies, ratio to LRU-leaf at the same window (A100 + AGX mean):
+
+| | coding 7.2 k / 115 k | lab_mid 7.2 k / 115 k | lab_slow 7.2 k / 115 k |
+|---|---|---|---|
+| LRU + demote-local | 0.21 / 0.49 | 0.19 / 0.18 | 0.19 / 0.19 |
+| LRU + demote, 75 Mb/s | 8,831 / 30,351 | 1,655 / 1,087 | 6.3 / 7.1 |
+| LRU + demote, 1 Gb/s | 280 / 28 | 0.79 / 0.65 | 0.49 / 0.49 |
+| stall-offload(300 s), 75 Mb/s | 84 / 101 | 24,787 / 24,838 | 27,589 / 27,654 |
+| stall-offload(amortised, JIT), 75 Mb/s | 2.8 / 1.08 | 45 / 9.1 | 3,266 / 4,041 |
+
+Offload at the measured link loses at every window: the sessions' own churn, not the
+2 h arrival burst, overloads the link. At 1 Gb/s a 16× wider window makes offload
+competitive in `coding` (28×, still losing) and winning in the lab regimes; the
+amortised stall-offload with oracle prefetch approaches LRU-leaf only in `coding` at
+the widest window (1.08×) and loses by 9–4,000× in the lab regimes. Local spill is
+the only policy that beats LRU-leaf at every window and regime.
+
 ## 6. What this means
 
 **Established (v1, robust to the cost-model bugs because they push the other way):**
@@ -394,6 +429,10 @@ cost-aware rule's blind spot to its own induced backlog).
   rate) space, not in tool-call duration alone (§5b.3); P2 as written is not
   supported for the offload mechanism — longer stalls *help* offload by thinning
   the request rate.
+- **At fixed request rate** (§5b.7) the baseline's hit-rate loss in `lab_mid` /
+  `lab_slow` is unchanged by a 16× wider arrival window, so Inefficiency A is a
+  tool-call-duration effect in its own right; the offload failure at the measured
+  link also persists at every window.
 
 **Not established:** the *magnitude* of the collapse under v2 (it depends on eviction
 waiting for write-back and on the 2 h arrival burst; the unconstrained model says
@@ -416,5 +455,5 @@ stands and now visibly drives a ranking); real-hardware confirmation (E4 not run
 - **Belady-leaf is a sampled oracle** (256 candidates), so the headroom is a lower bound.
 - **Links were measured over the GT VPN** and are a lower bound on bandwidth; an
   on-campus off-VPN measurement is still owed.
-- **Request rate is not an explicit axis** (arrival window fixed at 7,200 s).
+- **Request rate** was swept only at seed 0 on two devices (§5b.7); the main grid is at 7,200 s.
 - Three seeds is thin given the measured spread.

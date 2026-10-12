@@ -80,7 +80,10 @@ least-recently-used leaves) shows how much a *perfect* eviction policy could sav
 
 **Why:** LRU evicts by recency; in the lab regime a session that is mid-synthesis has
 not touched its KV for an hour and is the first thing evicted, yet it is certain to
-return. The oracle keeps it. The headroom (8 → 18 pt) is the size of the prize for an
+return. The oracle keeps it. **This is not an artefact of compressed arrivals:** with
+the arrival window widened 16× (`results/e2b/sweep_e2b-aw*`), LRU-leaf's hit rate in
+`coding` recovers 78 → 94 % but in `lab_mid` / `lab_slow` stays at 44–50 % / 42–43 %
+(`result.md` §5b.7). At lab timescales the loss is intrinsic to tool-call duration. The headroom (8 → 18 pt) is the size of the prize for an
 eviction policy that knows about tool calls. **Condition:** only on devices where the
 request fits; on the small devices the oracle gains ≤ 1.5 pt — there is nothing to win
 by eviction there (falsification criterion F3 met for that device class).
@@ -160,7 +163,9 @@ is 1,800× faster. **Conditions:** (i) contention — at 40 sessions on an A100 
 little churn) offload is near-free at every link speed; (ii) burstiness — with the same
 bytes spread over the longer `lab_slow` span, offload at 1 Gb/s *beats* LRU-leaf
 (0.5×) while at `coding` it loses (262×). That second condition is the request-rate
-confound F-3 warned about, now visible in a policy ranking. **How much of the collapse is
+confound F-3 warned about, now visible in a policy ranking — and bounded: with the
+arrival window widened 16×, offload at the measured link still loses by 7–30,000×
+(`result.md` §5b.7); only at 1 Gb/s does a wider window make it competitive. **How much of the collapse is
 real** depends on write-back semantics (a real system with a bounded staging buffer
 stalls the evicting request, as modelled, or drops — which is the cost-aware policy);
 the ordering offload < drop at the measured link holds under both v2 models at
@@ -303,8 +308,8 @@ hardware confirmation (E4 not run); a lab trace with real context growth (E3 fin
    not done). It is the simplest named system and turns §2.3 from "mechanism proxy" to
    "P1 tested".
 3. **F-1, the SOTA matrix** (reading) — needed to *attribute* §2.2/2.3 to A1/A2 by paper.
-4. **Make request rate an explicit axis** (vary `--arrival-window` at fixed regime) —
-   the one confound that could reverse the regime ordering in §2.2-v2.
+4. **Request rate as a full axis** — done at seed 0 on two devices (§2.1, §2.2);
+   extend to three seeds and the RTX 3090 so it enters the phase diagram.
 5. **Calibrate a Jetson prefill curve** (or at least an L40S-relative factor) — the
    edge prefill slowdown sweep `[fig7]` says how much it matters.
 6. **Measure the link on campus off-VPN** (10 minutes) — our measured link is a lower

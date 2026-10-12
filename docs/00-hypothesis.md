@@ -266,3 +266,13 @@ Appended, not edited. Three seeds; "in every seed" rule for loses/beats.
   against bits/s (was 8× too cheap), per-direction FIFO link, write-back charged,
   pipelined fetch, chain pinned during fetch, infeasible requests charged full
   prefill. `--cost-model legacy` regenerates the 2026-09-30 rows to 1e-9.
+
+### Result entry 2 — 2026-10-12, request rate as an explicit axis (E2b, seed 0)
+
+Arrival window 7,200 → 28,800 → 115,200 s at 120 sessions, A100 + Jetson AGX. LRU-leaf
+hit rate in `lab_mid` / `lab_slow` is unchanged (0.44 → 0.50 / 0.42 → 0.43) while
+`coding` recovers (0.78 → 0.94): **the baseline's autolab-regime degradation is a
+tool-call-duration effect at fixed request rate**, which is the part of P2 that M2
+could not establish. For the offload *mechanism* P2 remains unsupported (entry 1):
+offload at the measured link loses at every window; at 1 Gb/s a wider window makes
+it win in the lab regimes. Full table: `experiments/E2-tier-sweep/result.md` §5b.7.
