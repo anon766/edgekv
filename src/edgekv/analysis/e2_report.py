@@ -77,7 +77,12 @@ LINK_LABEL = {"constrained_10m": "10 Mb/s\n(cellular)", "campus_wan_phoenix": "7
               "cloud_wan": "500 Mb/s\n(cloud)", "lan_1g": "1 Gb/s\n(LAN)",
               "none": "local DRAM\n(server_only)"}
 CELL = ["topology", "device", "link", "regime", "policy", "sessions"]
-OPT = ["cost_model", "edge_prefill_slowdown", "kv_bytes_scale"]
+# Every field that changes the simulated system. Missing one here makes
+# drop_duplicates() treat two different cells as one and keep whichever file sorted
+# last -- which is how the arrival-window rows silently displaced the amortised
+# stall-offload cells until 2026-10-12.
+OPT = ["cost_model", "edge_prefill_slowdown", "kv_bytes_scale", "arrival_window_s", "edge_nvme_bytes"]
+DEFAULT_EDGE_NVME = 1e12   # the literal every row before 2026-10-12 was produced under
 
 plt.rcParams.update({
     "figure.facecolor": C["surface"], "axes.facecolor": C["surface"],
@@ -106,6 +111,7 @@ def load_rows(paths) -> pd.DataFrame:
                             pass
     df = pd.DataFrame(rows)
     for k, v in (("cost_model", "legacy"), ("edge_prefill_slowdown", 1.0), ("kv_bytes_scale", 1.0),
+                 ("arrival_window_s", 7200.0), ("edge_nvme_bytes", DEFAULT_EDGE_NVME),
                  ("evict_wait_seconds", 0.0), ("link_queue_wait_seconds", 0.0),
                  ("ttft_p99", np.nan), ("link_backlog_max_s", 0.0), ("oracle_stalls", False)):
         if k not in df:
@@ -406,7 +412,8 @@ def fig_sensitivity_prefill(df, out, tag, device="jetson_agx_64g", sessions=120,
     """Mean TTFT vs edge-prefill slowdown factor, per policy, one panel per regime.
     The slowdown is UNCALIBRATED (no Jetson prefill measurement exists)."""
     d = df[(df.cost_model == "v2") & (df.device == device) & (df.sessions == sessions)
-           & (df.link == link) & (df.topology == "edge_gpu") & (df.kv_bytes_scale == 1.0)]
+           & (df.link == link) & (df.topology == "edge_gpu") & (df.kv_bytes_scale == 1.0)
+           & (df.edge_nvme_bytes == DEFAULT_EDGE_NVME)]
     if d.edge_prefill_slowdown.nunique() < 2:
         return
     factors = sorted(d.edge_prefill_slowdown.unique())
@@ -432,7 +439,8 @@ def fig_sensitivity_prefill(df, out, tag, device="jetson_agx_64g", sessions=120,
 def fig_sensitivity_kv(df, out, tag, link="campus_wan_phoenix"):
     """Blocked fraction and LRU-leaf TTFT vs KV bytes/token scale on the small devices."""
     d = df[(df.cost_model == "v2") & (df.link.isin([link, "none"])) & (df.edge_prefill_slowdown == 1.0)
-           & (df.device.isin(["jetson_orin_8g", "rtx3090_24g"])) & (df.topology == "server_only")]
+           & (df.device.isin(["jetson_orin_8g", "rtx3090_24g"])) & (df.topology == "server_only")
+           & (df.edge_nvme_bytes == DEFAULT_EDGE_NVME)]
     if d.kv_bytes_scale.nunique() < 2:
         return
     scales = sorted(d.kv_bytes_scale.unique(), reverse=True)
@@ -456,6 +464,68 @@ def fig_sensitivity_kv(df, out, tag, link="campus_wan_phoenix"):
     fig.suptitle("Small devices: what a quantised KV would buy — server_only, coding regime "
                  "(KV scale is a sensitivity axis, not a measurement)", x=0.01, ha="left", fontsize=10)
     fig.savefig(out / f"fig8_sens_kv_scale_{tag}.png")
+    plt.close(fig)
+
+
+def fig_sensitivity_nvme(df, out, tag, links=("campus_wan_phoenix", "lan_1g")):
+    """Edge local storage as an axis. Until 2026-10-12 edge NVMe was a 1 TB literal that
+    happened to equal the 40-session working set (1.08 TB unique KV), so offload never
+    crossed the link at 40 sessions. This shows, per NVMe size: offload's and local
+    spill's TTFT relative to LRU-leaf at the SAME size, and the bytes offload pushes
+    across the link. Seed-0 means; a sensitivity read-out, not a three-seed verdict."""
+    d = df[(df.cost_model == "v2") & (df.topology == "edge_gpu") & (df.edge_prefill_slowdown == 1.0)
+           & (df.kv_bytes_scale == 1.0) & (df.arrival_window_s == 7200.0) & (df.link.isin(links))]
+    if d.edge_nvme_bytes.nunique() < 2:
+        return
+    sizes = sorted(d.edge_nvme_bytes.unique())
+    # only sizes that have LRU-leaf AND the two policies on every device/link present
+    g = d.groupby(["device", "link", "regime", "sessions", "edge_nvme_bytes", "policy"])[
+        ["ttft_mean", "link_bytes", "hit_rate"]].mean().reset_index()
+    base = g[g.policy == "LRU-leaf"].rename(columns={"ttft_mean": "base_ttft"})[
+        ["device", "link", "regime", "sessions", "edge_nvme_bytes", "base_ttft"]]
+    m = g[g.policy != "LRU-leaf"].merge(base, on=["device", "link", "regime", "sessions", "edge_nvme_bytes"])
+    m["ratio"] = m.ttft_mean / m.base_ttft
+    m["link_TB"] = m.link_bytes / 1e12
+    m.to_csv(out / f"nvme_sensitivity_{tag}.csv", index=False)
+    pols = [p for p in ("LRU-leaf+demote", "LRU-leaf+demote-local") if p in set(m.policy)]
+    if not pols:
+        return
+    devs = [x for x in ("a100_80g", "jetson_agx_64g", "rtx3090_24g") if x in set(m.device)]
+    dcol = {"a100_80g": C["blue"], "jetson_agx_64g": C["aqua"], "rtx3090_24g": C["orange"]}
+    nrow = len(pols) + 1
+    fig, axes = plt.subplots(nrow, len(links), figsize=(4.6 * len(links), 2.9 * nrow), squeeze=False)
+    lab = lambda b: f"{b/1e9:.0f} GB" if b < 1e12 else f"{b/1e12:g} TB"
+    for j, link in enumerate(links):
+        for i, pol in enumerate(pols):
+            ax = axes[i][j]
+            for dev in devs:
+                for sess, ls in ((40, "--"), (120, "-")):
+                    dd = m[(m.policy == pol) & (m.link == link) & (m.device == dev) & (m.sessions == sess)]
+                    r = dd.groupby("edge_nvme_bytes").ratio.median().reindex(sizes)
+                    ax.plot(range(len(sizes)), r.values, ls, marker="o", color=dcol[dev], lw=2,
+                            label=f"{DEVICE_LABEL[dev].split(' (')[0]}, {sess} sess")
+            ax.axhline(1.0, color=C["ink2"], lw=1, ls=":")
+            ax.set_yscale("log")
+            ax.set_xticks(range(len(sizes)), [lab(b) for b in sizes])
+            ax.set_title(f"{pol} ÷ LRU-leaf mean TTFT, {LINK_LABEL[link].replace(chr(10), ' ')}", loc="left")
+            ax.set_ylabel("ratio (median over regimes)")
+        ax = axes[-1][j]
+        for dev in devs:
+            for sess, ls in ((40, "--"), (120, "-")):
+                dd = m[(m.policy == "LRU-leaf+demote") & (m.link == link) & (m.device == dev) & (m.sessions == sess)]
+                r = dd.groupby("edge_nvme_bytes").link_TB.mean().reindex(sizes)
+                ax.plot(range(len(sizes)), r.values, ls, marker="o", color=dcol[dev], lw=2)
+        ax.set_xticks(range(len(sizes)), [lab(b) for b in sizes])
+        ax.set_title(f"LRU-leaf+demote: bytes across the link (TB), {LINK_LABEL[link].replace(chr(10), ' ')}", loc="left")
+        ax.set_ylabel("TB per run")
+    axes[0][0].legend(fontsize=7, ncol=2)
+    for row in axes:
+        for ax in row:
+            ax.set_xlabel("edge NVMe capacity (assumed; 1 TB was the fixed value)")
+    fig.suptitle("Edge local storage as an axis: when the working set no longer fits locally, offload "
+                 "must cross the link (seed 0, v2 cost model)", x=0.01, ha="left", fontsize=10)
+    fig.tight_layout()
+    fig.savefig(out / f"fig10_sens_edge_nvme_{tag}.png")
     plt.close(fig)
 
 
@@ -527,7 +597,8 @@ def ablation_table(df_all, out, tag, device="a100_80g", sessions=120, topology="
     v2 (FIFO). Separates the units fix from the queue. Also link utilisation and peak
     backlog under v2, which say whether the queue is a burst or a steady overload."""
     d = df_all[(df_all.device == device) & (df_all.sessions == sessions) & (df_all.topology == topology)
-               & (df_all.edge_prefill_slowdown == 1.0) & (df_all.kv_bytes_scale == 1.0)]
+               & (df_all.edge_prefill_slowdown == 1.0) & (df_all.kv_bytes_scale == 1.0)
+               & (df_all.edge_nvme_bytes == DEFAULT_EDGE_NVME)]
     if d.cost_model.nunique() < 2:
         return None
     t = d.pivot_table(index=["policy", "regime", "link"], columns="cost_model", values="ttft_mean", aggfunc="mean")
@@ -556,7 +627,7 @@ def main():
     df = df_all[df_all.cost_model == a.cost_model] if a.cost_model else df_all
     # the headline analysis is at the default sensitivity settings
     base = df[(df.edge_prefill_slowdown == 1.0) & (df.kv_bytes_scale == 1.0)
-              & (df.arrival_window_s == 7200.0)]
+              & (df.arrival_window_s == 7200.0) & (df.edge_nvme_bytes == DEFAULT_EDGE_NVME)]
     agg = aggregate(base)
     extra = [c for c in ("fast_capacity_bytes", "sim_span_s", "n_requests")
              if c in base.columns] + [c for c in base.columns if c.startswith("stall_held_bs_")]
@@ -588,6 +659,7 @@ def main():
     fig_headline(agg, out, a.tag, link="lan_1g")
     fig_sensitivity_prefill(df, out, a.tag)
     fig_sensitivity_kv(df, out, a.tag)
+    fig_sensitivity_nvme(df, out, a.tag)
     ablation_table(df_all, out, a.tag)
     for topo in ("edge_gpu", "server_only"):
         rows = candidates_table(cls, out, a.tag, topo)
