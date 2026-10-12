@@ -555,7 +555,8 @@ def main():
     df_all = load_rows(a.rows)
     df = df_all[df_all.cost_model == a.cost_model] if a.cost_model else df_all
     # the headline analysis is at the default sensitivity settings
-    base = df[(df.edge_prefill_slowdown == 1.0) & (df.kv_bytes_scale == 1.0)]
+    base = df[(df.edge_prefill_slowdown == 1.0) & (df.kv_bytes_scale == 1.0)
+              & (df.arrival_window_s == 7200.0)]
     agg = aggregate(base)
     extra = [c for c in ("fast_capacity_bytes", "sim_span_s", "n_requests")
              if c in base.columns] + [c for c in base.columns if c.startswith("stall_held_bs_")]

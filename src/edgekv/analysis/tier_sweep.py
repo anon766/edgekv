@@ -86,7 +86,7 @@ DEFAULT_POLICIES = ["lru_drop", "lru_demote", "belady"]
 # Cell fields that identify a cell for resume/merge purposes. Anything that changes
 # the simulated system must be here, or a resumed run will skip cells it should run.
 CELL_KEY = ("topology", "device", "link", "regime", "policy", "sessions", "seed",
-            "cost_model", "edge_prefill_slowdown", "kv_bytes_scale")
+            "cost_model", "edge_prefill_slowdown", "kv_bytes_scale", "arrival_window_s")
 
 
 def git_sha() -> str:
@@ -182,7 +182,8 @@ def build_grid(a) -> list[dict]:
 def cell_key(row: dict) -> tuple:
     """Identity of a cell for resume purposes. Rows written before 2026-10-11 lack the
     newer fields; they default to the legacy values those rows were produced under."""
-    defaults = {"cost_model": "legacy", "edge_prefill_slowdown": 1.0, "kv_bytes_scale": 1.0}
+    defaults = {"cost_model": "legacy", "edge_prefill_slowdown": 1.0, "kv_bytes_scale": 1.0,
+                "arrival_window_s": 7200.0}
     key = []
     for k in CELL_KEY:
         v = row.get(k, defaults.get(k))
