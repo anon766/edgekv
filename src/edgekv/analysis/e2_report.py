@@ -522,6 +522,26 @@ def fig_headline(agg, out, tag, link="campus_wan_phoenix", sessions=120, topolog
     plt.close(fig)
 
 
+def ablation_table(df_all, out, tag, device="a100_80g", sessions=120, topology="edge_gpu"):
+    """Side by side: mean TTFT per policy x link x regime under legacy / v2_unconstrained /
+    v2 (FIFO). Separates the units fix from the queue. Also link utilisation and peak
+    backlog under v2, which say whether the queue is a burst or a steady overload."""
+    d = df_all[(df_all.device == device) & (df_all.sessions == sessions) & (df_all.topology == topology)
+               & (df_all.edge_prefill_slowdown == 1.0) & (df_all.kv_bytes_scale == 1.0)]
+    if d.cost_model.nunique() < 2:
+        return None
+    t = d.pivot_table(index=["policy", "regime", "link"], columns="cost_model", values="ttft_mean", aggfunc="mean")
+    t.to_csv(out / f"ablation_cost_model_{device}_{tag}.csv")
+    v2 = d[d.cost_model == "v2"].copy()
+    if len(v2):
+        v2["up_util"] = v2.get("link_busy_up_s", 0) / v2.sim_span_s.replace(0, np.nan)
+        v2["down_util"] = v2.get("link_busy_down_s", 0) / v2.sim_span_s.replace(0, np.nan)
+        u = v2.groupby(["policy", "regime", "link"])[["up_util", "down_util", "link_backlog_max_s",
+                                                      "evict_wait_seconds", "transfer_seconds"]].mean()
+        u.to_csv(out / f"link_utilisation_{device}_{tag}.csv")
+    return t
+
+
 def main():
     ap = argparse.ArgumentParser(description=__doc__)
     ap.add_argument("--rows", nargs="+", default=["results/e2"])
@@ -532,9 +552,8 @@ def main():
     out = pathlib.Path(a.out)
     out.mkdir(parents=True, exist_ok=True)
 
-    df = load_rows(a.rows)
-    if a.cost_model:
-        df = df[df.cost_model == a.cost_model]
+    df_all = load_rows(a.rows)
+    df = df_all[df_all.cost_model == a.cost_model] if a.cost_model else df_all
     # the headline analysis is at the default sensitivity settings
     base = df[(df.edge_prefill_slowdown == 1.0) & (df.kv_bytes_scale == 1.0)]
     agg = aggregate(base)
@@ -568,6 +587,7 @@ def main():
     fig_headline(agg, out, a.tag, link="lan_1g")
     fig_sensitivity_prefill(df, out, a.tag)
     fig_sensitivity_kv(df, out, a.tag)
+    ablation_table(df_all, out, a.tag)
     for topo in ("edge_gpu", "server_only"):
         rows = candidates_table(cls, out, a.tag, topo)
         if rows:

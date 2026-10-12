@@ -102,13 +102,33 @@ prefill to fetch. `[fig4_cost_decomp_a100_80g_lab_mid_v1.png]`
 **v2 (corrected model: bytes vs bits fixed, link a per-direction FIFO, a request waits for
 the write-backs its eviction forced):** `[v2 — filled from results/e2b, see §2.2-v2 below]`
 
-**Why:** a 75 Mb/s link carries ~15 MB/s upstream. The trace's eviction churn is
-3–10 TB per run. Any policy that ships evicted KV by default asks the link for more
-than it has, and every request then queues behind hours of write-back it did not
-cause. The datacenter version of the same policy never meets this because 27 GB/s
-local DRAM is 1,800× faster than the link. **Condition:** contention — at 40 sessions on
-an A100 (hit rate 93 %, little churn) offload is close to free at any link speed; the
-inversion appears with the working set / capacity ratio, not with the link alone.
+**What the ablation says the collapse is made of** `[ablation_cost_model_a100_80g_v2.csv,
+link_utilisation_a100_80g_v2.csv]` (A100, 120 sessions, `coding`, mean TTFT of
+`LRU-leaf+demote`; LRU-leaf is 4.3–4.6 s):
+
+| cost model | 10 Mb/s | 75 Mb/s (measured) | 500 Mb/s | 1 Gb/s |
+|---|---|---|---|---|
+| legacy (link 8× too cheap, write-back free, chain ping-pong) | 16.1 s | 3.9 s | 3.1 s | 2.1 s |
+| v2_unconstrained (correct units, write-back priced, **no queue**) | 10.1 s | **2.1 s** | 1.2 s | 1.1 s |
+| v2 (correct units, per-direction FIFO, eviction waits for write-back) | ~10⁶ s | **~10⁴ s** | ~10³ s | ~10² s |
+
+So: **priced transfer by transfer, offload-by-default wins at ≥ 75 Mb/s — exactly what
+a per-request amortisation argument predicts.** What it misses is that the policy asks
+the link for 3.2 TB per run, almost all of it during the hours when 120 sessions are
+active (average upstream utilisation over the 154 h simulated span is ~40 %; the peak
+backlog is tens of hours). The moment the link is a finite shared resource, every
+eviction queues behind the write-backs before it. **Why:** a 121 Mb/s upstream carries
+15 MB/s; one evicted 64-token block is 3.67 MB; the policy evicts ~0.9 M blocks across
+the link per run. The datacenter version never meets this because 27 GB/s local DRAM
+is 1,800× faster. **Conditions:** (i) contention — at 40 sessions on an A100 (hit 93 %,
+little churn) offload is near-free at every link speed; (ii) burstiness — with the same
+bytes spread over the longer `lab_slow` span, offload at 1 Gb/s *beats* LRU-leaf
+(0.5×) while at `coding` it loses (262×). That second condition is the request-rate
+confound F-3 warned about, now visible in a policy ranking. **How much of the collapse is
+real** depends on write-back semantics (a real system with a bounded staging buffer
+stalls the evicting request, as modelled, or drops — which is the cost-aware policy);
+the ordering offload < drop at the measured link holds under both v2 models at
+10 Mb/s and under the FIFO model everywhere below 1 Gb/s.
 
 ### 2.3 Offloading *during tool-call stalls* makes it worse, not better, at lab timescales
 
@@ -127,11 +147,25 @@ mechanism ship more bytes (10 TB in coding → 104 TB in lab_slow per run for T 
 and per-session amortisation reasoning ignores that the link is shared. Assumption A2
 ("stalls amortise the round trip") is a per-session statement; the failure is aggregate.
 
-### 2.4 Capacity, not policy, is the problem on small devices
+### 2.4 Capacity, not policy, is the problem on small devices — and footprint fixes it
 
-`[fig5_infeasibility_v1.png]` 57 % / 24 % of requests cannot fit a Jetson Orin 8 GB /
-RTX 3090 at the measured fp16 KV geometry. `[fig8_sens_kv_scale_v2.png — filled from
-results/e2b]` shows what int8 / int4 KV would buy.
+`[fig5_infeasibility_v1.png, fig8_sens_kv_scale_v2.png, results/e2b/sweep_e2b-kv*_seed0.jsonl]`
+At the measured fp16 geometry (57,344 B/token), 57 % / 24 % of 120-session requests
+cannot fit a Jetson Orin 8 GB / RTX 3090. Scaling KV bytes per token (a sensitivity
+axis standing in for KV quantisation; **not a measurement**):
+
+| device, 120 sessions | fp16 (measured) | ×0.5 (≈ int8) | ×0.25 (≈ int4) |
+|---|---|---|---|
+| RTX 3090: requests that cannot fit | 24 % | **0 %** | 0 % |
+| RTX 3090: LRU-leaf hit / mean TTFT | 21 % / 18.3 s | 34 % / 14.6 s | 45 % / 12.2 s |
+| Jetson Orin 8 GB: requests that cannot fit | 57 % | 24 % | **0 %** |
+| Jetson Orin 8 GB: LRU-leaf hit / mean TTFT | 8 % / 20.7 s | 21 % / 18.3 s | 34 % / 14.6 s |
+| Jetson Orin 8 GB: with local DRAM spill, mean TTFT | 19.8 s | 13.8 s | **0.43 s** |
+
+(server_only topology, mean over regimes, seed 0.) **Why:** the request has to fit before
+any policy matters; halving the footprint moves a device one class up the table in §1.
+The last row is the Phase II target for small devices: footprint reduction *plus* local
+spill, not eviction policy.
 
 ## 3. Approaches worth pursuing, with the evidence so far
 
