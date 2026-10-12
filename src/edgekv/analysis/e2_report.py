@@ -26,6 +26,7 @@ from __future__ import annotations
 import argparse
 import json
 import pathlib
+import re
 
 import matplotlib
 matplotlib.use("Agg")
@@ -284,7 +285,7 @@ def fig_phase(cls, out, tag, policy, devices=("jetson_agx_64g", "a100_80g"), ses
     fig.suptitle(f"{POLICY_SHORT.get(policy, policy)} vs LRU-leaf: mean-TTFT ratio over link × tool-call "
                  f"regime ({topology}, {sessions} sessions). ▼ loses in every seed, ▲ beats in every "
                  f"seed, = overlapping seeds{title_note}", x=0.01, ha="left", fontsize=9.5)
-    safe = policy.replace(" ", "").replace("(", "").replace(")", "").replace("+", "_")
+    safe = re.sub(r"[^A-Za-z0-9_-]+", "_", policy.replace("+", "_")).strip("_")
     fig.savefig(out / f"fig3_phase_{safe}_{topology}_{sessions}s_{tag}.png")
     plt.close(fig)
 
@@ -372,6 +373,9 @@ def fig_idle_kv(agg, out, tag, topology="server_only", sessions=120):
     if not cols:
         return
     d = agg[(agg.policy == "LRU-leaf") & (agg.topology == topology) & (agg.sessions == sessions)]
+    if topology != "server_only":
+        # LRU-leaf never touches the link, so any one link profile is representative
+        d = d[d.link == sorted(set(d.link))[0]] if len(d) else d
     if d.empty:
         return
     fig, axes = plt.subplots(1, len(DEVICES), figsize=(10, 3), sharey=True)
@@ -389,10 +393,11 @@ def fig_idle_kv(agg, out, tag, topology="server_only", sessions=120):
             bottom += np.nan_to_num(v)
         ax.set_xticks(range(len(REGIMES)), REGIMES, rotation=45, fontsize=7.5, ha="right")
         ax.set_title(DEVICE_LABEL[dev].replace(" (", "\n("), loc="left", fontsize=8.5)
-    axes[0].set_ylabel("% of device KV byte-seconds\nheld by a session mid-stall")
+    axes[0].set_ylabel("% of device KV byte-seconds\nretained through a stall")
     axes[-1].legend(title="stall length", loc="upper left", bbox_to_anchor=(1.02, 1))
-    fig.suptitle(f"KV pinned on the device while its session waits on a tool — LRU-leaf, {topology}, "
-                 f"{sessions} sessions", x=0.01, ha="left", fontsize=10)
+    fig.suptitle(f"Device KV that sat idle through an ENTIRE tool-call stall and was still there when the "
+                 f"session returned — LRU-leaf, {topology}, {sessions} sessions", x=0.01, y=1.06, ha="left",
+                 fontsize=10)
     fig.savefig(out / f"fig6_idle_kv_{topology}_{tag}.png")
     plt.close(fig)
 

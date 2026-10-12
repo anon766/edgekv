@@ -128,6 +128,14 @@ def test_idle_kv_is_per_session_and_bucketed_by_stall():
     assert s["stall_held_bs_gt1h"] == 0.0
     assert s["idle_hbm_byte_seconds"] == pytest.approx(2 * BB * 5.0 + 3 * BB * 3593.0)
     assert s["sim_span_s"] == 3600.0
+    # Retained vs demand: if another session evicts A's KV mid-stall, "retained" drops
+    # to what survived, "demand" keeps what A held when it left.
+    ev2 = [(0.0, "A", (1, 2, 3, 4), 4 * BS, 1.0),
+           (10.0, "B", (11, 12, 13, 14, 15, 16), 6 * BS, 1.0),   # evicts 2 of A's 4
+           (1000.0, "A", (1, 2, 3, 4, 5), 5 * BS, 1.0)]
+    s2 = _run(_edge_stack(nblocks=8), LRULeafDrop(), ev2).summary()
+    assert s2["stall_demand_bs_5m_1h"] == pytest.approx(4 * BB * 999.0)
+    assert s2["stall_held_bs_5m_1h"] == pytest.approx(2 * BB * 999.0)
 
 
 def test_recompute_scale_multiplies_prefill_only():

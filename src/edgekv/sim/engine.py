@@ -32,8 +32,10 @@ WHAT CHANGED ON 2026-10-11 (cost model v2; `legacy=True` reproduces the 2026-09-
   * A request's promotions are one pipelined fetch per source tier (RTT once), and
     cannot start before the data has finished arriving at that tier.
   * Idle-KV accounting uses the session's ACTUAL stall (next arrival - response end),
-    per session, bucketed by stall length. The old figure multiplied the whole fast
-    tier by the LLM call time, which measured neither thing it was named for.
+    per session, bucketed by stall length, and counts only KV that was still on the
+    device when the session returned ("retained"; "demand" = what it held when it
+    left). The old figure multiplied the whole fast tier by the LLM call time, which
+    measured neither thing it was named for.
   * `oracle_stalls=True` hands policies the true stall duration (an oracle ablation,
     kept separate from prediction as base.Policy requires).
   * `recompute_scale` multiplies prefill time, so an edge GPU without its own
@@ -87,7 +89,8 @@ class RunResult:
     link_busy_up_s: float = 0.0
     link_busy_down_s: float = 0.0
     idle_hbm_byte_seconds: float = 0.0
-    stall_held_byte_seconds: dict = field(default_factory=dict)
+    stall_held_byte_seconds: dict = field(default_factory=dict)      # retained through the stall
+    stall_demand_byte_seconds: dict = field(default_factory=dict)    # held at stall start x stall
     fast_capacity_bytes: float = 0.0
     sim_span_s: float = 0.0
     occupancy_samples: list[dict] = field(default_factory=list)
@@ -136,6 +139,7 @@ class RunResult:
         }
         for name, _hi in STALL_BUCKETS:
             out[f"stall_held_bs_{name}"] = self.stall_held_byte_seconds.get(name, 0.0)
+            out[f"stall_demand_bs_{name}"] = self.stall_demand_byte_seconds.get(name, 0.0)
         return out
 
 
@@ -202,11 +206,25 @@ class Engine:
         # request arriving. Stalls are emitted on_tool_call_start when a response
         # ends, on_tool_call_end when the session returns.
         stall_open: set = set()
+        # session -> (chain it held when it stalled, stall length, fast-tier bytes then)
+        open_stall: dict = {}
 
         for step, (t, si, chain, intok, api) in enumerate(self.ev):
             if si in stall_open:
                 self.policy.on_tool_call_end(c, si, t)
                 stall_open.discard(si)
+            # Idle-KV accounting for the stall that just ended. "Retained" counts only
+            # the blocks still on the device when the session returns -- what a policy
+            # that reclaimed KV during stalls could have had. "Demand" is what the
+            # session held when it left; LRU may have evicted much of it meanwhile.
+            prev = open_stall.pop(si, None)
+            if prev is not None:
+                prev_chain, gap, held_start = prev
+                held_end = c.chain_blocks_in(prev_chain, self.fast) * c.block_bytes
+                bname = _bucket(gap)
+                r.stall_held_byte_seconds[bname] = r.stall_held_byte_seconds.get(bname, 0.0) + held_end * gap
+                r.stall_demand_byte_seconds[bname] = r.stall_demand_byte_seconds.get(bname, 0.0) + held_start * gap
+                r.idle_hbm_byte_seconds += held_end * gap
 
             c.step = step
             n = len(chain)
@@ -298,11 +316,7 @@ class Engine:
             # server-only literature never reports. Bucketed by stall length so the
             # autolab regime's share is visible.
             if gap is not None and gap > 0:
-                held = c.chain_blocks_in(chain, self.fast) * c.block_bytes
-                bs = held * gap
-                r.idle_hbm_byte_seconds += bs
-                bname = _bucket(gap)
-                r.stall_held_byte_seconds[bname] = r.stall_held_byte_seconds.get(bname, 0.0) + bs
+                open_stall[si] = (chain, gap, c.chain_blocks_in(chain, self.fast) * c.block_bytes)
 
             if self.occupancy_every and step % self.occupancy_every == 0:
                 r.occupancy_samples.append({"t": t, **c.occupancy()})
