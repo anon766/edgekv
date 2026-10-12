@@ -371,6 +371,86 @@ def fig_idle_kv(agg, out, tag, topology="server_only", sessions=120):
     plt.close(fig)
 
 
+def fig_sensitivity_prefill(df, out, tag, device="jetson_agx_64g", sessions=120, link="campus_wan_phoenix"):
+    """Mean TTFT vs edge-prefill slowdown factor, per policy, one panel per regime.
+    The slowdown is UNCALIBRATED (no Jetson prefill measurement exists)."""
+    d = df[(df.cost_model == "v2") & (df.device == device) & (df.sessions == sessions)
+           & (df.link == link) & (df.topology == "edge_gpu") & (df.kv_bytes_scale == 1.0)]
+    if d.edge_prefill_slowdown.nunique() < 2:
+        return
+    factors = sorted(d.edge_prefill_slowdown.unique())
+    pols = [p for p in POLICY_COLOR if p in set(d.policy)]
+    fig, axes = plt.subplots(1, len(REGIMES), figsize=(2.4 * len(REGIMES), 3.2), sharey=True)
+    for ax, reg in zip(axes, REGIMES):
+        for p in pols:
+            dd = d[(d.regime == reg) & (d.policy == p)].groupby("edge_prefill_slowdown")["ttft_mean"].mean()
+            dd = dd.reindex(factors)
+            ax.plot(factors, dd.values, "-o", color=POLICY_COLOR[p], lw=2, ms=5, label=POLICY_SHORT.get(p, p))
+        ax.set_xscale("log"); ax.set_yscale("log")
+        ax.set_xticks(factors, [f"×{f:g}" for f in factors])
+        ax.set_title(reg, loc="left")
+        ax.set_xlabel("edge prefill slowdown vs L40S")
+    axes[0].set_ylabel("mean TTFT (s), log")
+    axes[-1].legend(loc="upper left", bbox_to_anchor=(1.02, 1))
+    fig.suptitle(f"Sensitivity to edge prefill speed — {DEVICE_LABEL[device]}, {sessions} sessions, "
+                 f"{LINK_LABEL[link].replace(chr(10), ' ')} (slowdown factor is UNCALIBRATED)", x=0.01, ha="left", fontsize=10)
+    fig.savefig(out / f"fig7_sens_prefill_{device}_{tag}.png")
+    plt.close(fig)
+
+
+def fig_sensitivity_kv(df, out, tag, link="campus_wan_phoenix"):
+    """Blocked fraction and LRU-leaf TTFT vs KV bytes/token scale on the small devices."""
+    d = df[(df.cost_model == "v2") & (df.link.isin([link, "none"])) & (df.edge_prefill_slowdown == 1.0)
+           & (df.device.isin(["jetson_orin_8g", "rtx3090_24g"])) & (df.topology == "server_only")]
+    if d.kv_bytes_scale.nunique() < 2:
+        return
+    scales = sorted(d.kv_bytes_scale.unique(), reverse=True)
+    lab = {1.0: "fp16\n(measured)", 0.5: "int8\n(×0.5)", 0.25: "int4\n(×0.25)"}
+    fig, axes = plt.subplots(1, 3, figsize=(10.5, 3.2))
+    cols = {"jetson_orin_8g": C["yellow"], "rtx3090_24g": C["orange"]}
+    for dev in ("jetson_orin_8g", "rtx3090_24g"):
+        for sess, ls in ((40, "--"), (120, "-")):
+            dd = d[(d.device == dev) & (d.sessions == sess) & (d.policy == "LRU-leaf") & (d.regime == "coding")]
+            g = dd.groupby("kv_bytes_scale")[["blocked_frac", "ttft_mean", "hit_rate"]].mean().reindex(scales)
+            x = range(len(scales))
+            axes[0].plot(x, 100 * g.blocked_frac, ls, marker="o", color=cols[dev], lw=2,
+                         label=f"{DEVICE_LABEL[dev].split(' (')[0]}, {sess} sess")
+            axes[1].plot(x, 100 * g.hit_rate, ls, marker="o", color=cols[dev], lw=2)
+            axes[2].plot(x, g.ttft_mean, ls, marker="o", color=cols[dev], lw=2)
+    for ax, t, yl in zip(axes, ("Requests that cannot fit (%)", "LRU-leaf hit rate (%)", "LRU-leaf mean TTFT (s)"),
+                         ("% of requests", "%", "seconds")):
+        ax.set_xticks(range(len(scales)), [lab.get(s, f"×{s:g}") for s in scales])
+        ax.set_title(t, loc="left"); ax.set_ylabel(yl)
+    axes[0].legend(fontsize=7)
+    fig.suptitle("Small devices: what a quantised KV would buy — server_only, coding regime "
+                 "(KV scale is a sensitivity axis, not a measurement)", x=0.01, ha="left", fontsize=10)
+    fig.savefig(out / f"fig8_sens_kv_scale_{tag}.png")
+    plt.close(fig)
+
+
+def candidates_table(cls, out, tag, topology="edge_gpu"):
+    """For each (device, link, regime, sessions): LRU-leaf TTFT, best of {drop, demote},
+    and each candidate's TTFT and ratio to LRU-leaf. Median/min/max over cells per policy."""
+    d = cls[(cls.topology == topology)]
+    if d.empty:
+        return
+    piv = d.pivot_table(index=["device", "link", "regime", "sessions"], columns="policy",
+                        values="ttft_mean_mean")
+    piv.to_csv(out / f"candidates_ttft_{topology}_{tag}.csv")
+    rows = []
+    for p in piv.columns:
+        if p == "LRU-leaf":
+            continue
+        r = piv[p] / piv["LRU-leaf"]
+        v = d[d.policy == p].verdict.value_counts()
+        rows.append({"policy": p, "cells": int(r.notna().sum()), "ratio_median": float(r.median()),
+                     "ratio_min": float(r.min()), "ratio_max": float(r.max()),
+                     "beats": int(v.get("beats", 0)), "same": int(v.get("same", 0)),
+                     "loses": int(v.get("loses", 0))})
+    pd.DataFrame(rows).to_csv(out / f"candidates_summary_{topology}_{tag}.csv", index=False)
+    return rows
+
+
 def main():
     ap = argparse.ArgumentParser(description=__doc__)
     ap.add_argument("--rows", nargs="+", default=["results/e2"])
@@ -412,6 +492,12 @@ def main():
             fig_cost_decomposition(agg, out, a.tag, device=dev, regime=reg)
     fig_idle_kv(agg, out, a.tag, "server_only")
     fig_idle_kv(agg, out, a.tag, "edge_gpu")
+    fig_sensitivity_prefill(df, out, a.tag)
+    fig_sensitivity_kv(df, out, a.tag)
+    for topo in ("edge_gpu", "server_only"):
+        rows = candidates_table(cls, out, a.tag, topo)
+        if rows:
+            print(topo, json.dumps(rows, indent=1))
     print(f"wrote figures and tables to {out}")
 
 

@@ -124,7 +124,7 @@ def one_cell(cell: dict) -> dict:
         link_profile=None if cell["topology"] == "server_only" else cell["link"],
         capacity_overrides=caps,
         allow_uncalibrated=["server_hbm", "server_nvme", "edge_hbm"],
-        link_model="unconstrained" if legacy else "fifo",
+        link_model="fifo" if cell.get("cost_model", "v2") == "v2" else "unconstrained",
         legacy_link_units=legacy,
     )
 
@@ -233,8 +233,10 @@ def main() -> None:
     ap.add_argument("--arrival-window", type=float, default=7200.0)
     ap.add_argument("--seed", type=int, default=0)
     ap.add_argument("--model", default="qwen2.5-7b")
-    ap.add_argument("--cost-model", choices=["v2", "legacy"], default="v2",
-                    help="legacy reproduces the 2026-09-30 grid's arithmetic exactly")
+    ap.add_argument("--cost-model", choices=["v2", "v2_unconstrained", "legacy"], default="v2",
+                    help="v2: bytes/bits fixed, FIFO link, write-back charged. v2_unconstrained: "
+                         "same prices but every transfer alone on the link (ablation of the "
+                         "queue). legacy: reproduces the 2026-09-30 grid's arithmetic exactly")
     ap.add_argument("--edge-prefill-slowdown", type=float, default=1.0,
                     help="multiply prefill time in edge topologies (sensitivity axis)")
     ap.add_argument("--kv-bytes-scale", type=float, default=1.0,
