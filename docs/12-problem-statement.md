@@ -7,6 +7,17 @@ rows in `results/e2/` (old cost model, "v1") or `results/e2b/` (corrected cost m
 "v2"); the figure or table it comes from is named in brackets. Measured results,
 model-derived results and hypotheses are labelled as such throughout.
 
+**What Phase II builds is a system, not an eviction rule.** EdgeKV is meant to be the
+KV-context service for an edge-server agent deployment: the layer between the lab's
+agent/orchestrator and the serving engines on both hosts that decides where each
+session's context lives, when and over which link it moves, where the next prefill
+runs, and how much of it to keep. The published agent-aware managers are single-host
+eviction policies inside one engine. §3 therefore lists the system's *components* and
+the evidence for each; §4 states the problem at that level; §6 lists what the harness
+still lacks to evaluate a system rather than a policy. (Until 2026-10-12 this document
+and `docs/06-design.md` framed the deliverable as a `Policy` subclass; the evidence
+below is what argues against that framing.)
+
 Companion documents: `experiments/E2-tier-sweep/result.md` (full write-up, limitations),
 `experiments/E2-tier-sweep/finding-01-infeasibility.md`, `finding-02-link-oblivious-offload.md`,
 `docs/00-hypothesis.md` (frozen predictions), `docs/13-progress-2026-10-11.md` (how this
@@ -228,14 +239,26 @@ any policy matters; halving the footprint moves a device one class up the table 
 The last row is the Phase II target for small devices: footprint reduction *plus* local
 spill, not eviction policy.
 
-## 3. Approaches worth pursuing, with the evidence so far
+## 3. Approaches to improve — the system's components, and the evidence for each
 
-| approach | mechanism | evidence | status |
+The approaches tested in E2b were run as policies behind the simulator's `Policy`
+interface because that is what the harness could express. Read as a system, each one
+is a *proxy for a component* of EdgeKV. The table keeps the letters A–D used elsewhere
+in this document.
+
+| component of EdgeKV | what it does | proxy tested, and evidence | status |
 |---|---|---|---|
-| **A. Never cross the link by default: spill locally (DRAM → NVMe), drop at the host boundary** | removes the write-back queue entirely; local NVMe at 1.35 GB/s read is 90× faster than the measured link | **beats LRU-leaf in all 120 three-seed edge cells**: mean TTFT 0.21× (0.18–0.88×), p95 6–9 s vs 31–65 s; zero link bytes; implied NVMe write utilisation 2–18 % of the span; ranking unchanged at ×3 / ×10 slower edge prefill `[fig9, candidates_summary_edge_gpu_v2.csv]` | implemented (`policies/edge_aware.py`), swept, **strongest candidate** |
-| **B. Cost-aware placement: spill across the link only when the estimated round trip (through the live queue) beats re-prefilling the prefix** | the rule M1 implies; degenerates to A on slow links and to offload on fast ones | identical to A in every default cell (never crosses the link: a 5.5 GB prefix fetches in 44 s at 1 Gb/s, prefills in 15 s); at ×10 slower prefill it starts to offload at ≥ 500 Mb/s and queues behind its own traffic (16 s vs 5 s for A) — a per-block cost rule under-prices the backlog it creates `[§3.1]` | implemented, swept; needs a link *budget*, not a per-block price |
-| **C. Stall-aware retention (keep, don't spill, the KV of sessions that will return)** | the 8–18 pt oracle headroom in §2.1 is the KV LRU throws away mid-stall; §2.1b shows LRU already frees ¾ of stalled KV, so the lever is *which* to keep | oracle only (Belady-leaf 0.66× LRU-leaf median, beats in 116/130 cells); no online policy yet `[fig2, fig6]` | characterised, not yet built; needs a return-time predictor (TraceLab tool-time distributions exist) |
-| **D. Footprint reduction for small devices (KV quantisation, chunking, smaller model)** | infeasible requests become feasible | int8 → RTX 3090 0 % infeasible; int4 → Jetson Orin 0 %; with local spill, Orin mean TTFT 19.8 → 0.43 s `[fig8, §2.4]` | sensitivity only; needs a measured quantised-KV geometry |
+| **1. Edge storage tier manager** — the KV lives on the edge host by default: device → DRAM → NVMe with write-back; the host boundary is where it is *dropped*, not shipped | removes the write-back queue on the link entirely; local NVMe at 1.35 GB/s read is 90× faster than the measured link | **A. local spill** (`LRU-leaf+demote-local`): **beats LRU-leaf in all 120 three-seed edge cells**: mean TTFT 0.21× (0.18–0.88×), p95 6–9 s vs 31–65 s; zero link bytes; implied NVMe write utilisation 2–18 % of the span; ranking unchanged at ×3 / ×10 slower edge prefill `[fig9, candidates_summary_edge_gpu_v2.csv]`. **Caveat:** rests on an *assumed* 1 TB of edge NVMe; the edge-NVMe axis (§0, jobs 13984821–23) says how much | proxy implemented and swept; the component itself (capacity sizing, write-back, the sequential-vs-random NVMe question) is design work |
+| **2. Link transfer scheduler** — the edge↔server link is a *budgeted, shared* resource owned by one component, not a price inside each eviction decision | admits transfers against a bandwidth budget per direction; bounds staging; decides *when* a transfer is worth starting | **B. cost-aware placement** (`LRU-leaf+cost-aware`) is the per-decision version and is the *negative result* that motivates the component: identical to A in every default cell (never crosses the link: a 5.5 GB prefix fetches in 44 s at 1 Gb/s, prefills in 15 s); at ×10 slower prefill it starts to offload at ≥ 500 Mb/s and queues behind its own traffic (16 s vs 5 s for A) — a per-block rule under-prices the backlog it creates `[§3.1]`. §2.2–2.3: every offload mechanism, even with true stall lengths and JIT prefetch, oversubscribes the link because nothing owns it | not built; the simulator's FIFO `LinkQueue` is the resource, not the scheduler |
+| **3. Retention driven by protocol signals** — what to *keep* on the device through a stall, using the lab orchestrator's knowledge of the next step and its duration instead of recency | the 8–18 pt oracle headroom in §2.1 is the KV LRU throws away mid-stall; §2.1b shows LRU already frees ¾ of stalled KV, so the lever is *which* to keep. §2.3 says the same signal must drive *retention*, not offload: given the true stall lengths, offloading during stalls still loses | **C. stall-aware retention**: oracle only (Belady-leaf 0.66× LRU-leaf median, beats in 116/130 cells); no online policy yet `[fig2, fig6]` | characterised, not built; the one component that *is* a policy, and the one that needs an interface to the orchestrator (UniLabOS step plans; TraceLab tool-time distributions as the fallback predictor) |
+| **4. Footprint layer** for small devices — quantised KV, chunked or windowed contexts, smaller model | makes infeasible requests feasible before any of the above matters | **D.** int8 → RTX 3090 0 % infeasible; int4 → Jetson Orin 0 %; with local spill, Orin mean TTFT 19.8 → 0.43 s `[fig8, §2.4]` | sensitivity only; needs a measured quantised-KV geometry |
+| **5. Prefill placement** — for a request whose context is not on the device, run the prefill on the edge GPU or on the server and ship the result (or the tokens) | the decision a small edge next to a large, shared cloud actually faces; also the only way a busy cloud enters the picture | **none.** The simulator always re-prefills on the edge GPU and models the server as an idle, dedicated spill target with no other tenants | not expressible in the current engine (§6) |
+
+What the table says about priorities: components 1 and 4 have measured, repeatable
+evidence; component 2 has a measured negative result that defines its requirement
+(budget the link, do not price it per block); component 3 has a measured ceiling and
+no implementation; component 5 has nothing, and is the piece that distinguishes an
+edge-server *system* from an edge *policy*.
 
 ### 3.1 Sensitivity: does a slower edge GPU change the ranking? (`fig7_sens_prefill_jetson_agx_64g_v2.png`, `results/e2b/sweep_e2b-slow{3,10}_seed0.jsonl`)
 
@@ -263,7 +286,9 @@ point.
 
 ## 4. The research problem, stated
 
-> **Agent-aware KV-cache managers treat spilling KV as cheap and recomputing it as the
+**The finding.**
+
+> Agent-aware KV-cache managers treat spilling KV as cheap and recomputing it as the
 > loss to avoid. At the edge the costs invert — fetching a median context over the
 > measured link takes 9 min against 15 s to re-prefill (M1) — and, more importantly,
 > the link is a *shared, finite* resource that per-request offload reasoning never
@@ -273,15 +298,37 @@ point.
 > loses to plain LRU by 10³–10⁴× in mean TTFT, while the identical mechanisms win by
 > 2–8× in a datacenter. Meanwhile plain LRU itself leaves 8–18 points of hit rate on
 > the table because recency evicts exactly the sessions about to return from an
-> instrument, and the two small devices cannot hold a single request at all.**
+> instrument, and the two small devices cannot hold a single request at all.
+
+**The system problem.**
+
+> The published managers are *single-host eviction policies inside one serving
+> engine*. What an autolab deployment needs is a **KV-context service for a two-host,
+> link-limited, protocol-driven agent**: a layer between the lab orchestrator and the
+> serving engines on the edge and the server that, for every session's context,
+> decides **where it lives** (device, edge DRAM/NVMe, server), **when and over which
+> budgeted link it moves**, **where the next prefill runs**, and **how much of it to
+> keep**, using a signal no datacenter manager has — the orchestrator's knowledge of
+> the next instrument step and how long it will take.
 >
-> **The problem for Phase II is therefore a *placement and retention* policy for a
-> two-host, link-limited KV hierarchy that (i) spills locally and treats the link as
-> a budgeted resource rather than a per-block price, (ii) decides what to *keep* on
-> the device through a stall using return-time information rather than recency, and
-> (iii) for sub-24 GB devices, reduces footprint before any of that matters.** The
-> first of these already exists as a baseline that beats LRU by 4–5× in every cell;
-> the second has a measured 8–18 pt ceiling; the third has a measured sensitivity.
+> E2 shows that one component already changes the outcome by 4–5× (keep KV on the
+> edge host), fixes the requirement on a second by a measured failure (the link must
+> be budgeted by one owner, not priced per request), bounds a third at 8–18 points
+> (retention by return time), shows the fourth is a precondition on small devices
+> (footprint), and cannot yet evaluate the fifth (prefill placement between a small
+> edge and a shared cloud) because the harness has no notion of where compute runs or
+> of other tenants on the server.
+
+**Why this is a system and not a policy.** A `Policy` in our harness answers one
+question — which block to evict and where to put it — inside an engine that has
+already decided where the request runs (the edge GPU) and models the server as an
+idle, dedicated spill target. Components
+1, 2 and 5 are not answers to that question: the tier manager owns capacity and
+write-back on a host, the scheduler owns the link, placement owns where the GPU work
+happens. Component 3 is the only one a policy can express, and it needs an interface
+to the orchestrator that no engine exposes. The acceptance test in `docs/06-design.md`
+(beat LRU-leaf and the SOTA policies at the edge, no regression in `server_only`)
+still applies, but to the service as a whole on a harness that can run it.
 
 What makes this *defensible* rather than anecdotal: the baseline is a production
 policy on real agent traces with calibrated constants and a vLLM-validated cache
@@ -312,10 +359,22 @@ results are sensitivities on uncalibrated factors.
 **Not established:** anything about TokenCake / CacheScout / CacheTTL *by name* (no
 reimplementation has passed the control gate); the effect of tool-call duration
 independent of request rate (arrival window fixed; F-3's confound stands); real
-hardware confirmation (E4 not run); a lab trace with real context growth (E3 finding-02).
+hardware confirmation (E4 not run); a lab trace with real context growth (E3 finding-02);
+**anything about prefill placement or a shared cloud** — the engine always prefills on
+the edge GPU and the server tiers are an idle, dedicated spill target (§3, component 5).
 
 ## 6. Next steps for the week (priority order)
 
+0. **Make the harness able to run a system, not only a policy.** Three engine
+   extensions, in this order: (a) per-request *prefill location* (edge GPU or server
+   GPU, with the result shipped over the link) so component 5 can be evaluated at all;
+   (b) a *server-side load model* — other tenants' occupancy of server HBM/DRAM and a
+   prefill queue on the server GPU — so "a busy cloud" is a swept condition rather than
+   an assumption of an idle one; (c) the link transfer scheduler as a pluggable
+   component separate from the eviction policy, so component 2 can be built against
+   the existing `LinkQueue`. Then rewrite `docs/06-design.md` so its acceptance
+   criterion applies to the service, and its "structure" section no longer says the
+   deliverable is a `Policy` subclass.
 1. **Finish and freeze the E2b analysis** — all seeds in, phase diagrams per policy,
    candidates table; append the hypothesis "Result" section.
 2. **Rebuild CacheTTL behind the ABC and pass its control gate** (committed for 7 Oct,
