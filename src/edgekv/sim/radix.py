@@ -201,14 +201,18 @@ class TieredCache:
         self._make_room(dst, t)
         return dt
 
-    def promote_many(self, blocks, dst: str, t: float) -> tuple[float, float]:
+    def promote_many(self, blocks, dst: str, t: float, issue_t: float | None = None) -> tuple[float, float]:
         """Bring a set of resident blocks into `dst` as ONE pipelined transfer per
         source tier: RTT once, bytes serialised on the link queue, and no fetch starts
         before the data has finished arriving at its source tier.
 
         Returns (latency, queue_wait): total seconds the request waits, and how much
-        of that was waiting for the link/data rather than moving bytes.
+        of that was waiting for the link/data rather than moving bytes. `issue_t <= t`
+        lets a prefetch start before the request arrives; the request then waits only
+        for the part that completes after `t`.
         """
+        if issue_t is None:
+            issue_t = t
         by_src: dict[str, list] = {}
         for b in blocks:
             nd = self.node.get(b)
@@ -219,9 +223,10 @@ class TieredCache:
             nbytes = len(nds) * self.block_bytes
             not_before = max(nd.avail for nd in nds)
             unloaded = self.stack.move_time(nbytes, src, dst)
-            dt, end = self._account_move(src, dst, nbytes, t, not_before)
-            total += dt
-            wait += max(0.0, dt - unloaded)
+            dt, end = self._account_move(src, dst, nbytes, issue_t, not_before)
+            lat = max(0.0, end - t)
+            total += lat
+            wait += max(0.0, lat - unloaded) if issue_t == t else max(0.0, lat - min(lat, unloaded))
             for nd in nds:
                 self.bytes_in[src] -= self.block_bytes
                 self.bytes_in[dst] += self.block_bytes

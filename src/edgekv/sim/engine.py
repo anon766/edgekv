@@ -210,6 +210,27 @@ class Engine:
 
             c.step = step
             n = len(chain)
+
+            # INFEASIBLE REQUEST (v2 only): the chain's KV exceeds the device's fast
+            # tier even when empty (finding-01). Nothing an eviction policy does can
+            # serve it from cache: charge full prefill, cache nothing, count it. The
+            # legacy path credited such a request with whatever prefix a slower tier
+            # happened to hold, which is not attendable without the HBM to hold it.
+            if not self.legacy and n * c.block_bytes > c.cap[self.fast]:
+                r.ref_blocks += n
+                miss_tokens = n * self.tpb
+                r.recomputed_tokens += miss_tokens
+                recompute_s = self._recompute(miss_tokens)
+                r.ttfts.append(recompute_s)
+                r.recompute_seconds += recompute_s
+                r.n_requests += 1
+                c.blocked += 1
+                end = t + api
+                gap = None if nxt[step] is None else max(0.0, nxt[step] - end)
+                self.policy.on_tool_call_start(c, si, end, gap if self.oracle_stalls else None)
+                stall_open.add(si)
+                continue
+
             k = c.lp(chain)
             r.hit_blocks += k
             r.ref_blocks += n
@@ -233,9 +254,15 @@ class Engine:
                         # The chain being served is pinned while it is being fetched,
                         # or make_room on the fast tier can evict the very prefix the
                         # request is about to attend over.
+                        # A prefetching policy may have issued this fetch before the
+                        # request arrived (oracle just-in-time prefetch); it then waits
+                        # only for whatever has not landed by `t`.
+                        issue_t = t
+                        if hasattr(self.policy, "prefetch_issue_time"):
+                            issue_t = min(t, self.policy.prefetch_issue_time(c, si, t))
                         c.pinned = set(chain)
                         try:
-                            dt, wait = c.promote_many(need, self.fast, t)
+                            dt, wait = c.promote_many(need, self.fast, t, issue_t=issue_t)
                         finally:
                             c.pinned = set()
                         transfer_s += dt

@@ -141,3 +141,60 @@ class StallOffload(LRULeafDrop):
             cache.demote(b, dst, t)
             self.offloaded_blocks += 1
         cache._make_room(dst, t)
+
+
+class StallOffloadAmortized(StallOffload):
+    """The most favourable form of the offload-during-stalls mechanism we can give it:
+
+      * offload a stalled session's device-resident KV only if the (oracle) stall is at
+        least `k` times the UNLOADED round trip for those bytes (write-back + fetch), i.e.
+        only when A2 -- "the stall amortises the round trip" -- holds for that session;
+      * prefetch the KV back just in time: the fetch is issued at (return time −
+        unloaded fetch time), with oracle knowledge of the return time, so on an idle
+        link the returning request waits for nothing.
+
+    What it still cannot see is the AGGREGATE link: each decision is per session and
+    unloaded, exactly as a per-request amortisation argument is. If this loses, the
+    mechanism loses because of link capacity, not because of a crude trigger.
+    """
+
+    def __init__(self, k: float = 2.0, prefetch: bool = True, sim=None):
+        super().__init__(threshold_s=0.0, sim=sim)
+        self.k = k
+        self.prefetch = prefetch
+        self.name = f"stall-offload(amortised×{k:g}{',JIT-prefetch' if prefetch else ''})"
+        self.issue_at: dict = {}
+        self.skipped_short = 0
+
+    def on_tool_call_start(self, cache, session_id, t: float, expected_duration) -> None:
+        if expected_duration is None:
+            return
+        chain = cache.last_chain.get(session_id)
+        if not chain:
+            return
+        stack = cache.stack
+        dst = self._target(cache, stack)
+        if dst is None:
+            return
+        fast = cache.tier_names[0]
+        nbytes = cache.chain_blocks_in(chain, fast) * cache.block_bytes
+        if nbytes <= 0:
+            return
+        round_trip = stack.move_time(nbytes, fast, dst) + stack.move_time(nbytes, dst, fast)
+        if expected_duration < self.k * round_trip:
+            self.skipped_short += 1
+            return
+        self.fired += 1
+        for b in reversed(chain):
+            nd = cache.node.get(b)
+            if nd is None or nd.tier != fast or not cache.is_leaf(b):
+                continue
+            cache.demote(b, dst, t)
+            self.offloaded_blocks += 1
+        cache._make_room(dst, t)
+        if self.prefetch:
+            fetch = stack.move_time(nbytes, dst, fast)
+            self.issue_at[session_id] = max(t, t + expected_duration - fetch)
+
+    def prefetch_issue_time(self, cache, session_id, t: float) -> float:
+        return self.issue_at.pop(session_id, t)

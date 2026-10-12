@@ -4,7 +4,8 @@ import pytest
 
 from edgekv.sim.cost import load_calibration, load_stack
 from edgekv.sim.engine import Engine
-from edgekv.sim.policies.edge_aware import LRULeafCostAware, LRULeafDemoteLocal, StallOffload
+from edgekv.sim.policies.edge_aware import (LRULeafCostAware, LRULeafDemoteLocal, StallOffload,
+                                            StallOffloadAmortized)
 from edgekv.sim.policies.lru_leaf import LRULeafDemote, LRULeafDrop
 
 BS = 64
@@ -58,12 +59,14 @@ def test_fetch_waits_for_its_own_write_back():
     ev = [(0.0, "A", (1, 2, 3, 4), 4 * BS, 1.0),
           (1.0, "B", (11, 12, 13, 14), 4 * BS, 1.0),   # evicts A to the server
           (2.0, "A", (1, 2, 3, 4, 5), 5 * BS, 1.0)]    # fetches A back
-    r = _run(_no_local_stack(), LRULeafDemote(), ev)
-    assert r.promotions == 4
-    # The up-queue finished A's 4 blocks at ~1 + 4*2.9 s; A's fetch is issued at t=2
-    # and must wait for that, then pay 4 blocks down at 10 Mb/s (~11.7 s).
-    assert r.link_queue_wait_seconds > 8.0
-    assert r.ttfts[2] > 20.0
+    r = _run(_no_local_stack(nblocks=5), LRULeafDemote(), ev)
+    # 5-block device: B's insert pushes 3 of A's blocks across the link; A's 5-block
+    # return finds 4 resident (1 still in HBM, 3 on the server) and fetches 3.
+    assert r.promotions == 3
+    # The up-queue finishes those 3 blocks at ~1 + 3*2.9 s; A's fetch is issued at t=2,
+    # must wait for that, then pays 3 blocks down at 10 Mb/s (~8.8 s).
+    assert r.link_queue_wait_seconds > 5.0
+    assert r.ttfts[2] > 15.0
 
 
 def test_pipelined_fetch_pays_rtt_once():
@@ -162,3 +165,43 @@ def test_legacy_mode_reproduces_the_committed_e2_grid(policy_key, expect):
         pytest.skip(str(e))
     for k, v in expect.items():
         assert row[k] == pytest.approx(v, rel=1e-9), k
+
+
+def test_infeasible_request_is_full_prefill_and_blocked_under_v2():
+    """A chain bigger than the device is not a cache question: no hits, no promotion,
+    full prefill, counted as blocked -- for every policy. Legacy credited lower-tier
+    prefixes it could never attend over."""
+    ev = [(0.0, "A", (1, 2, 3, 4, 5, 6), 6 * BS, 1.0),
+          (10.0, "A", (1, 2, 3, 4, 5, 6, 7), 7 * BS, 1.0)]
+    for pol in (LRULeafDrop(), LRULeafDemote(), LRULeafDemoteLocal()):
+        r = _run(_edge_stack(nblocks=4), pol, ev)
+        assert r.blocked == 2 and r.hit_blocks == 0 and r.promotions == 0
+        assert r.recomputed_tokens == 13 * BS
+    ok = _run(_edge_stack(nblocks=8), LRULeafDrop(), ev)
+    assert ok.blocked == 0 and ok.hit_blocks == 6
+
+
+def test_amortised_stall_offload_fires_only_when_the_stall_pays_for_the_round_trip():
+    st = _no_local_stack(nblocks=8, link="constrained_10m")
+    rt = st.move_time(4 * BB, "edge_hbm", "server_hbm") + st.move_time(4 * BB, "server_hbm", "edge_hbm")
+    short = [(0.0, "A", (1, 2, 3, 4), 4 * BS, 1.0), (1.0 + rt, "A", (1, 2, 3, 4, 5), 5 * BS, 1.0)]
+    long_ = [(0.0, "A", (1, 2, 3, 4), 4 * BS, 1.0), (1.0 + 3 * rt, "A", (1, 2, 3, 4, 5), 5 * BS, 1.0)]
+    r_short = _run(_no_local_stack(nblocks=8, link="constrained_10m"),
+                   StallOffloadAmortized(2.0), short, oracle_stalls=True)
+    r_long = _run(_no_local_stack(nblocks=8, link="constrained_10m"),
+                  StallOffloadAmortized(2.0), long_, oracle_stalls=True)
+    assert r_short.demotions == 0
+    assert r_long.demotions == 4 and r_long.promotions == 4
+
+
+def test_jit_prefetch_hides_the_fetch_on_an_idle_link():
+    st = _no_local_stack(nblocks=8, link="constrained_10m")
+    rt = st.move_time(4 * BB, "edge_hbm", "server_hbm") + st.move_time(4 * BB, "server_hbm", "edge_hbm")
+    ev = [(0.0, "A", (1, 2, 3, 4), 4 * BS, 1.0), (1.0 + 3 * rt, "A", (1, 2, 3, 4, 5), 5 * BS, 1.0)]
+    pf = _run(_no_local_stack(nblocks=8, link="constrained_10m"),
+              StallOffloadAmortized(2.0, prefetch=True), ev, oracle_stalls=True)
+    nopf = _run(_no_local_stack(nblocks=8, link="constrained_10m"),
+                StallOffloadAmortized(2.0, prefetch=False), ev, oracle_stalls=True)
+    assert pf.promotions == nopf.promotions == 4
+    assert nopf.transfer_seconds > 10.0           # 4 blocks down at 10 Mb/s ~ 11.7 s
+    assert pf.transfer_seconds == pytest.approx(0.0, abs=1e-6)

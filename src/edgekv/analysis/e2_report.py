@@ -46,6 +46,8 @@ POLICY_COLOR = {
     "LRU-leaf+cost-aware": C["violet"],
     "stall-offload(300s)": C["red"],
     "stall-offload(60s)": C["magenta"],
+    "stall-offload(amortised×2,JIT-prefetch)": C["yellow"],
+    "stall-offload(amortised×2)": C["green"],
 }
 POLICY_SHORT = {
     "LRU-leaf": "LRU-leaf (drop+recompute)",
@@ -55,6 +57,8 @@ POLICY_SHORT = {
     "LRU-leaf+cost-aware": "LRU+cost-aware",
     "stall-offload(300s)": "stall-offload(300 s)",
     "stall-offload(60s)": "stall-offload(60 s)",
+    "stall-offload(amortised×2,JIT-prefetch)": "stall-offload (amortised, JIT prefetch)",
+    "stall-offload(amortised×2)": "stall-offload (amortised)",
 }
 REGIMES = ["coding", "lab_fast", "lab_mid", "lab_slow", "lab_mixed"]
 REGIME_LABEL = {"coding": "coding\n(as traced)", "lab_fast": "lab_fast\n30–120 s",
