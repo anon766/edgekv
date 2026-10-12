@@ -291,36 +291,62 @@ def fig_phase(cls, out, tag, policy, devices=("jetson_agx_64g", "a100_80g"), ses
 
 def fig_cost_decomposition(agg, out, tag, device="a100_80g", sessions=120, topology="edge_gpu",
                            links=None, regime="lab_mid"):
-    """Stacked bars: where a request's TTFT goes (recompute / fetch / write-back wait), per policy
-    and link, for one device and regime."""
+    """Where a request's TTFT goes (recompute / fetch / write-back wait), per policy and
+    link, for one device and regime. Stacked on a linear axis when the spread is under
+    ~50x; otherwise one log-scale bar per policy, coloured by its DOMINANT component,
+    with the components' shares in the label -- a log-stacked bar lies about shares."""
     d = agg[(agg.device == device) & (agg.sessions == sessions) & (agg.regime == regime)
             & (agg.topology.isin([topology, "server_only"]))]
+    if d.empty:
+        return
     links = links or [l for l in LINK_ORDER if l in set(d.link)]
     pols = [p for p in POLICY_COLOR if p in set(d.policy)]
-    fig, axes = plt.subplots(1, len(links), figsize=(1.6 + 1.9 * len(links), 3.6), sharey=True,
-                             squeeze=False)
     parts = [("recompute_seconds_mean", "prefill (recompute)", C["blue"]),
              ("transfer_seconds_mean", "fetch (promotion)", C["orange"]),
              ("evict_wait_seconds_mean", "write-back wait", C["red"])]
+    n_req = d["n_requests"].iloc[0] if "n_requests" in d else 1
+    totals = d["ttft_mean_mean"]
+    wide = totals.max() / max(totals[totals > 0].min(), 1e-9) > 50
+    fig, axes = plt.subplots(1, len(links), figsize=(1.6 + 1.9 * len(links), 3.8), sharey=True,
+                             squeeze=False)
     for ax, l in zip(axes[0], links):
         dl = d[d.link == l].set_index("policy").reindex(pols)
-        n = dl["n_requests"].iloc[0] if "n_requests" in dl else None
-        bottom = np.zeros(len(pols))
-        for col, lab, colr in parts:
-            v = (dl[col].values / dl["n_seeds"].values * 0 + dl[col].values)  # per-run totals
-            v = v / (n if n else 1)
-            ax.bar(range(len(pols)), v, 0.7, bottom=bottom, color=colr, label=lab, edgecolor=C["surface"],
-                   linewidth=1)
-            bottom += np.nan_to_num(v)
-        for i, p in enumerate(pols):
-            ax.text(i, bottom[i], f"{bottom[i]:.1f}", ha="center", va="bottom", fontsize=7, color=C["ink2"])
+        vals = np.array([[dl[col].iloc[i] / n_req if not np.isnan(dl[col].iloc[i]) else 0.0
+                          for col, _, _ in parts] for i in range(len(pols))])
+        tot = vals.sum(axis=1)
+        if not wide:
+            bottom = np.zeros(len(pols))
+            for j, (col, lab, colr) in enumerate(parts):
+                ax.bar(range(len(pols)), vals[:, j], 0.7, bottom=bottom, color=colr, label=lab,
+                       edgecolor=C["surface"], linewidth=1)
+                bottom += vals[:, j]
+            for i in range(len(pols)):
+                ax.text(i, tot[i], f"{tot[i]:.1f}", ha="center", va="bottom", fontsize=7, color=C["ink2"])
+        else:
+            dom = vals.argmax(axis=1)
+            cols = [parts[k][2] for k in dom]
+            ax.bar(range(len(pols)), np.maximum(tot, 1e-3), 0.7, color=cols, edgecolor=C["surface"], linewidth=1)
+            ax.set_yscale("log")
+            for i in range(len(pols)):
+                if tot[i] <= 0:
+                    continue
+                share = 100 * vals[i, dom[i]] / tot[i]
+                txt = f"{tot[i]:.1f}" if tot[i] < 100 else f"{tot[i]:,.0f}"
+                ax.text(i, tot[i] * 1.15, f"{txt} s\n{share:.0f}%", ha="center", va="bottom", fontsize=6.5,
+                        color=C["ink2"])
+            if ax is axes[0][0]:
+                for _, lab, colr in parts:
+                    ax.bar([0], [0], color=colr, label=f"dominated by {lab}")
         ax.set_xticks(range(len(pols)), [POLICY_SHORT.get(p, p).replace(" (", "\n(") for p in pols],
                       rotation=90, fontsize=7)
-        ax.set_title(LINK_LABEL.get(l, l).replace("\n", " "), loc="left", fontsize=9)
-    axes[0][0].set_ylabel("mean TTFT per request (s)")
-    axes[0][-1].legend(loc="upper left", bbox_to_anchor=(1.02, 1.0))
-    fig.suptitle(f"Where TTFT goes — {DEVICE_LABEL[device]}, {regime}, {sessions} sessions, {topology}",
-                 x=0.01, ha="left", fontsize=10)
+        ax.set_title(LINK_LABEL.get(l, l).replace("\n", " "), loc="left", fontsize=9, pad=4)
+    axes[0][0].set_ylabel("mean TTFT per request (s)" + (", log" if wide else ""))
+    if wide:
+        axes[0][0].set_ylim(bottom=0.1, top=totals.max() * 8)
+    axes[0][0].legend(loc="upper left", bbox_to_anchor=(0.0, -0.75), ncol=3, fontsize=7)
+    fig.suptitle(f"Where TTFT goes — {DEVICE_LABEL[device]}, {regime}, {sessions} sessions, {topology}"
+                 + ("   (log scale; label = total and the dominant component's share)" if wide else ""),
+                 x=0.01, y=1.02, ha="left", fontsize=10)
     fig.savefig(out / f"fig4_cost_decomp_{device}_{regime}_{tag}.png")
     plt.close(fig)
 
@@ -451,6 +477,46 @@ def candidates_table(cls, out, tag, topology="edge_gpu"):
     return rows
 
 
+def fig_headline(agg, out, tag, link="campus_wan_phoenix", sessions=120, topology="edge_gpu",
+                 devices=("a100_80g", "jetson_agx_64g")):
+    """One chart: mean TTFT of every policy at the MEASURED link, per regime, log scale,
+    one panel per feasible device. Seed range as a thin bar. LRU-leaf is the reference line."""
+    d = agg[(agg.link == link) & (agg.sessions == sessions) & (agg.topology == topology)
+            & (agg.device.isin(devices))]
+    if d.empty:
+        return
+    pols = [p for p in POLICY_COLOR if p in set(d.policy)]
+    fig, axes = plt.subplots(1, len(devices), figsize=(5.2 * len(devices), 4.0), sharey=True, squeeze=False)
+    w = 0.8 / len(pols)
+    x = np.arange(len(REGIMES))
+    for ax, dev in zip(axes[0], devices):
+        dd = d[d.device == dev]
+        for i, p in enumerate(pols):
+            g = dd[dd.policy == p].set_index("regime").reindex(REGIMES)
+            y = g["ttft_mean_mean"].values
+            lo, hi = g["ttft_mean_min"].values, g["ttft_mean_max"].values
+            xs = x + (i - (len(pols) - 1) / 2) * w
+            ax.bar(xs, np.maximum(y, 1e-2), w * 0.92, color=POLICY_COLOR[p], label=POLICY_SHORT.get(p, p),
+                   edgecolor=C["surface"], linewidth=0.8)
+            ax.vlines(xs, np.maximum(lo, 1e-2), np.maximum(hi, 1e-2), color=C["ink"], lw=1)
+        base = dd[dd.policy == "LRU-leaf"].set_index("regime").reindex(REGIMES)["ttft_mean_mean"].values
+        for j in range(len(REGIMES)):
+            if not np.isnan(base[j]):
+                ax.hlines(base[j], x[j] - 0.45, x[j] + 0.45, color=C["ink"], lw=1, ls=":")
+        ax.set_yscale("log")
+        ax.set_xticks(x, [REGIME_LABEL[r] for r in REGIMES], fontsize=8)
+        ax.set_title(DEVICE_LABEL[dev], loc="left")
+        for yv, lab in ((60, "1 min"), (3600, "1 h"), (86400, "1 day")):
+            ax.axhline(yv, color=C["grid"], lw=0.8)
+            ax.text(len(REGIMES) - 0.5, yv, lab, fontsize=7, color=C["muted"], va="bottom", ha="right")
+    axes[0][0].set_ylabel("mean TTFT per request (s), log; dotted = LRU-leaf")
+    axes[0][-1].legend(loc="upper left", bbox_to_anchor=(1.01, 1.0), fontsize=7.5)
+    fig.suptitle(f"Every policy at the measured link ({LINK_LABEL[link].replace(chr(10), ' ')}), "
+                 f"{sessions} sessions, {topology}; whiskers = seed range", x=0.01, ha="left", fontsize=10)
+    fig.savefig(out / f"fig9_headline_{link}_{sessions}s_{tag}.png")
+    plt.close(fig)
+
+
 def main():
     ap = argparse.ArgumentParser(description=__doc__)
     ap.add_argument("--rows", nargs="+", default=["results/e2"])
@@ -492,6 +558,9 @@ def main():
             fig_cost_decomposition(agg, out, a.tag, device=dev, regime=reg)
     fig_idle_kv(agg, out, a.tag, "server_only")
     fig_idle_kv(agg, out, a.tag, "edge_gpu")
+    fig_headline(agg, out, a.tag)
+    fig_headline(agg, out, a.tag, sessions=40)
+    fig_headline(agg, out, a.tag, link="lan_1g")
     fig_sensitivity_prefill(df, out, a.tag)
     fig_sensitivity_kv(df, out, a.tag)
     for topo in ("edge_gpu", "server_only"):
