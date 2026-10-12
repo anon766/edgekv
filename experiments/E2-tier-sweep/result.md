@@ -483,6 +483,61 @@ Cloud-side *capacity* contention does not enter the result. What remains unmodel
 cloud-side *compute*: whether a request should be prefilled on the server rather than
 on the small edge GPU (component 5). Seed 0 only.
 
+### 5b.10 The link axis end to end: from a field cellular modem to a 10 GbE path (`fig12_link_speed_v2.png`, `link_speed_v2.csv`)
+
+`docs/14-autolab-link-survey.md` collected where real autonomous-lab deployments sit on
+the link axis. Two things followed: the sweep had never gone *below* the measured link on
+the upload side (the offload direction), where cellular, satellite and business lines
+live at 5–30 Mb/s; and it had never gone far *above* it. Jobs 13988400–02 added
+multiples of the measured campus link (×2 … ×128, same down/up asymmetry and 14 ms RTT,
+plus the measured bandwidth at 1 ms RTT) and job 13988509 added four survey-class
+profiles (cellular 30/5 Mb/s 60 ms; LEO satellite 100/15 Mb/s 40 ms; research-vessel
+VSAT 20/20 Mb/s 600 ms; business line 300/30 Mb/s 20 ms). Edge GPU + server, A100 and
+Jetson AGX, five regimes, six policies, 40 and 120 sessions, 1 TB edge NVMe, idle
+server, seed 0; 1,320 cells. Ratios below are policy ÷ LRU-leaf mean TTFT, median over
+the five regimes.
+
+**RTT does not matter.** The 1 ms RTT profile reproduces the 14 ms profile to two
+decimals for every policy, device and session count: one RTT is paid per pipelined
+transfer, and serialisation dominates. Everything below is about bandwidth.
+
+**Offload-by-default** (`LRU-leaf+demote`), 120 sessions, A100:
+
+| cellular 5 up | 10 Mb/s | LEO 15 | VSAT 20 | business 30 | **measured 121** | ×2 | ×4 | ×8 (970 up / 597 down) | ×16 | ×32 | ×128 |
+|---|---|---|---|---|---|---|---|---|---|---|---|
+| 200,407× | 97,392× | 63,048× | 45,881× | 28,709× | **1,746×** | 252× | 7.9× | 1.3× | 0.50× | 0.30× | 0.21× |
+
+It crosses 1.0 between ×8 and ×16 of the measured link (roughly 0.6–1.2 Gb/s down,
+1–2 Gb/s up), lab regimes first (`lab_mid` 0.88×, `lab_slow` 0.53× at ×8) and `coding`
+last (1.65× at ×32), and converges to the local-spill value (0.20×) at ×128. Link bytes
+are 3.3 TB per run at every speed: the policy does not adapt, the pipe does. At 40
+sessions on the A100 it never touches the link at any speed (0.20–0.26×); on the Jetson
+AGX it loses below the measured link (7.5× cellular → 0.8× business line) and wins from
+the measured link up.
+
+**Stall-offload** (`stall-offload(300 s)`): 45,000–400,000× on the low-end profiles;
+7,000–11,000× at the measured link; 1.0× only at ×32 (120 sessions) and ×128 (40
+sessions); best case 0.93–0.96× at 9.6 Gb/s down. Link bytes 14 TB per run, speed-
+independent. **The amortised + just-in-time-prefetch variant is non-monotonic**: on the
+slowest links its own rule (ship only if the stall exceeds twice the round trip) almost
+never fires, so it behaves as LRU (0.99–1.06× at 40 sessions on cellular / 10 Mb/s /
+VSAT); it is worst where the rule *does* fire but the link is still too slow (28–34× on
+the business line, 18–46× at the measured link, 105–144× at ×2 and 120 sessions); and it
+only reaches 0.94–0.95× at ×128. At no link speed in the sweep does it beat LRU by more
+than 6 %.
+
+**Local spill** and **cost-aware** sit at 0.19–0.20× at every link speed; cost-aware
+begins to cross the link only at ×32 and above (0.25× vs 0.23×), where crossing is
+cheap enough not to hurt.
+
+**Mapped onto the survey classes.** On a wired lab LAN (class A, ≥ 1 Gb/s symmetric,
+i.e. ×8–×16 here) offload-by-default is at or slightly past break-even and local spill
+is still 4–5× better; stall-offload still loses until a 10 GbE-class path. On a campus
+WAN as we measured it (class B, lower half) everything that crosses the link loses by
+10³–10⁴×. On cellular, satellite, vessel and commodity-broadband links (classes D–E)
+it loses by 10⁴–10⁵×, and the local-spill result is unchanged because it never uses the
+link. Seed 0; the ×8–×16 crossover is a one-seed estimate.
+
 ## 6. What this means
 
 **Established (v1, robust to the cost-model bugs because they push the other way):**

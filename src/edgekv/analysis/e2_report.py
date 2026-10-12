@@ -99,13 +99,23 @@ LINK_ORDER = ["constrained_10m", "campus_wan_phoenix", "campus_wan_ice", "constr
 # Faster-than-measured sweep points (multiples of campus_wan_phoenix, same RTT), in order.
 FAST_LINKS = ["campus_rtt1ms", "campus_wan_phoenix", "campus_x2", "campus_x4", "campus_x8",
               "campus_x16", "campus_x32", "campus_x128"]
+# Every edge<->server profile the link-axis figure may show, with the class the survey
+# (docs/14-autolab-link-survey.md) assigns it. Positions come from the profile's UPLOAD
+# bandwidth (the offload direction), read from calibration/link_profiles.yaml.
+LINK_CLASS = {"cellular_field": "cellular", "constrained_10m": "10 Mb/s", "starlink": "LEO sat.",
+              "vessel_vsat": "vessel VSAT", "broadband_business": "business line",
+              "campus_wan_phoenix": "measured campus", "campus_rtt1ms": "measured, 1 ms RTT",
+              "campus_x2": "×2", "campus_x4": "×4", "campus_x8": "×8", "campus_x16": "×16",
+              "campus_x32": "×32", "campus_x128": "×128", "cloud_wan": "500 Mb/s sym.", "lan_1g": "1 Gb/s LAN"}
 LINK_LABEL = {"constrained_10m": "10 Mb/s\ncellular (assumed)", "campus_wan_phoenix": "75 Mb/s\nmeasured campus",
               "campus_wan_ice": "79 Mb/s\nmeasured (ICE)", "constrained_100m": "100 Mb/s\n(assumed)",
               "cloud_wan": "500 Mb/s\ncloud (assumed)", "lan_1g": "1 Gb/s\nLAN (assumed)",
               "none": "no link\n(datacenter)",
               "campus_rtt1ms": "×1, 1 ms RTT\n75 Mb/s", "campus_x2": "×2\n149 Mb/s", "campus_x4": "×4\n299 Mb/s",
               "campus_x8": "×8\n597 Mb/s", "campus_x16": "×16\n1.2 Gb/s", "campus_x32": "×32\n2.4 Gb/s",
-              "campus_x128": "×128\n9.6 Gb/s"}
+              "campus_x128": "×128\n9.6 Gb/s",
+              "cellular_field": "cellular\n30/5 Mb/s", "starlink": "LEO satellite\n100/15 Mb/s",
+              "broadband_business": "business line\n300/30 Mb/s", "vessel_vsat": "vessel VSAT\n20/20 Mb/s, 600 ms"}
 CELL = ["topology", "device", "link", "regime", "policy", "sessions"]
 # Every field that changes the simulated system. Missing one here makes
 # drop_duplicates() treat two different cells as one and keep whichever file sorted
@@ -729,55 +739,77 @@ def fig_low_edge(df, out, tag, link="campus_wan_phoenix"):
     plt.close(fig)
 
 
-def fig_link_speed(df, out, tag, devices=("a100_80g", "jetson_agx_64g")):
-    """What if the link were faster than we measured? Policy TTFT relative to LRU-leaf
-    against multiples of the measured campus link (down/up asymmetry and 14 ms RTT kept),
-    plus the measured bandwidth at 1 ms RTT. Seed 0, default capacities."""
-    links = [l for l in FAST_LINKS if l in set(df.link)]
+def fig_link_speed(df, out, tag, devices=("a100_80g", "jetson_agx_64g"), sessions_shown=(40, 120)):
+    """The link axis in one figure: policy TTFT relative to LRU-leaf against the link's
+    UPLOAD bandwidth (the offload direction), over every edge<->server profile present,
+    from field cellular (5 Mb/s up) to 128x the measured campus link (15.5 Gb/s up).
+    Profiles are placed at their upload bandwidth and labelled with the survey class.
+    Seed 0, default capacities, 1 TB edge NVMe."""
+    from edgekv.sim.cost import load_link
+    present = [l for l in LINK_CLASS if l in set(df.link) and l not in ("cloud_wan", "lan_1g")]
+    if len(present) < 4:
+        return
+    up = {}
+    for l in present:
+        lk = load_link(l)
+        up[l] = (lk.bandwidth_up_bps or lk.bandwidth_bps) / 1e6
+    links = sorted(present, key=lambda l: (up[l], l))
     d = df[(df.cost_model == "v2") & (df.topology == "edge_gpu") & (df.edge_prefill_slowdown == 1.0)
            & (df.kv_bytes_scale == 1.0) & (df.arrival_window_s == 7200.0) & (df.seed == 0)
            & (df.edge_nvme_bytes == DEFAULT_EDGE_NVME) & (df.server_hbm_bytes == DEFAULT_SERVER_HBM)
-           & (df.server_dram_bytes == DEFAULT_SERVER_DRAM) & (df.link.isin(links)) & (df.device.isin(devices))]
-    if len([l for l in links if l.startswith("campus_x")]) < 2:
-        return
+           & (df.server_dram_bytes == DEFAULT_SERVER_DRAM) & (df.link.isin(links)) & (df.device.isin(devices))
+           & (df.sessions.isin(sessions_shown))]
     key = ["device", "regime", "sessions", "link"]
     g = d.groupby(key + ["policy"])[["ttft_mean", "link_bytes"]].mean().reset_index()
     base = g[g.policy == "LRU-leaf"].rename(columns={"ttft_mean": "base"})[key + ["base"]]
     m = g[g.policy != "LRU-leaf"].merge(base, on=key)
     m["ratio"] = m.ttft_mean / m.base
+    m["link_up_mbps"] = m.link.map(up)
     m.to_csv(out / f"link_speed_{tag}.csv", index=False)
     pols = [p for p in POLICY_COLOR if p in set(m.policy)]
     sessions = sorted(m.sessions.unique())
-    fig, axes = plt.subplots(len(sessions), len(devices), figsize=(5.4 * len(devices), 3.6 * len(sessions)),
+    fig, axes = plt.subplots(len(sessions), len(devices), figsize=(7.2 * len(devices), 4.3 * len(sessions)),
                              sharey=True, squeeze=False)
-    x = range(len(links))
     for i, sess in enumerate(sessions):
         for j, dev in enumerate(devices):
             ax = axes[i][j]
             for p in pols:
                 dd = m[(m.policy == p) & (m.device == dev) & (m.sessions == sess)]
-                r = dd.groupby("link").ratio.median().reindex(links)
-                ax.plot(x, r.values, "-o", color=POLICY_COLOR[p], lw=2, ms=5, label=POLICY_DESC.get(p, p))
+                r = dd.groupby("link").ratio.median()
+                xs = [up[l] for l in links if l in r.index]
+                ys = [r[l] for l in links if l in r.index]
+                # the 1 ms RTT variant shares the measured bandwidth: plot it as a hollow marker
+                main = [(x_, y_) for x_, y_, l in zip(xs, ys, [l for l in links if l in r.index]) if l != "campus_rtt1ms"]
+                if main:
+                    ax.plot([a_ for a_, _ in main], [b_ for _, b_ in main], "-o", color=POLICY_COLOR[p], lw=2, ms=5,
+                            label=POLICY_DESC.get(p, p))
+                if "campus_rtt1ms" in r.index:
+                    ax.plot([up["campus_rtt1ms"]], [r["campus_rtt1ms"]], "o", mfc="none", mec=POLICY_COLOR[p], ms=8, mew=1.5)
             ax.axhline(1, color=C["ink2"], lw=1, ls=":")
-            ax.axvline(1, color=C["grid"], lw=6, zorder=0)
-            ax.set_yscale("log")
-            ax.set_xticks(list(x), [LINK_LABEL.get(l, l) for l in links], fontsize=7)
+            ax.axvline(up.get("campus_wan_phoenix", 121.2), color=C["grid"], lw=6, zorder=0)
+            ax.set_xscale("log"); ax.set_yscale("log")
+            ax.set_xticks([up[l] for l in links if l != "campus_rtt1ms"])
+            ax.set_xticklabels([f"{LINK_CLASS[l]}  ({up[l]:g} Mb/s up)" for l in links if l != "campus_rtt1ms"],
+                               fontsize=6, rotation=90)
+            ax.set_xticks([], minor=True)
             ax.set_title(f"{DEVICE_LABEL[dev]}, {sess} sessions", loc="left")
             if j == 0:
                 ax.set_ylabel("TTFT ratio: policy ÷ LRU-leaf\n(log; <1 faster, >1 slower)")
-            if i == len(sessions) - 1:
-                ax.set_xlabel("edge ↔ server link, as a multiple of the measured campus link (grey band = as measured)")
+    fig.supxlabel("link upload bandwidth, edge → server (Mb/s, log scale; tick label = profile class). "
+                  "Grey band = the measured campus link; hollow marker = measured bandwidth at 1 ms RTT",
+                  fontsize=8.5, y=-0.01)
     axes[0][-1].legend(title="cache policy", loc="upper left", bbox_to_anchor=(1.02, 1.0), fontsize=7.5, title_fontsize=8)
     fig.tight_layout()
-    _frame(fig, "If the link were faster than we measured, when would offloading start to pay?",
-           "Mean time-to-first-token of each policy relative to plain LRU-leaf, median over the five "
-           "tool-call regimes, against the link speed: the measured campus link (75 Mb/s down / 121 up, "
-           "14 ms RTT) multiplied by 2 to 128 with the same asymmetry and RTT, plus the measured "
-           "bandwidth at 1 ms RTT (left-most). Edge GPU + server over the link, 1 TB edge NVMe, idle "
-           "server, seed 0. Below the dotted line the policy beats LRU; above it loses.", top=1.0)
+    _frame(fig, "The whole link axis: from a field cellular modem to a 10 GbE path, when does offloading pay?",
+           "Mean time-to-first-token of each policy relative to plain LRU-leaf (median over the five "
+           "tool-call regimes) against the link's upload bandwidth, the direction KV is offloaded in. "
+           "Profiles below the measured campus link come from the deployment classes in "
+           "docs/14-autolab-link-survey.md (cellular, LEO satellite, research-vessel VSAT, business line); "
+           "profiles above it are multiples of the measured link with its asymmetry and 14 ms RTT. Edge GPU "
+           "+ server over the link, 1 TB edge NVMe, idle server, seed 0. Below the dotted line the policy "
+           "beats LRU; above it loses.", top=1.0)
     fig.savefig(out / f"fig12_link_speed_{tag}.png")
     plt.close(fig)
-
 
 def candidates_table(cls, out, tag, topology="edge_gpu"):
     """For each (device, link, regime, sessions): LRU-leaf TTFT, best of {drop, demote},

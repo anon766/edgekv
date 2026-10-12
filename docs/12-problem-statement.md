@@ -203,6 +203,19 @@ stalls the evicting request, as modelled, or drops — which is the cost-aware p
 the ordering offload < drop at the measured link holds under both v2 models at
 10 Mb/s and under the FIFO model everywhere below 1 Gb/s.
 
+**Where on the link axis does offloading start to pay?** (`fig12_link_speed_v2.png`,
+`result.md` §5b.10, `docs/14-autolab-link-survey.md`, seed 0.) Swept from a field
+cellular modem (5 Mb/s up) to 128× the measured campus link (15.5 Gb/s up), with the
+survey's deployment classes marked. RTT (1 ms vs 14 ms) changes nothing; bandwidth is
+the whole story. Offload-by-default crosses 1.0× LRU between 8× and 16× the measured
+link, about 0.6–1.2 Gb/s down and 1–2 Gb/s up, i.e. a wired lab LAN, and reaches the
+local-spill value only at a 10 GbE-class path. Stall-offload needs 32–128× the
+measured link to break even and never beats LRU by more than 6 % anywhere in the
+sweep; its amortised + prefetch form is worst at exactly the campus and business-line
+speeds a lab is most likely to have. On cellular, satellite, vessel and business lines
+every link-crossing policy loses by 10⁴–10⁵×, while local spill stays at 0.2× because
+it never uses the link.
+
 ### 2.3 Offloading *during tool-call stalls* makes it worse, not better, at lab timescales
 
 The idea behind TokenCake's temporal scheduler and CacheTTL's TTL is to use the stall:
@@ -387,6 +400,11 @@ and candidate A's margin both rest on the working set (1.08 TB unique KV at 40
 sessions) fitting locally, see §2.2 and §3. The ablation in §2.2 bounds it:
 without the queue, offload *wins* at ≥ 75 Mb/s. The KV-scale and prefill-slowdown
 results are sensitivities on uncalibrated factors.
+
+**Measured range of the link itself:** `docs/14-autolab-link-survey.md` — no SDL paper
+reports its own link; the deployment classes span 5–30 Mb/s upload (cellular,
+satellite, business line) to 10–100 Gb/s (Science DMZ), and our measured campus point
+is the low end of class B. The sweep now covers that range (§2.2, fig12).
 
 **Not established:** anything about TokenCake / CacheScout / CacheTTL *by name* (no
 reimplementation has passed the control gate); the effect of tool-call duration

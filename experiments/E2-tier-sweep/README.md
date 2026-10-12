@@ -18,6 +18,7 @@ on first use; `docs/09-glossary.md` has the rest.
 | 1 | this file | orientation |
 | 2 | `docs/00-hypothesis.md` §H1, "Predictions", "What would falsify H1", "Result" | the claim this sweep tests, written down before it ran |
 | 3 | `docs/01-system-model.md` | the edge-server model and its three topologies |
+| 3a | `docs/14-autolab-link-survey.md` | what link a real autonomous lab sits on, by deployment class, and how the sweep's link axis maps onto it |
 | 4 | `result.md` §1–§4 | inputs, method, metrics, the "loses to LRU" rule |
 | 5 | `result.md` §5b, §6, §7 | the v2 results, what is and is not established, limitations |
 | 6 | `docs/12-problem-statement.md` | baseline / inefficiencies / approaches, with every number cited |
@@ -217,6 +218,9 @@ direction):
 | `constrained_100m` | 100 / 100 | 20 ms | no (v1 only) |
 | `cloud_wan` | 500 / 500 | 30 ms | no (v2 only) |
 | `lan_1g` | 1,000 / 1,000 | 1 ms | no (v2 only) |
+| `campus_x2` … `campus_x128` | 2–128 × the measured campus link, same asymmetry | 14.4 ms | no; faster-than-measured sweep points (2026-10-12) |
+| `campus_rtt1ms` | 74.7 / 121.2 | 1 ms | no; isolates RTT from bandwidth |
+| `cellular_field`, `starlink`, `broadband_business`, `vessel_vsat` | 30/5, 100/15, 300/30, 20/20 | 60, 40, 20, 600 ms | no; deployment classes from `docs/14-autolab-link-survey.md` |
 
 **Where the hardware numbers come from.** Each row records the SHA of every file it
 used (`provenance`).
@@ -267,6 +271,8 @@ window), 4,460 in all.
 | `sweep_e2b-aw{28800,115200}-j*_seed0.jsonl` | 180 each | arrival window ×4 and ×16 at fixed regime, A100 + AGX, 120 sessions, measured link + `lan_1g` | 13968239–40 |
 | `idle_kv/sweep_e2b-idle_seed{0,1,2}.jsonl` | 80 each | `lru_drop` only, all four devices, measured link, with the idle-KV columns | 13967600–02 |
 | `sweep_e2b-lowedge-nvme{1000,128}-s{full,busy,tiny}-j*_seed0.jsonl` | 600 each | few edge sessions (1 / 2 / 5 / 10 / 20) × cloud spill space (`--server-hbm-bytes`/`--server-dram-bytes` 64+512 / 8+64 / 2+8 GB) × edge NVMe (1 TB / 128 GB); A100 + AGX + RTX 3090, measured link + `lan_1g`, 5 regimes, `lru_drop` + `lru_demote` + `lru_demote_local` + `stall_offload_300` | 13986440–45 |
+| `sweep_e2b-fastlink-s{40,120a,120b}-j*_seed0.jsonl` | 420 + 240 + 180 | link faster than measured: `campus_x{2,4,8,16,32,128}` + `campus_rtt1ms`; A100 + AGX, 5 regimes, `lru_drop` + `lru_demote` + `lru_demote_local` + `lru_cost_aware` + `stall_offload_300` + `stall_offload_amort`, 40 + 120 sessions | 13988400–02 |
+| `sweep_e2b-lowlink-j*_seed0.jsonl` | 480 | link slower than measured, survey classes: `cellular_field`, `starlink`, `broadband_business`, `vessel_vsat`; same devices, regimes, policies, sessions | 13988509 |
 | `sweep_e2b-nvme{128,256,512}-j*_seed0.jsonl` | 180 each | `--edge-nvme-bytes` 128 / 256 / 512 GB (1 TB is the main grid), `edge_gpu`, A100 + AGX + RTX 3090, measured link + `lan_1g`, 5 regimes, `lru_drop` + `lru_demote` + `lru_demote_local`, 40 + 120 sessions | 13984821–23 |
 
 The server tiers' capacity for this edge's spill is also an axis since 2026-10-12
@@ -353,6 +359,7 @@ Each analysis maps to one of the TA's three questions or to a frozen prediction:
 | How much of the result is the model fix? | the same slice under `legacy`, `v2_unconstrained`, `v2` | `ablation_cost_model_a100_80g_v2.csv` |
 | Is the edge GPU's speed decisive? | ranking under ×3 / ×10 slower edge prefill | `fig7_sens_prefill_jetson_agx_64g_v2` |
 | Is it tool-call duration or request rate (F-3's confound)? | LRU-leaf and offload at 4× / 16× wider arrival windows | `result.md` §5b.7 |
+| Where on the link axis does offloading start to pay, and where do real labs sit? | every link-crossing policy vs LRU-leaf against upload bandwidth from 5 Mb/s to 15.5 Gb/s, deployment classes marked | `fig12_link_speed_v2`, `link_speed_v2.csv`, `result.md` §5b.10, `docs/14-autolab-link-survey.md` |
 | What happens with few edge sessions and a busy cloud? | baseline, offload, local spill and stall-offload vs 1–120 sessions; cloud modelled as spill space | `fig11_low_edge_busy_cloud_v2`, `low_edge_v2.csv`, `result.md` §5b.9 |
 | Does the assumed edge storage decide the result? | offload and local spill vs LRU-leaf at 128 GB – 1 TB of edge NVMe; link bytes | `fig10_sens_edge_nvme_v2`, `nvme_sensitivity_v2.csv`, `result.md` §5b.8 |
 | link accounting | bytes and utilisation per link | `link_bytes_by_link_v*.csv`, `link_utilisation_a100_80g_v2.csv` |

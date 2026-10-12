@@ -1,12 +1,12 @@
 {
   "seed_hit_range_pt": {
     "median": 0.0,
-    "p90": 1.4118094060736133,
+    "p90": 0.4521770646489731,
     "max": 10.158867180202602
   },
   "seed_ttft_relrange": {
     "median": 0.0,
-    "p90": 0.11887846961579907,
+    "p90": 0.06861094721631901,
     "max": 1.2600329082161148
   },
   "verdict_counts": {
@@ -23,7 +23,7 @@
     "LRU-leaf|edge_gpu": {
       "beats": 0,
       "loses": 0,
-      "same": 280
+      "same": 500
     },
     "LRU-leaf|server_only": {
       "beats": 0,
@@ -31,7 +31,7 @@
       "same": 40
     },
     "LRU-leaf+cost-aware|edge_gpu": {
-      "beats": 129,
+      "beats": 349,
       "loses": 0,
       "same": 1
     },
@@ -41,9 +41,9 @@
       "same": 1
     },
     "LRU-leaf+demote|edge_gpu": {
-      "beats": 149,
-      "loses": 61,
-      "same": 70
+      "beats": 271,
+      "loses": 158,
+      "same": 71
     },
     "LRU-leaf+demote|server_only": {
       "beats": 39,
@@ -51,7 +51,7 @@
       "same": 1
     },
     "LRU-leaf+demote-local|edge_gpu": {
-      "beats": 206,
+      "beats": 426,
       "loses": 0,
       "same": 64
     },
@@ -61,9 +61,9 @@
       "same": 0
     },
     "stall-offload(300s)|edge_gpu": {
-      "beats": 0,
-      "loses": 264,
-      "same": 6
+      "beats": 17,
+      "loses": 453,
+      "same": 20
     },
     "stall-offload(300s)|server_only": {
       "beats": 25,
@@ -91,9 +91,9 @@
       "same": 0
     },
     "stall-offload(amortised\u00d72,JIT-prefetch)|edge_gpu": {
-      "beats": 8,
-      "loses": 71,
-      "same": 1
+      "beats": 40,
+      "loses": 243,
+      "same": 17
     },
     "stall-offload(amortised\u00d72,JIT-prefetch)|server_only": {
       "beats": 20,

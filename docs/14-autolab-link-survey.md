@@ -93,6 +93,15 @@ Together with the existing `constrained_10m` (10 / 10, 100 ms) and the ×2 … �
 series, the axis now spans 5 Mb/s to 15.5 Gb/s on the upload side and 1 ms to 600 ms of
 RTT, which brackets every class above.
 
+## 4a. What the sweep says across that range (seed 0; `experiments/E2-tier-sweep/result.md` §5b.10, `fig12_link_speed_v2.png`)
+
+RTT is irrelevant in the model (1 ms and 14 ms give identical results); upload bandwidth
+decides. Offload-by-default breaks even with plain LRU between 8× and 16× the measured
+campus link (about 1–2 Gb/s up, 0.6–1.2 Gb/s down: a wired lab LAN) and matches local
+spill only on a 10 GbE-class path. Stall-offload breaks even at 32–128× and never beats
+LRU by more than 6 %. On every class D–E profile (cellular, satellite, vessel, business
+line) link-crossing policies lose by 10⁴–10⁵×; local spill is unaffected at 0.2× LRU.
+
 ## 5. Caveats
 
 - Several numbers are advertised peaks (Starlink maritime, private-5G vendors) or
