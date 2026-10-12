@@ -101,3 +101,58 @@ profiles:
     availability: 0.8
     outage_mean_s: 60
     note: "Link drops. No system in the SOTA matrix handles this"
+
+  # --- 2026-10-12: "what if the link were faster than we measured?" sweep points.
+  # Multiples of campus_wan_phoenix's measured DOWN / UP rates, asymmetry and RTT kept,
+  # so the x-axis of the sweep is "x times the measured link". campus_rtt1ms keeps the
+  # measured bandwidth and drops the RTT to 1 ms to separate latency from bandwidth.
+  # All UNMEASURED; they are sweep points, not deployments.
+  - name: campus_x2
+    measured: false
+    bandwidth_bps: 1.49323e+08
+    bandwidth_up_bps: 2.42416e+08
+    rtt_s: 0.014449
+    availability: 1.0
+    note: "2x the measured campus link (149 / 242 Mb/s), same RTT"
+  - name: campus_x4
+    measured: false
+    bandwidth_bps: 2.98646e+08
+    bandwidth_up_bps: 4.84832e+08
+    rtt_s: 0.014449
+    availability: 1.0
+    note: "4x the measured campus link (299 / 485 Mb/s)"
+  - name: campus_x8
+    measured: false
+    bandwidth_bps: 5.97292e+08
+    bandwidth_up_bps: 9.69664e+08
+    rtt_s: 0.014449
+    availability: 1.0
+    note: "8x the measured campus link (597 / 970 Mb/s)"
+  - name: campus_x16
+    measured: false
+    bandwidth_bps: 1.194584e+09
+    bandwidth_up_bps: 1.939328e+09
+    rtt_s: 0.014449
+    availability: 1.0
+    note: "16x the measured campus link (1.19 / 1.94 Gb/s)"
+  - name: campus_x32
+    measured: false
+    bandwidth_bps: 2.389168e+09
+    bandwidth_up_bps: 3.878656e+09
+    rtt_s: 0.014449
+    availability: 1.0
+    note: "32x the measured campus link (2.4 / 3.9 Gb/s)"
+  - name: campus_x128
+    measured: false
+    bandwidth_bps: 9.556672e+09
+    bandwidth_up_bps: 1.5514624e+10
+    rtt_s: 0.014449
+    availability: 1.0
+    note: "128x the measured campus link (9.6 / 15.5 Gb/s): a 10 GbE-class path with WAN latency"
+  - name: campus_rtt1ms
+    measured: false
+    bandwidth_bps: 7.46615e+07
+    bandwidth_up_bps: 1.21208e+08
+    rtt_s: 0.001
+    availability: 1.0
+    note: "measured campus bandwidth with a 1 ms RTT: isolates latency from bandwidth"
