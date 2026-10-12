@@ -85,6 +85,28 @@ eviction policy that knows about tool calls. **Condition:** only on devices wher
 request fits; on the small devices the oracle gains ≤ 1.5 pt — there is nothing to win
 by eviction there (falsification criterion F3 met for that device class).
 
+### 2.1b What LRU actually does with a stalled session's KV (`fig6_idle_kv_*_v2.png`, `results/e2b/idle_kv/`)
+
+Measured per session: the device KV a session held when it stalled ("demand") and the
+part still there when it returned ("retained"), as a share of the device's KV
+byte-seconds. LRU-leaf, 120 sessions, 3 seeds:
+
+| device | retained through any stall | retained through a stall ≥ 5 min | demand (if nothing were evicted) |
+|---|---|---|---|
+| A100 80 GB | 15–18 % | 11–17 % | 61–69 % |
+| Jetson AGX 64 GB | 18–23 % | 14–22 % | 98–111 % |
+| RTX 3090 24 GB | 26–53 % | 22–48 % | 230 % |
+
+Two readings. **(a)** The quantity TokenCake-style reclamation targets — KV sitting
+idle on the device through a long stall — is 15–20 % of a large edge device's
+capacity, not most of it: LRU already evicts roughly three quarters of what stalled
+sessions held (demand ≫ retained). That is *why* stall-offload ships so many bytes
+(§2.3): it pushes out KV that LRU would have dropped for free. **(b)** Yet the oracle in
+§2.1 gains 8–18 points over LRU. Put together: the inefficiency is not idle KV
+occupying the device; it is that **recency evicts the wrong sessions** — the ones about
+to return — while keeping ones that are not. The lever is *which* KV to keep through a
+stall, not *whether* to move it.
+
 ### 2.2 Offload-by-default is link-oblivious and collapses under the write-back queue
 
 The published mechanisms' common move — spill evicted KV towards the big machine
@@ -175,6 +197,30 @@ spill, not eviction policy.
 | **B. Cost-aware placement: spill across the link only when the estimated round trip (through the live queue) beats re-prefilling the prefix** | the rule M1 implies; degenerates to A on slow links and to offload on fast ones | `[v2: LRU-leaf+cost-aware; where it differs from A]` | implemented, swept |
 | **C. Stall-aware eviction (keep, don't spill, the KV of sessions that will return)** | the 8–18 pt oracle headroom in §2.1 is exactly the KV LRU throws away mid-stall | `[fig6_idle_kv_*_v2.png — share of device KV held by stalled sessions by stall length]` | characterised, not yet built |
 | **D. Footprint reduction for small devices (KV quantisation, chunking, smaller model)** | infeasible requests become feasible | `[fig8_sens_kv_scale_v2.png]` | sensitivity only |
+
+### 3.1 Sensitivity: does a slower edge GPU change the ranking? (`fig7_sens_prefill_jetson_agx_64g_v2.png`, `results/e2b/sweep_e2b-slow{3,10}_seed0.jsonl`)
+
+No Jetson prefill calibration exists, so edge prefill was swept at 1×, 3× and 10× the
+L40S fit (**uncalibrated factor**; the Jetson AGX Orin is plausibly 3–6× slower). At
+120 sessions, A100 and Jetson AGX, all links and regimes, ratio of mean TTFT to
+LRU-leaf *at the same slowdown*:
+
+| policy | ×3: median (min–max) | ×10: median (min–max) |
+|---|---|---|
+| LRU+demote-local (A) | 0.09 (0.08–0.11) | 0.06 (0.05–0.08) |
+| LRU+cost-aware (B) | 0.10 (0.08–0.17) | 0.08 (0.05–0.24) |
+| Belady-leaf (oracle, drop) | 0.68 | 0.68 |
+| LRU+demote (offload) | 409 (0.27–47,795) | 123 (0.10–14,339) |
+| stall-offload(300 s) | 82 (1.01–94,282) | 25 (0.98–28,285) |
+
+The ranking is unchanged; a slower GPU makes recompute dearer and so *widens* the local
+spill's lead over LRU-leaf. One negative result for candidate B: at ×10 it begins to
+cross the link at ≥ 500 Mb/s (1.2–2.6 TB per run) because fetching a prefix now looks
+cheaper than re-prefilling it — and it then queues behind its own traffic (16 s vs
+5 s for plain local spill at 500 Mb/s, `coding`). A per-decision cost rule that prices
+the *current* backlog under-estimates the backlog it is about to create. The fix is
+to budget link bandwidth, not to price each block alone — a concrete Phase II design
+point.
 
 ## 4. The research problem, stated
 
