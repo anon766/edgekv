@@ -634,6 +634,95 @@ def fig_sensitivity_nvme(df, out, tag, links=("campus_wan_phoenix", "lan_1g")):
     plt.close(fig)
 
 
+def fig_low_edge(df, out, tag, link="campus_wan_phoenix"):
+    """Few sessions at the edge (one node runs one lab component) against a cloud that is
+    busy with other streams, proxied by the server HBM/DRAM left for this edge's spill.
+    Sessions 1-20 from the low-edge jobs, 40 and 120 from the main grid (default caps).
+    Seed-0 means; a sensitivity read-out."""
+    d = df[(df.cost_model == "v2") & (df.topology == "edge_gpu") & (df.edge_prefill_slowdown == 1.0)
+           & (df.kv_bytes_scale == 1.0) & (df.arrival_window_s == 7200.0) & (df.link == link)
+           & (df.seed == 0)]
+    if d.sessions.nunique() < 4 or "server_hbm_bytes" not in d:
+        return
+    key = ["device", "regime", "sessions", "edge_nvme_bytes", "server_hbm_bytes", "server_dram_bytes"]
+    g = d.groupby(key + ["policy"])[["ttft_mean", "hit_rate", "link_bytes"]].mean().reset_index()
+    base = g[g.policy == "LRU-leaf"].rename(columns={"ttft_mean": "base", "hit_rate": "base_hit"})[key + ["base", "base_hit"]]
+    m = g[g.policy != "LRU-leaf"].merge(base, on=key)
+    m["ratio"] = m.ttft_mean / m.base
+    m.to_csv(out / f"low_edge_{tag}.csv", index=False)
+    sess = sorted(d.sessions.unique())
+    devs = [x for x in ("a100_80g", "jetson_agx_64g", "rtx3090_24g") if x in set(d.device)]
+    dcol = {"a100_80g": C["blue"], "jetson_agx_64g": C["aqua"], "rtx3090_24g": C["orange"]}
+    full = (DEFAULT_SERVER_HBM, DEFAULT_SERVER_DRAM)
+    srv_vals = sorted(set(zip(d.server_hbm_bytes, d.server_dram_bytes)))
+    tiny = min(srv_vals)
+    x = range(len(sess))
+    fig, axes = plt.subplots(2, 2, figsize=(10.5, 7.2))
+
+    def sel(frame, pol, dev, nvme, srv):
+        return frame[(frame.policy == pol) & (frame.device == dev) & (frame.edge_nvme_bytes == nvme)
+                     & (frame.server_hbm_bytes == srv[0]) & (frame.server_dram_bytes == srv[1])]
+
+    # (a) baseline hit rate, (b) baseline TTFT -- 1 TB NVMe, full server (the only caps present at 40/120)
+    for dev in devs:
+        b = base[(base.device == dev) & (base.edge_nvme_bytes == DEFAULT_EDGE_NVME)
+                 & (base.server_hbm_bytes == full[0]) & (base.server_dram_bytes == full[1])]
+        h = b.groupby("sessions").base_hit.median().reindex(sess)
+        t = b.groupby("sessions").base.median().reindex(sess)
+        axes[0][0].plot(x, 100 * h.values, "-o", color=dcol[dev], lw=2, label=DEVICE_LABEL[dev])
+        axes[0][1].plot(x, t.values, "-o", color=dcol[dev], lw=2, label=DEVICE_LABEL[dev])
+    axes[0][0].set_title("Plain LRU baseline: cache hit rate", loc="left")
+    axes[0][0].set_ylabel("hit rate (% of needed KV blocks found)")
+    axes[0][0].set_ylim(0, 100)
+    axes[0][1].set_title("Plain LRU baseline: mean time-to-first-token", loc="left")
+    axes[0][1].set_ylabel("TTFT (seconds per request, log scale)")
+    axes[0][1].set_yscale("log")
+    axes[0][0].legend(title="device", fontsize=7.5, title_fontsize=8, loc="lower left")
+    # (c) offload and local spill vs sessions, 128 GB vs 1 TB edge NVMe, full server
+    ax = axes[1][0]
+    for dev in devs:
+        for nvme, ls in ((128e9, "-"), (DEFAULT_EDGE_NVME, "--")):
+            for pol, mk in (("LRU-leaf+demote", "o"), ("LRU-leaf+demote-local", "s")):
+                r = sel(m, pol, dev, nvme, full).groupby("sessions").ratio.median().reindex(sess)
+                ax.plot(x, r.values, ls, marker=mk, color=dcol[dev], lw=1.8, ms=5,
+                        label=(f"{POLICY_SHORT[pol].split(' (')[0]}, "
+                               f"{'1 TB' if nvme >= 1e12 else f'{nvme/1e9:.0f} GB'} edge NVMe"
+                               + (" (dashed)" if ls == "--" else " (solid)")) if dev == devs[0] else None)
+    ax.axhline(1, color=C["ink2"], lw=1, ls=":")
+    ax.set_yscale("log")
+    ax.set_title("Offload (circles) and local spill (squares) vs LRU", loc="left")
+    ax.set_ylabel("TTFT ratio: policy ÷ LRU-leaf\n(log; <1 faster, >1 slower)")
+    ax.legend(title="line = edge NVMe size (colour = device as above)", fontsize=7, title_fontsize=7.5, loc="upper left")
+    # (d) stall-offload vs sessions, full vs nearly-full server
+    ax = axes[1][1]
+    for dev in devs:
+        for srv, ls, lab in ((full, "-", f"server spill space {full[0]/1e9:.0f} GB HBM + {full[1]/1e9:.0f} GB DRAM (idle cloud)"),
+                             (tiny, "--", f"server spill space {tiny[0]/1e9:.0f} GB + {tiny[1]/1e9:.0f} GB (busy cloud)")):
+            r = sel(m, "stall-offload(300s)", dev, 128e9, srv).groupby("sessions").ratio.median().reindex(sess)
+            ax.plot(x, r.values, ls, marker="o", color=dcol[dev], lw=1.8, ms=5, label=lab if dev == devs[0] else None)
+    ax.axhline(1, color=C["ink2"], lw=1, ls=":")
+    ax.set_yscale("log")
+    ax.set_title("Stall-offload (ship KV during tool calls) vs LRU", loc="left")
+    ax.set_ylabel("TTFT ratio: policy ÷ LRU-leaf\n(log; <1 faster, >1 slower)")
+    ax.legend(title="line = how much of the cloud is free for this lab", fontsize=7, title_fontsize=7.5, loc="lower right")
+    for row in axes:
+        for ax in row:
+            ax.set_xticks(list(x), [str(s_) for s_ in sess])
+            ax.set_xlabel("concurrent agent sessions on the edge node")
+    fig.tight_layout()
+    _frame(fig, "Few sessions at the edge, a busy cloud: what changes, and what does not",
+           f"{TOPO_LABEL['edge_gpu']}, {LINK_LABEL[link].replace(chr(10), ' ')} link, seed 0, median over "
+           f"the five tool-call regimes. Sessions 1–20 are the low-edge sweep (jobs 13986440–45); 40 and "
+           f"120 are the main grid. Top: the plain LRU baseline is uncontended below ~20 sessions. Bottom "
+           f"left: offload only differs from local spill once the working set exceeds the edge's own "
+           f"storage. Bottom right: shipping KV during tool calls loses even with a single session, "
+           f"because one 5 GB round trip costs ~15 min against 15 s of recompute; a busier cloud "
+           f"(less spill space) makes it less bad, not better, since less can be parked and fetched back.",
+           top=1.0)
+    fig.savefig(out / f"fig11_low_edge_busy_cloud_{tag}.png")
+    plt.close(fig)
+
+
 def candidates_table(cls, out, tag, topology="edge_gpu"):
     """For each (device, link, regime, sessions): LRU-leaf TTFT, best of {drop, demote},
     and each candidate's TTFT and ratio to LRU-leaf. Median/min/max over cells per policy."""
@@ -771,6 +860,7 @@ def main():
     fig_sensitivity_prefill(df, out, a.tag)
     fig_sensitivity_kv(df, out, a.tag)
     fig_sensitivity_nvme(df, out, a.tag)
+    fig_low_edge(df, out, a.tag)
     ablation_table(df_all, out, a.tag)
     for topo in ("edge_gpu", "server_only"):
         rows = candidates_table(cls, out, a.tag, topo)

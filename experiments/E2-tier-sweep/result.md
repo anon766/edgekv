@@ -432,6 +432,57 @@ count as such. Candidate A's margin depends on the same quantity, but its worst 
 (128 GB, 120 sessions) is still 0.6× LRU-leaf, while offload's best case below 1 TB is
 1.5× (RTX 3090, 40 sessions, 512 GB). Seed 0 only; not a three-seed verdict.
 
+### 5b.9 Few sessions at the edge, many on the cloud (`fig11_low_edge_busy_cloud_v2.png`, `low_edge_v2.csv`, `results/e2b/sweep_e2b-lowedge-*_seed0.jsonl`)
+
+An edge node runs one lab component and serves a handful of agent sessions; the cloud
+GPU serves many streams. The engine cannot model the cloud's compute queue, but it can
+model what a busy cloud does to this lab's *spill space*: the server HBM/DRAM left for
+the edge's KV. Jobs 13986440–45 (commit `68d47f3`): edge sessions 1 / 2 / 5 / 10 / 20;
+server spill space 64 + 512 GB ("idle cloud"), 8 + 64 GB ("busy"), 2 + 8 GB ("nearly
+full"); edge NVMe 1 TB and 128 GB; A100, Jetson AGX, RTX 3090; measured link and 1 Gb/s;
+five regimes; `lru_drop`, `lru_demote`, `lru_demote_local`, `stall_offload_300`; seed 0.
+3,600 cells.
+
+**The baseline is uncontended below ~20 sessions.** LRU-leaf on an A100 at the measured
+link, median over regimes: hit rate 96 / 96 / 95 / 95 / 90 % and mean TTFT 0.44 / 0.44 /
+0.54 / 0.61 / 2.2 s at 1 / 2 / 5 / 10 / 20 sessions (vs 79 % and 4.3 s at 120). With few
+sessions the device holds everything that is live, and no eviction policy has anything
+to win: offload and local spill are both 1.00× LRU at ≤ 5 sessions on every device and
+at every server size, and offload crosses the link only from 10 sessions up.
+
+**Offload vs local spill, ratio to LRU-leaf (median over regimes), measured link:**
+
+| edge NVMe | policy | device | 1 | 2 | 5 | 10 | 20 |
+|---|---|---|---|---|---|---|---|
+| 128 GB | offload | A100 | 1.00 | 1.00 | 0.99 | 29.5 | 41.5 |
+| 128 GB | offload | Jetson AGX | 1.00 | 1.00 | 0.71 | 20.7 | 31.1 |
+| 128 GB | offload | RTX 3090 | 1.00 | 0.98 | 0.92 | 2.0 | 3.3 |
+| 128 GB | local spill | A100 | 1.00 | 1.00 | 0.99 | 0.69 | 0.28 |
+| 1 TB | offload = local spill | A100 | 1.00 | 1.00 | 0.99 | 0.69 | 0.25 |
+
+Offload's link traffic at 128 GB: 0 TB up to 5 sessions, 0.08 TB at 10, 0.4–0.7 TB at
+20. **Server spill space makes no difference to either policy** (the three server
+columns are identical to two decimals): at these session counts the link, not the
+server's capacity, is what the edge's KV meets first.
+
+**Shipping KV during tool calls loses even for a single session.** `stall-offload(300 s)`
+÷ LRU-leaf at the measured link, idle cloud: 273 / 308 / 631 / 869 / 1,484× on the A100
+at 1 / 2 / 5 / 10 / 20 sessions; 3.5–22× on the RTX 3090. There is no queue to blame at
+one session: one 5 GB context costs ≈ 6 min to ship and ≈ 9 min to fetch back against
+15 s to recompute (M1), so the mechanism loses on the per-transfer price alone. At
+1 Gb/s it still loses 10–17× (A100) and 1.1–1.5× (RTX 3090). **A busier cloud makes it
+less bad, not better**: with 2 + 8 GB of spill space the A100 ratios fall to 90–116×,
+because less KV can be parked, what cannot be parked is dropped, and dropping is the
+cheaper outcome.
+
+**Reading.** For the deployment this project is about — one edge node per lab
+component, few sessions — the edge is uncontended until roughly 20 sessions and plain
+LRU is already at 95 % hit rate; the only way to lose is to ship KV across the link,
+which the stall-offload mechanism does by design and pays for at every session count.
+Cloud-side *capacity* contention does not enter the result. What remains unmodelled is
+cloud-side *compute*: whether a request should be prefilled on the server rather than
+on the small edge GPU (component 5). Seed 0 only.
+
 ## 6. What this means
 
 **Established (v1, robust to the cost-model bugs because they push the other way):**
@@ -505,4 +556,7 @@ stands and now visibly drives a ranking); real-hardware confirmation (E4 not run
   templates. The NVMe rate used is the measured *sequential* 1.35 GB/s; the same file
   measured 63 MB/s for 4 KiB random reads and flagged that the tier model must choose. It
   never did; sequential is defensible for 3.67 MB blocks only if they are stored contiguously.
+- **Cloud-side load is modelled only as spill capacity** (§5b.9): the server GPU's compute
+  queue and other tenants' traffic are absent, so "a busy cloud" here means less space
+  for this lab's parked KV, nothing more.
 - Three seeds is thin given the measured spread.

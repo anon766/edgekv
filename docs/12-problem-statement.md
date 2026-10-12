@@ -249,6 +249,28 @@ any policy matters; halving the footprint moves a device one class up the table 
 The last row is the Phase II target for small devices: footprint reduction *plus* local
 spill, not eviction policy.
 
+### 2.5 Few sessions at the edge, many on the cloud (`fig11_low_edge_busy_cloud_v2.png`, `result.md` §5b.9)
+
+The deployment this project targets has one edge node per lab component, so a handful
+of agent sessions at the edge, while the cloud GPU serves many other streams. Swept
+(seed 0): 1–20 edge sessions; server spill space from an idle cloud (64 + 512 GB for
+this lab) down to a nearly full one (2 + 8 GB); edge NVMe 1 TB and 128 GB.
+
+- **Below ~20 sessions the edge is uncontended.** Plain LRU-leaf on an A100 holds 95–96 %
+  hit rate and 0.4–0.6 s mean TTFT at 1–10 sessions (90 %, 2.2 s at 20; 79 %, 4.3 s at
+  120). Offload and local spill are 1.00× LRU up to 5 sessions on every device: there is
+  nothing to win. With a 128 GB edge drive, offload starts crossing the link at 10
+  sessions and loses 20–40× by 20 sessions (A100 / Jetson AGX); local spill is 0.3–0.7×.
+- **Shipping KV during tool calls loses even with one session**: 270–1,500× at the
+  measured link on the A100, 3–22× on the RTX 3090, and still 10–17× at 1 Gb/s. No queue
+  is needed: one 5 GB round trip costs ≈ 15 min against 15 s of recompute (M1).
+- **A busy cloud, modelled as less spill space, changes nothing for drop or local spill**
+  and makes stall-offload *less* bad (90–116× instead of 270–1,500×), because what cannot
+  be parked is dropped, and dropping is the cheaper outcome.
+- **What this cannot say**: whether the next prefill should run on the server instead of
+  the small edge GPU. The engine always prefills at the edge and has no server compute
+  queue (component 5, §3; §6 item 0).
+
 ## 3. Approaches to improve — the system's components, and the evidence for each
 
 The approaches tested in E2b were run as policies behind the simulator's `Policy`

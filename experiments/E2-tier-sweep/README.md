@@ -266,9 +266,12 @@ window), 4,460 in all.
 | `sweep_e2b-legacy_seed0.jsonl` | 60 (of 120 planned) | `--cost-model legacy`, same slice; **job crashed**, see §9 | 13967075 |
 | `sweep_e2b-aw{28800,115200}-j*_seed0.jsonl` | 180 each | arrival window ×4 and ×16 at fixed regime, A100 + AGX, 120 sessions, measured link + `lan_1g` | 13968239–40 |
 | `idle_kv/sweep_e2b-idle_seed{0,1,2}.jsonl` | 80 each | `lru_drop` only, all four devices, measured link, with the idle-KV columns | 13967600–02 |
+| `sweep_e2b-lowedge-nvme{1000,128}-s{full,busy,tiny}-j*_seed0.jsonl` | 600 each | few edge sessions (1 / 2 / 5 / 10 / 20) × cloud spill space (`--server-hbm-bytes`/`--server-dram-bytes` 64+512 / 8+64 / 2+8 GB) × edge NVMe (1 TB / 128 GB); A100 + AGX + RTX 3090, measured link + `lan_1g`, 5 regimes, `lru_drop` + `lru_demote` + `lru_demote_local` + `stall_offload_300` | 13986440–45 |
 | `sweep_e2b-nvme{128,256,512}-j*_seed0.jsonl` | 180 each | `--edge-nvme-bytes` 128 / 256 / 512 GB (1 TB is the main grid), `edge_gpu`, A100 + AGX + RTX 3090, measured link + `lan_1g`, 5 regimes, `lru_drop` + `lru_demote` + `lru_demote_local`, 40 + 120 sessions | 13984821–23 |
 
-The 3,120 "default-parameter" cells quoted in `result.md` are the 2,700 main-grid cells
+The server tiers' capacity for this edge's spill is also an axis since 2026-10-12
+(`--server-hbm-bytes`, `--server-dram-bytes`, defaults 64 GB / 512 GB); the server is
+otherwise an idle, dedicated target. The 3,120 "default-parameter" cells quoted in `result.md` are the 2,700 main-grid cells
 plus the seed-0 stall-offload variants (300) and the `jetson_orin_8g` LRU-leaf /
 KV-scale-1.0 cells (120). Seeds 1–2 exist for the six main-grid policies only. Because
 the runner resumes across every file in the directory, 80 of the RTX 3090 seed-0
@@ -350,6 +353,7 @@ Each analysis maps to one of the TA's three questions or to a frozen prediction:
 | How much of the result is the model fix? | the same slice under `legacy`, `v2_unconstrained`, `v2` | `ablation_cost_model_a100_80g_v2.csv` |
 | Is the edge GPU's speed decisive? | ranking under ×3 / ×10 slower edge prefill | `fig7_sens_prefill_jetson_agx_64g_v2` |
 | Is it tool-call duration or request rate (F-3's confound)? | LRU-leaf and offload at 4× / 16× wider arrival windows | `result.md` §5b.7 |
+| What happens with few edge sessions and a busy cloud? | baseline, offload, local spill and stall-offload vs 1–120 sessions; cloud modelled as spill space | `fig11_low_edge_busy_cloud_v2`, `low_edge_v2.csv`, `result.md` §5b.9 |
 | Does the assumed edge storage decide the result? | offload and local spill vs LRU-leaf at 128 GB – 1 TB of edge NVMe; link bytes | `fig10_sens_edge_nvme_v2`, `nvme_sensitivity_v2.csv`, `result.md` §5b.8 |
 | link accounting | bytes and utilisation per link | `link_bytes_by_link_v*.csv`, `link_utilisation_a100_80g_v2.csv` |
 
