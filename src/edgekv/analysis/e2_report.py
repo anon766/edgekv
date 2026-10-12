@@ -1,0 +1,415 @@
+"""E2 analysis: tables and figures from tier-sweep rows (results/e2, results/e2b).
+
+    python -m edgekv.analysis.e2_report --rows results/e2 --out experiments/E2-tier-sweep/figures --tag v1
+    python -m edgekv.analysis.e2_report --rows results/e2b --out experiments/E2-tier-sweep/figures --tag v2
+
+Every number in experiments/E2-tier-sweep/result.md and docs/12-problem-statement.md
+comes out of this module, from rows that carry their own parameters (CLAUDE.md rule 3).
+Nothing here decides a verdict; it aggregates, classifies by a stated rule, and draws.
+
+WHAT "LOSES TO LRU" MEANS HERE (the definition docs/11-handoff-e2-sweep.md asked us
+to agree on before drawing the phase diagram):
+
+    For a cell (topology, device, link, regime, sessions), a policy LOSES to LRU-leaf
+    if its mean TTFT is higher than LRU-leaf's in every seed -- i.e. the policy's
+    minimum over seeds exceeds LRU-leaf's maximum over seeds -- and BEATS it if its
+    maximum is below LRU-leaf's minimum. Anything else is SAME. With one seed this
+    degenerates to a 2% ratio band.
+
+Mean TTFT is the headline because it is what a user of the lab agent waits for in
+total; p95 is reported alongside because the hypothesis is about tail behaviour at
+long stalls. Hit rate is NOT comparable across policies that keep a slow tier
+(a hit in server DRAM still costs a fetch), so it is reported but never ranked.
+"""
+from __future__ import annotations
+
+import argparse
+import json
+import pathlib
+
+import matplotlib
+matplotlib.use("Agg")
+import matplotlib.pyplot as plt  # noqa: E402
+import numpy as np  # noqa: E402
+import pandas as pd  # noqa: E402
+
+# Reference categorical palette (dataviz skill), fixed slot order.
+C = {"blue": "#2a78d6", "orange": "#eb6834", "aqua": "#1baf7a", "yellow": "#eda100",
+     "magenta": "#e87ba4", "green": "#008300", "violet": "#4a3aa7", "red": "#e34948",
+     "ink": "#0b0b0b", "ink2": "#52514e", "muted": "#8a8984", "grid": "#e6e5e1",
+     "surface": "#fcfcfb"}
+POLICY_COLOR = {
+    "LRU-leaf": C["ink2"],
+    "LRU-leaf+demote": C["orange"],
+    "Belady-leaf (offline)": C["blue"],
+    "LRU-leaf+demote-local": C["aqua"],
+    "LRU-leaf+cost-aware": C["violet"],
+    "stall-offload(300s)": C["red"],
+    "stall-offload(60s)": C["magenta"],
+}
+POLICY_SHORT = {
+    "LRU-leaf": "LRU-leaf (drop+recompute)",
+    "LRU-leaf+demote": "LRU+demote (offload)",
+    "Belady-leaf (offline)": "Belady-leaf (offline, drop)",
+    "LRU-leaf+demote-local": "LRU+demote-local",
+    "LRU-leaf+cost-aware": "LRU+cost-aware",
+    "stall-offload(300s)": "stall-offload(300 s)",
+    "stall-offload(60s)": "stall-offload(60 s)",
+}
+REGIMES = ["coding", "lab_fast", "lab_mid", "lab_slow", "lab_mixed"]
+REGIME_LABEL = {"coding": "coding\n(as traced)", "lab_fast": "lab_fast\n30–120 s",
+                "lab_mid": "lab_mid\n2–20 min", "lab_slow": "lab_slow\n20 min–4 h",
+                "lab_mixed": "lab_mixed"}
+DEVICES = ["jetson_orin_8g", "rtx3090_24g", "jetson_agx_64g", "a100_80g"]
+DEVICE_LABEL = {"jetson_orin_8g": "Jetson Orin 8 GB (4 GB KV)",
+                "rtx3090_24g": "RTX 3090 24 GB (8 GB KV)",
+                "jetson_agx_64g": "Jetson AGX Orin 64 GB (40 GB KV)",
+                "a100_80g": "A100 80 GB (64 GB KV)"}
+LINK_ORDER = ["constrained_10m", "campus_wan_phoenix", "campus_wan_ice", "constrained_100m",
+              "cloud_wan", "lan_1g", "none"]
+LINK_LABEL = {"constrained_10m": "10 Mb/s\n(cellular)", "campus_wan_phoenix": "75 Mb/s\n(measured)",
+              "campus_wan_ice": "79 Mb/s\n(measured ICE)", "constrained_100m": "100 Mb/s",
+              "cloud_wan": "500 Mb/s\n(cloud)", "lan_1g": "1 Gb/s\n(LAN)",
+              "none": "local DRAM\n(server_only)"}
+CELL = ["topology", "device", "link", "regime", "policy", "sessions"]
+OPT = ["cost_model", "edge_prefill_slowdown", "kv_bytes_scale"]
+
+plt.rcParams.update({
+    "figure.facecolor": C["surface"], "axes.facecolor": C["surface"],
+    "axes.edgecolor": C["grid"], "axes.grid": True, "grid.color": C["grid"],
+    "grid.linewidth": 0.6, "axes.spines.top": False, "axes.spines.right": False,
+    "text.color": C["ink"], "axes.labelcolor": C["ink2"], "xtick.color": C["ink2"],
+    "ytick.color": C["ink2"], "font.size": 9, "axes.titlesize": 10, "legend.frameon": False,
+    "legend.fontsize": 8, "savefig.dpi": 160, "savefig.bbox": "tight",
+})
+
+
+# ------------------------------------------------------------------ loading
+def load_rows(paths) -> pd.DataFrame:
+    rows = []
+    for p in paths:
+        p = pathlib.Path(p)
+        files = sorted(p.glob("sweep_*seed*.jsonl")) if p.is_dir() else [p]
+        for f in files:
+            with f.open() as fh:
+                for line in fh:
+                    line = line.strip()
+                    if line:
+                        try:
+                            rows.append(json.loads(line))
+                        except json.JSONDecodeError:
+                            pass
+    df = pd.DataFrame(rows)
+    for k, v in (("cost_model", "legacy"), ("edge_prefill_slowdown", 1.0), ("kv_bytes_scale", 1.0),
+                 ("evict_wait_seconds", 0.0), ("link_queue_wait_seconds", 0.0),
+                 ("ttft_p99", np.nan), ("link_backlog_max_s", 0.0), ("oracle_stalls", False)):
+        if k not in df:
+            df[k] = v
+        df[k] = df[k].fillna(v) if k != "ttft_p99" else df[k]
+    df["blocked_frac"] = df["blocked"] / df["n_requests"]
+    df["recompute_share"] = df["recompute_seconds"] / (
+        df["recompute_seconds"] + df["transfer_seconds"] + df["evict_wait_seconds"]).replace(0, np.nan)
+    # drop exact duplicate cells (a resumed job may have re-run a cut-off row)
+    df = df.drop_duplicates(subset=CELL + OPT + ["seed"], keep="last")
+    return df
+
+
+METRICS = ["hit_rate", "ttft_mean", "ttft_p50", "ttft_p95", "ttft_p99", "recompute_seconds",
+           "transfer_seconds", "evict_wait_seconds", "link_queue_wait_seconds", "link_bytes",
+           "blocked_frac", "evictions", "demotions", "promotions", "recompute_share",
+           "link_backlog_max_s", "idle_hbm_byte_seconds"]
+
+
+def aggregate(df: pd.DataFrame) -> pd.DataFrame:
+    """Mean / min / max over seeds per cell."""
+    g = df.groupby(CELL + OPT, dropna=False)
+    agg = g[METRICS].agg(["mean", "min", "max"])
+    agg.columns = [f"{m}_{s}" for m, s in agg.columns]
+    agg["n_seeds"] = g["seed"].nunique()
+    return agg.reset_index()
+
+
+def classify(agg: pd.DataFrame, baseline="LRU-leaf", metric="ttft_mean") -> pd.DataFrame:
+    """Join each policy cell to its LRU-leaf cell and label loses/same/beats."""
+    key = ["topology", "device", "link", "regime", "sessions"] + OPT
+    base = agg[agg.policy == baseline][key + [f"{metric}_mean", f"{metric}_min", f"{metric}_max"]]
+    base = base.rename(columns={f"{metric}_mean": "base_mean", f"{metric}_min": "base_min",
+                                f"{metric}_max": "base_max"})
+    m = agg.merge(base, on=key, how="inner")
+    m["ratio"] = m[f"{metric}_mean"] / m["base_mean"]
+    single = m["n_seeds"] <= 1
+    loses = np.where(single, m["ratio"] > 1.02, m[f"{metric}_min"] > m["base_max"])
+    beats = np.where(single, m["ratio"] < 0.98, m[f"{metric}_max"] < m["base_min"])
+    m["verdict"] = np.select([loses, beats], ["loses", "beats"], default="same")
+    return m
+
+
+# ------------------------------------------------------------------ tables
+def write_tables(df, agg, cls, out: pathlib.Path, tag: str) -> dict:
+    out.mkdir(parents=True, exist_ok=True)
+    agg.to_csv(out / f"cells_{tag}.csv", index=False)
+    cls.to_csv(out / f"verdicts_{tag}.csv", index=False)
+    info = {}
+
+    # Baseline: LRU-leaf, server_only, every device x sessions x regime
+    b = agg[(agg.policy == "LRU-leaf") & (agg.topology == "server_only")]
+    cols = ["device", "sessions", "regime", "hit_rate_mean", "ttft_mean_mean", "ttft_p95_mean",
+            "blocked_frac_mean", "recompute_seconds_mean", "n_seeds"]
+    b[cols].sort_values(["device", "sessions", "regime"]).to_csv(out / f"baseline_{tag}.csv", index=False)
+
+    # Seed spread, feasible devices
+    sp = df[(df.n_seeds if "n_seeds" in df else True)] if False else df
+    feas = sp[sp.device.isin(["jetson_agx_64g", "a100_80g"])]
+    rng = feas.groupby(CELL + OPT)["hit_rate"].agg(lambda s: 100 * (s.max() - s.min()))
+    rng2 = feas.groupby(CELL + OPT)["ttft_mean"].agg(lambda s: (s.max() - s.min()) / max(s.mean(), 1e-9))
+    info["seed_hit_range_pt"] = {"median": float(rng.median()), "p90": float(rng.quantile(0.9)),
+                                 "max": float(rng.max())}
+    info["seed_ttft_relrange"] = {"median": float(rng2.median()), "p90": float(rng2.quantile(0.9)),
+                                  "max": float(rng2.max())}
+
+    # Verdict counts per policy x topology
+    vc = cls.groupby(["policy", "topology", "verdict"]).size().unstack(fill_value=0)
+    vc.to_csv(out / f"verdict_counts_{tag}.csv")
+    info["verdict_counts"] = {f"{p}|{t}": r.to_dict() for (p, t), r in vc.iterrows()}
+
+    # Link-obliviousness: link bytes per link for each policy (edge_gpu, 120 sessions, a100)
+    lo = agg[(agg.topology == "edge_gpu") & (agg.device == "a100_80g") & (agg.sessions == 120)]
+    lo.pivot_table(index=["regime", "policy"], columns="link", values="link_bytes_mean").to_csv(
+        out / f"link_bytes_by_link_{tag}.csv")
+    (out / f"summary_{tag}.json").write_text(json.dumps(info, indent=2))
+    return info
+
+
+# ------------------------------------------------------------------ figures
+def fig_baseline(agg, out, tag):
+    """LRU-leaf hit rate and mean TTFT vs tool-call regime, per device (server_only, 120 sessions)."""
+    b = agg[(agg.policy == "LRU-leaf") & (agg.topology == "server_only") & (agg.sessions == 120)]
+    fig, axes = plt.subplots(1, 2, figsize=(9, 3.4))
+    colors = [C["yellow"], C["orange"], C["aqua"], C["blue"]]
+    x = np.arange(len(REGIMES))
+    for ax, metric, lab in ((axes[0], "hit_rate", "LRU-leaf block hit rate"),
+                            (axes[1], "ttft_mean", "LRU-leaf mean TTFT (s)")):
+        scale = 100 if metric == "hit_rate" else 1
+        for dev, col in zip(DEVICES, colors):
+            d = b[b.device == dev].set_index("regime").reindex(REGIMES)
+            y = d[f"{metric}_mean"].values * scale
+            lo = d[f"{metric}_min"].values * scale
+            hi = d[f"{metric}_max"].values * scale
+            ax.plot(x, y, "-o", color=col, lw=2, ms=5, label=DEVICE_LABEL[dev])
+            ax.fill_between(x, lo, hi, color=col, alpha=0.15, lw=0)
+        ax.set_xticks(x, [REGIME_LABEL[r] for r in REGIMES], fontsize=8)
+        ax.set_title(lab, loc="left")
+        if metric == "hit_rate":
+            ax.set_ylim(0, 100)
+            ax.set_ylabel("% of referenced blocks hit")
+        else:
+            ax.set_ylabel("seconds")
+    axes[1].legend(loc="upper left", bbox_to_anchor=(0.0, -0.3), ncol=2)
+    fig.suptitle("Baseline: plain LRU-leaf vs tool-call duration — server_only, 120 sessions, "
+                 "AgentX trace, Qwen2.5-7B KV geometry (band = seed range)", x=0.01, ha="left", fontsize=10)
+    fig.savefig(out / f"fig1_baseline_regime_{tag}.png")
+    plt.close(fig)
+
+
+def fig_gap_to_oracle(agg, out, tag):
+    """Gap between LRU-leaf and the offline drop-only oracle, hit-rate points and TTFT ratio."""
+    b = agg[(agg.topology == "server_only") & (agg.sessions == 120)]
+    lru = b[b.policy == "LRU-leaf"].set_index(["device", "regime"])
+    bel = b[b.policy == "Belady-leaf (offline)"].set_index(["device", "regime"])
+    fig, axes = plt.subplots(1, 2, figsize=(9, 3.4))
+    colors = [C["yellow"], C["orange"], C["aqua"], C["blue"]]
+    x = np.arange(len(REGIMES))
+    w = 0.2
+    for i, (dev, col) in enumerate(zip(DEVICES, colors)):
+        gap_pts = [100 * (bel.loc[(dev, r), "hit_rate_mean"] - lru.loc[(dev, r), "hit_rate_mean"])
+                   if (dev, r) in bel.index else np.nan for r in REGIMES]
+        ttft_ratio = [lru.loc[(dev, r), "ttft_mean_mean"] / bel.loc[(dev, r), "ttft_mean_mean"]
+                      if (dev, r) in bel.index else np.nan for r in REGIMES]
+        axes[0].bar(x + (i - 1.5) * w, gap_pts, w * 0.9, color=col, label=DEVICE_LABEL[dev])
+        axes[1].bar(x + (i - 1.5) * w, ttft_ratio, w * 0.9, color=col)
+    axes[0].set_title("Hit-rate headroom: Belady-leaf − LRU-leaf (points)", loc="left")
+    axes[0].set_ylabel("percentage points")
+    axes[1].set_title("TTFT headroom: LRU-leaf ÷ Belady-leaf", loc="left")
+    axes[1].set_ylabel("ratio (1 = no headroom)")
+    axes[1].axhline(1, color=C["muted"], lw=1)
+    for ax in axes:
+        ax.set_xticks(x, [REGIME_LABEL[r] for r in REGIMES], fontsize=8)
+    axes[0].legend(loc="upper left", bbox_to_anchor=(0.0, -0.3), ncol=2)
+    fig.suptitle("Gap to the offline oracle grows with tool-call duration — server_only, 120 sessions "
+                 "(oracle = Belady over the 256 LRU-most leaves, drop-only)", x=0.01, ha="left", fontsize=10)
+    fig.savefig(out / f"fig2_gap_to_oracle_{tag}.png")
+    plt.close(fig)
+
+
+def fig_phase(cls, out, tag, policy, devices=("jetson_agx_64g", "a100_80g"), sessions=120,
+              topology="edge_gpu", title_note=""):
+    """Phase diagram: log2(policy TTFT / LRU-leaf TTFT) over link x regime, one panel per device.
+    Diverging: blue = beats LRU, grey = same, orange/red = loses."""
+    d = cls[(cls.policy == policy) & (cls.sessions == sessions) & (cls.device.isin(devices))]
+    d = d[(d.topology == topology) | (d.topology == "server_only")]
+    links = [l for l in LINK_ORDER if l in set(d.link)]
+    fig, axes = plt.subplots(1, len(devices), figsize=(2.1 + 1.25 * len(links) * len(devices), 3.6),
+                             squeeze=False)
+    cmap = matplotlib.colors.LinearSegmentedColormap.from_list(
+        "div", [C["blue"], "#f1f0ec", C["orange"], C["red"]], N=256)
+    norm = matplotlib.colors.TwoSlopeNorm(vmin=-2, vcenter=0, vmax=4)
+    for ax, dev in zip(axes[0], devices):
+        dd = d[d.device == dev]
+        M = np.full((len(REGIMES), len(links)), np.nan)
+        V = np.full((len(REGIMES), len(links)), "", dtype=object)
+        for i, r in enumerate(REGIMES):
+            for j, l in enumerate(links):
+                c = dd[(dd.regime == r) & (dd.link == l)]
+                if len(c):
+                    M[i, j] = np.log2(c.ratio.iloc[0])
+                    V[i, j] = c.verdict.iloc[0]
+        ax.imshow(M, cmap=cmap, norm=norm, aspect="auto")
+        for i in range(len(REGIMES)):
+            for j in range(len(links)):
+                if np.isnan(M[i, j]):
+                    continue
+                ratio = 2 ** M[i, j]
+                txt = f"{ratio:.2f}×" if ratio < 10 else f"{ratio:.0f}×"
+                mark = {"loses": "▼", "beats": "▲", "same": "="}[V[i, j]]
+                ax.text(j, i, f"{txt}\n{mark}", ha="center", va="center", fontsize=7.5,
+                        color=C["ink"] if abs(M[i, j]) < 2.2 else "white")
+        ax.set_xticks(range(len(links)), [LINK_LABEL.get(l, l) for l in links], fontsize=7.5)
+        ax.set_yticks(range(len(REGIMES)), [r for r in REGIMES], fontsize=8)
+        ax.set_title(DEVICE_LABEL[dev], loc="left")
+        ax.grid(False)
+    fig.suptitle(f"{POLICY_SHORT.get(policy, policy)} vs LRU-leaf: mean-TTFT ratio over link × tool-call "
+                 f"regime ({topology}, {sessions} sessions). ▼ loses in every seed, ▲ beats in every "
+                 f"seed, = overlapping seeds{title_note}", x=0.01, ha="left", fontsize=9.5)
+    safe = policy.replace(" ", "").replace("(", "").replace(")", "").replace("+", "_")
+    fig.savefig(out / f"fig3_phase_{safe}_{topology}_{sessions}s_{tag}.png")
+    plt.close(fig)
+
+
+def fig_cost_decomposition(agg, out, tag, device="a100_80g", sessions=120, topology="edge_gpu",
+                           links=None, regime="lab_mid"):
+    """Stacked bars: where a request's TTFT goes (recompute / fetch / write-back wait), per policy
+    and link, for one device and regime."""
+    d = agg[(agg.device == device) & (agg.sessions == sessions) & (agg.regime == regime)
+            & (agg.topology.isin([topology, "server_only"]))]
+    links = links or [l for l in LINK_ORDER if l in set(d.link)]
+    pols = [p for p in POLICY_COLOR if p in set(d.policy)]
+    fig, axes = plt.subplots(1, len(links), figsize=(1.6 + 1.9 * len(links), 3.6), sharey=True,
+                             squeeze=False)
+    parts = [("recompute_seconds_mean", "prefill (recompute)", C["blue"]),
+             ("transfer_seconds_mean", "fetch (promotion)", C["orange"]),
+             ("evict_wait_seconds_mean", "write-back wait", C["red"])]
+    for ax, l in zip(axes[0], links):
+        dl = d[d.link == l].set_index("policy").reindex(pols)
+        n = dl["n_requests"].iloc[0] if "n_requests" in dl else None
+        bottom = np.zeros(len(pols))
+        for col, lab, colr in parts:
+            v = (dl[col].values / dl["n_seeds"].values * 0 + dl[col].values)  # per-run totals
+            v = v / (n if n else 1)
+            ax.bar(range(len(pols)), v, 0.7, bottom=bottom, color=colr, label=lab, edgecolor=C["surface"],
+                   linewidth=1)
+            bottom += np.nan_to_num(v)
+        for i, p in enumerate(pols):
+            ax.text(i, bottom[i], f"{bottom[i]:.1f}", ha="center", va="bottom", fontsize=7, color=C["ink2"])
+        ax.set_xticks(range(len(pols)), [POLICY_SHORT.get(p, p).replace(" (", "\n(") for p in pols],
+                      rotation=90, fontsize=7)
+        ax.set_title(LINK_LABEL.get(l, l).replace("\n", " "), loc="left", fontsize=9)
+    axes[0][0].set_ylabel("mean TTFT per request (s)")
+    axes[0][-1].legend(loc="upper left", bbox_to_anchor=(1.02, 1.0))
+    fig.suptitle(f"Where TTFT goes — {DEVICE_LABEL[device]}, {regime}, {sessions} sessions, {topology}",
+                 x=0.01, ha="left", fontsize=10)
+    fig.savefig(out / f"fig4_cost_decomp_{device}_{regime}_{tag}.png")
+    plt.close(fig)
+
+
+def fig_infeasibility(agg, out, tag):
+    b = agg[(agg.policy == "LRU-leaf") & (agg.topology == "server_only") & (agg.regime == "coding")]
+    fig, ax = plt.subplots(figsize=(7.5, 3.0))
+    for i, s in enumerate((40, 120)):
+        d = b[b.sessions == s].set_index("device").reindex(DEVICES)
+        ax.bar(np.arange(len(DEVICES)) + (i - 0.5) * 0.36, 100 * d["blocked_frac_mean"], 0.34,
+               color=[C["yellow"], C["blue"]][i], label=f"{s} sessions")
+    ax.set_xticks(range(len(DEVICES)), [DEVICE_LABEL[d].replace(" (", "\n(") for d in DEVICES], fontsize=8)
+    ax.set_ylabel("% of requests whose KV\ncannot fit the device at all")
+    ax.set_title("Infeasibility: a single request's KV exceeds the device budget", loc="left")
+    ax.legend()
+    fig.savefig(out / f"fig5_infeasibility_{tag}.png")
+    plt.close(fig)
+
+
+def fig_idle_kv(agg, out, tag, topology="server_only", sessions=120):
+    """Share of fast-tier byte-seconds held by sessions mid-stall, by stall length."""
+    cols = [c for c in agg.columns if c.startswith("stall_held_bs_") and c.endswith("_mean")]
+    if not cols:
+        return
+    d = agg[(agg.policy == "LRU-leaf") & (agg.topology == topology) & (agg.sessions == sessions)]
+    if d.empty:
+        return
+    fig, axes = plt.subplots(1, len(DEVICES), figsize=(10, 3), sharey=True)
+    buckets = ["lt10s", "10s_5m", "5m_1h", "gt1h"]
+    blabel = {"lt10s": "< 10 s", "10s_5m": "10 s – 5 min", "5m_1h": "5 min – 1 h", "gt1h": "> 1 h"}
+    bcol = [C["blue"], C["aqua"], C["orange"], C["red"]]
+    for ax, dev in zip(axes, DEVICES):
+        dd = d[d.device == dev].set_index("regime").reindex(REGIMES)
+        cap_bs = dd["fast_capacity_bytes_mean"] * dd["sim_span_s_mean"]
+        bottom = np.zeros(len(REGIMES))
+        for bk, colr in zip(buckets, bcol):
+            v = 100 * dd[f"stall_held_bs_{bk}_mean"].values / cap_bs.values
+            ax.bar(range(len(REGIMES)), v, 0.7, bottom=bottom, color=colr, label=blabel[bk],
+                   edgecolor=C["surface"], linewidth=1)
+            bottom += np.nan_to_num(v)
+        ax.set_xticks(range(len(REGIMES)), REGIMES, rotation=45, fontsize=7.5, ha="right")
+        ax.set_title(DEVICE_LABEL[dev].replace(" (", "\n("), loc="left", fontsize=8.5)
+    axes[0].set_ylabel("% of device KV byte-seconds\nheld by a session mid-stall")
+    axes[-1].legend(title="stall length", loc="upper left", bbox_to_anchor=(1.02, 1))
+    fig.suptitle(f"KV pinned on the device while its session waits on a tool — LRU-leaf, {topology}, "
+                 f"{sessions} sessions", x=0.01, ha="left", fontsize=10)
+    fig.savefig(out / f"fig6_idle_kv_{topology}_{tag}.png")
+    plt.close(fig)
+
+
+def main():
+    ap = argparse.ArgumentParser(description=__doc__)
+    ap.add_argument("--rows", nargs="+", default=["results/e2"])
+    ap.add_argument("--out", default="experiments/E2-tier-sweep/figures")
+    ap.add_argument("--tag", default="v1")
+    ap.add_argument("--cost-model", default=None, help="filter rows to one cost model")
+    a = ap.parse_args()
+    out = pathlib.Path(a.out)
+    out.mkdir(parents=True, exist_ok=True)
+
+    df = load_rows(a.rows)
+    if a.cost_model:
+        df = df[df.cost_model == a.cost_model]
+    # the headline analysis is at the default sensitivity settings
+    base = df[(df.edge_prefill_slowdown == 1.0) & (df.kv_bytes_scale == 1.0)]
+    agg = aggregate(base)
+    extra = [c for c in ("fast_capacity_bytes", "sim_span_s", "n_requests")
+             if c in base.columns] + [c for c in base.columns if c.startswith("stall_held_bs_")]
+    if extra:
+        e = base.groupby(CELL + OPT, dropna=False)[extra].mean().reset_index()
+        e.columns = [c if c in CELL + OPT else f"{c}_mean" for c in e.columns]
+        e = e.rename(columns={"n_requests_mean": "n_requests"})
+        agg = agg.merge(e, on=CELL + OPT, how="left")
+    cls = classify(agg)
+    info = write_tables(base, agg, cls, out, a.tag)
+    print(json.dumps(info, indent=1)[:2000])
+
+    fig_baseline(agg, out, a.tag)
+    fig_gap_to_oracle(agg, out, a.tag)
+    fig_infeasibility(agg, out, a.tag)
+    for pol in [p for p in POLICY_COLOR if p in set(cls.policy) and p != "LRU-leaf"]:
+        for topo in [t for t in ("edge_gpu", "edge_cpu") if t in set(cls.topology)]:
+            fig_phase(cls, out, a.tag, pol, topology=topo,
+                      title_note="" if a.tag != "v1" else "; OLD cost model (link 8× too cheap, write-back free)")
+            fig_phase(cls, out, a.tag, pol, topology=topo, sessions=40,
+                      title_note="" if a.tag != "v1" else "; OLD cost model")
+    for reg in ("coding", "lab_mid", "lab_slow"):
+        for dev in ("a100_80g", "jetson_agx_64g"):
+            fig_cost_decomposition(agg, out, a.tag, device=dev, regime=reg)
+    fig_idle_kv(agg, out, a.tag, "server_only")
+    fig_idle_kv(agg, out, a.tag, "edge_gpu")
+    print(f"wrote figures and tables to {out}")
+
+
+if __name__ == "__main__":
+    main()

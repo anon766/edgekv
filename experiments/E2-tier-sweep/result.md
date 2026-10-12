@@ -1,0 +1,289 @@
+# E2 — Tier sweep: baseline, inefficiencies, and the cost-model correction
+
+**Status (2026-10-11): analysis of the committed 2026-09-30 grid (3,240 rows, "v1") is
+complete and is §5. The corrected cost model ("v2") and the mechanism-proxy policies are
+built and the rerun ("E2b") is in flight on PACE; its results are §5b, filled as rows
+arrive. Read §6 for what is established and what is not.**
+
+Written for someone who joined this morning. Vocabulary: `docs/09-glossary.md`.
+
+## 1. Why we ran this
+
+**The project.** An "agent" (a language model that plans, calls tools, and reads the
+results) running an autonomous chemistry lab keeps a long conversation context. Serving
+it needs that context's key/value (KV) cache in GPU memory; every token not cached must
+be re-computed ("prefill"). Published agent-aware cache managers (TokenCake, CacheScout,
+CacheTTL) assume a datacenter: a big GPU, fast local memory to spill into, and tool calls
+that last seconds. We are testing whether those assumptions break at the edge — a small
+GPU next to the instruments, a big GPU across a bandwidth-limited link, and tool calls
+that last minutes to hours — and what to build instead.
+
+**The specific question.** In which part of (device capacity × link bandwidth × tool-call
+duration) space does an *offload* policy (spill evicted KV down the memory hierarchy and
+across the link, fetch it back on use) lose to the plain *discard-and-recompute*
+baseline (LRU-leaf, which is what vLLM, SGLang, LMCache ship)? And how much headroom is
+there above LRU-leaf for any smarter policy at all? The decision this informs is what
+Phase II builds: an eviction/placement policy (if there is headroom and offload is the
+wrong default), a capacity fix (if the small devices cannot hold the workload at all), or
+nothing (if LRU is already near-optimal).
+
+**Where it sits.** This is Phase I's deliverable experiment. The hypothesis was frozen
+on 2026-09-29 (`docs/00-hypothesis.md`); this experiment reads P4 and P5 off the grid and
+**cannot read P1**, because no named SOTA system is reimplemented yet (the control gate in
+`docs/02-sota-matrix.md` is unmet). That limitation is stated again in §6.
+
+## 2. Inputs
+
+**Data**
+
+| Source | What it is | Size | License | Integrity |
+|---|---|---|---|---|
+| AgentX (`third_party/agentic-kv-cache/data/agentx.pkl`) | 68,266 requests / 393 Claude Code sessions, block hashes at 64 tokens, session-local hashing (no cross-session sharing) | 434 MB | upstream MIT (code); trace per upstream | `data/manifest.yaml` |
+| `calibration/pace_gpu.yaml` | Measured on an L40S, 2026-09-16/17: Qwen2.5-7B KV = 57,344 B/token; prefill quadratic fit; HBM↔DRAM 27 GB/s | — | ours | sha in each row's `provenance` |
+| `calibration/thinkpad_cpu_edge.yaml` | Measured laptop DRAM/NVMe rates (edge tiers) | — | ours | ditto |
+| `calibration/link_profiles.yaml` | `campus_wan_phoenix` 74.7 Mb/s down / 121 Mb/s up / 14.4 ms RTT and `campus_wan_ice` 78.6 / 144 / 17.4 ms, **measured over the GT VPN** (lower bound); `constrained_10m`, `constrained_100m`, `cloud_wan`, `lan_1g` are **unmeasured sweep points** | — | ours | ditto |
+| `calibration/literature_defaults.yaml` | server HBM, server NVMe and edge HBM tier rates — **not measured**; every row is therefore marked `UNCALIBRATED: server_hbm[,…]` | — | — | — |
+
+AgentX is a *coding-agent* trace. The "lab" regimes are produced by rescaling its
+tool-call gaps (`edgekv.traces.retime`, F-3), so the context *shape* is a coding agent's
+(median input 88,768 tokens); only the timing is autolab-like. `labgen`'s own trace
+(E3) builds no context and cannot be used yet.
+
+**Code**
+
+| Path | Role | Version |
+|---|---|---|
+| `src/edgekv/sim/{tiers,cost,radix,engine}.py` | tiered discrete-event simulator | v1 rows: `7495112` (simulator byte-identical back to `ca50692`); v2: this branch |
+| `src/edgekv/sim/policies/{lru_leaf,belady,edge_aware}.py` | policies | ditto |
+| `src/edgekv/analysis/tier_sweep.py` | the sweep driver; one JSON row per cell | ditto |
+| `src/edgekv/analysis/e2_report.py` | **every table and figure in this file** | this branch |
+| `scripts/remote/pace/e2_sweep.sbatch`, `e2b_sweep.sbatch` | PACE job scripts (v1, v2) | ditto |
+
+**Configuration (v1 grid, `results/e2/sweep_7495112_seed{0,1,2}.jsonl`)**
+
+| Axis | Values |
+|---|---|
+| topology | `server_only` (control), `edge_gpu`, `edge_cpu` |
+| device (KV budget after weights, Qwen2.5-7B) | Jetson Orin 8 GB (4 GB → 1,089 blocks), RTX 3090 (8 GB → 2,179), Jetson AGX Orin 64 GB (40 GB → 10,899), A100 80 GB (64 GB → 17,438) |
+| link (edge topologies only) | `constrained_10m`, `campus_wan_phoenix`, `campus_wan_ice`, `constrained_100m` |
+| tool-call regime | `coding` (as traced), `lab_fast` (30–120 s), `lab_mid` (2–20 min), `lab_slow` (20 min–4 h), `lab_mixed` (55/35/10 % mix) |
+| policy | `LRU-leaf` (drop), `LRU-leaf+demote` (spill down the hierarchy, across the link when local tiers are full), `Belady-leaf (offline)` (drop-only oracle over the 256 LRU-most leaves) |
+| sessions | 40 (4,751 requests), 120 (17,622 requests); arrival window 7,200 s |
+| seeds | 0, 1, 2 (session sample + retiming draws) |
+| other tiers (fixed) | edge DRAM 16 GB, edge NVMe 1 TB, server HBM 64 GB, server DRAM 512 GB, server NVMe 4 TB |
+
+Cells: 1,080 per seed, 3,240 total. Each row records all of the above plus the
+calibration SHAs (`provenance`), so a number can always be traced to its inputs.
+
+## 3. What we did
+
+**v1 (2026-09-30, rows committed; analysed here for the first time).** Replayed the
+events through `Engine` under each policy. Per request: (a) the resident prefix is
+found; blocks not in the fast tier are promoted and charged `move_time`; (b) the
+missing suffix is charged the measured prefill curve; (c) the new blocks are inserted,
+evicting through the policy's `select_victim`/`place` decisions; TTFT = (a)+(b). This
+is **policy evaluation** and ran after the freeze.
+
+**What the v1 analysis found about the model itself (2026-10-11), before any verdict:**
+
+1. `Link.transfer_time` divided **bytes** by a **bits/s** bandwidth, so every link
+   transfer was priced **8× too cheap**. The `constrained_10m` cells therefore model a
+   link of ~80 Mb/s — i.e. roughly the *measured* campus link — and the three
+   "75–100 Mb/s" columns model ~600–800 Mb/s.
+2. `radix._make_room` discarded the time `demote()` returned: **write-back was free**,
+   and nothing tracked when the link was busy, so an unbounded number of transfers
+   shared it at full rate. `LRU-leaf+demote` moved **6.3–10.4 TB** per 120-session run
+   across a link whose capacity over the ~52 h simulated span is ~1.7 TB.
+3. RTT was charged per 3.67 MB block on fetch (pessimistic), and per-block promotion
+   called `_make_room` after each block, which ping-ponged the chain being served
+   between tiers (4.6 M demotions and 2.2 M promotions in a 40-session cell where the
+   corrected engine does 1.0 M and 0.26 M). `bandwidth_up_bps` was loaded but unused.
+4. `idle_hbm_byte_seconds` multiplied the *whole* fast tier by the *LLM call* time; it
+   measured neither of the things its name promises.
+5. Edge prefill used the L40S fit even for a Jetson (no Jetson calibration exists).
+
+Items 1 and 2 bias **in favour of offload**; item 3 biases against it. §5 is read with
+that in mind and §5b replaces it. **v2** fixes 1–4 (`docs/13-progress-2026-10-11.md`
+lists the changes; `--cost-model legacy` reproduces the v1 rows to 1e-9 and is pinned as
+`tests/test_cost_model_v2.py::test_legacy_mode_reproduces_the_committed_e2_grid`) and
+makes 5 a sensitivity axis (`--edge-prefill-slowdown`).
+
+**The rule for "loses to LRU"** (the definition `docs/11-handoff-e2-sweep.md` asked us to
+fix before drawing anything): a policy *loses* in a cell if its mean TTFT exceeds
+LRU-leaf's **in every seed** (policy min > LRU max), *beats* if it is lower in every
+seed, otherwise *same*. Hit rate is reported but never ranked across policies, because
+a "hit" in server DRAM still has to be fetched.
+
+## 4. Metrics
+
+- **Block hit rate** — referenced blocks found resident in *any* tier ÷ referenced
+  blocks. Comparable only among drop-only policies (LRU-leaf, Belady-leaf). For
+  `+demote` it is ~96 % everywhere because its bottom tier is 512 GB–4 TB.
+- **Mean / p95 TTFT (s)** — per request: fetch time for the resident prefix + prefill
+  time for the rest (+ in v2, time waiting for forced write-backs to leave). No queueing
+  for the GPU, no decode: a *lower bound* on real latency, and the quantity the
+  hypothesis is about.
+- **blocked fraction** — requests whose KV cannot fit the device even when empty
+  (finding-01). Such requests pay full prefill every time and are not a policy question.
+- **recompute / transfer / evict-wait seconds** — the TTFT decomposition, summed over
+  requests. Where the time goes is the diagnosis.
+- **link bytes** — bytes crossing the edge/server boundary. The quantity the server-only
+  literature never has to report.
+- **Gap to Belady** — Belady-leaf (offline, drop-only, 256-candidate sample) minus
+  LRU-leaf. It bounds what any *drop-only* policy with perfect foresight could gain and
+  is the headroom criterion F3 in the hypothesis turns on.
+
+## 5. Results — v1 grid (old cost model)
+
+Reproduce: `python -m edgekv.analysis.e2_report --rows results/e2 --out experiments/E2-tier-sweep/figures --tag v1`.
+Tables: `figures/{baseline,cells,verdicts,verdict_counts,link_bytes_by_link}_v1.csv`.
+
+### 5.1 Baseline: what plain LRU-leaf delivers (`fig1_baseline_regime_v1.png`, `baseline_v1.csv`)
+
+`server_only`, 120 sessions, mean over 3 seeds:
+
+| device | metric | coding | lab_fast | lab_mid | lab_slow | lab_mixed |
+|---|---|---|---|---|---|---|
+| A100 80 GB | hit rate | 79.1 % | 52.3 % | 44.3 % | 41.8 % | 69.0 % |
+| | mean TTFT | 4.3 s | 10.3 s | 12.4 s | 12.9 s | 6.5 s |
+| | p95 TTFT | 31 s | 58 s | 63 s | 64 s | 44 s |
+| Jetson AGX Orin 64 GB | hit rate | 68.3 % | 46.6 % | 36.3 % | 35.2 % | 57.8 % |
+| | mean TTFT | 6.7 s | 11.7 s | 14.3 s | 14.5 s | 9.1 s |
+| RTX 3090 24 GB | hit rate | 35.7 % | 23.0 % | 19.1 % | 19.6 % | 27.1 % |
+| | mean TTFT | 13.7 s | 16.9 s | 18.1 s | 18.0 s | 16.0 s |
+| | blocked | 23.8 % | 23.8 % | 23.8 % | 23.8 % | 23.8 % |
+| Jetson Orin 8 GB | hit rate | 22.3 % | 14.6 % | 12.9 % | 13.4 % | 17.4 % |
+| | mean TTFT | 16.4 s | 18.5 s | 19.1 s | 19.1 s | 17.9 s |
+| | blocked | 56.6 % | 56.6 % | 56.6 % | 56.6 % | 56.6 % |
+
+Two baseline facts. **(i) Tool-call duration alone halves the hit rate** on the large
+devices (79 → 42 % on the A100, coding → lab_slow) and **triples mean TTFT** (4.3 →
+12.9 s). The trace, the capacity and the request count are identical across those
+columns; only the gaps between a response and the next request were rescaled. **(ii) The
+two small devices are capacity-bound before any policy acts**: 24 % (RTX 3090) and 57 %
+(Jetson Orin 8 GB) of requests at 120 sessions do not fit the device at all
+(`fig5_infeasibility_v1.png`; 31 % and 69 % at 40 sessions — the share depends on which
+sessions were sampled, not on the policy). Their hit rate barely responds to the regime
+because most of their traffic is infeasible rather than evicted.
+
+Seed spread (feasible devices, all cells): hit-rate range over 3 seeds median 0.69 pt,
+p90 2.1 pt, max 3.5 pt; mean-TTFT relative range median 7 %, p90 18 %. Both are far above
+the 0.1-pt simulator floor (M4), so **every comparison below uses the all-seeds rule**.
+
+### 5.2 Inefficiency A — recompute grows with tool-call duration, and so does the headroom (`fig2_gap_to_oracle_v1.png`)
+
+`server_only`, 120 sessions:
+
+| device | | coding | lab_fast | lab_mid | lab_slow | lab_mixed |
+|---|---|---|---|---|---|---|
+| A100 | Belady − LRU hit rate (pt) | 8.3 | 15.2 | 17.9 | 18.4 | 11.5 |
+| | LRU TTFT ÷ Belady TTFT | 1.83 | 1.54 | 1.54 | 1.53 | 1.69 |
+| Jetson AGX | Belady − LRU hit rate (pt) | 11.4 | 12.5 | 15.6 | 15.4 | 14.0 |
+| | LRU TTFT ÷ Belady TTFT | 1.66 | 1.35 | 1.37 | 1.36 | 1.57 |
+| RTX 3090 / Orin 8 GB | Belady − LRU (pt) | 1.5 / 0.2 | 1.1 / 0.2 | 1.0 / 0.2 | 0.9 / 0.2 | 1.4 / 0.2 |
+
+On the feasible devices LRU-leaf leaves **8–18 points of hit rate** and **35–83 % of
+TTFT** on the table relative to a drop-only oracle, and the hit-rate gap **widens with
+tool-call duration** (A100: 8.3 pt at coding → 18.4 pt at lab_slow). On the infeasible
+devices the gap is ≤ 1.5 pt: there is nothing for an eviction policy to win there.
+This is prediction **P4** read directionally: headroom is larger in the autolab regime
+than in the coding regime, on devices where the request fits. Falsification criterion
+**F3** (gap < ~1 pt → redirect Phase II away from eviction) is **met on the two small
+devices and not met on the two large ones** — the two device classes need different
+Phase II answers. Caveat: Belady-leaf samples 256 LRU-most leaves, so it is a lower
+bound on the true oracle; the headroom is at least this large.
+
+### 5.3 Inefficiency B — offload is link-oblivious, and it inverts at the slow link (`fig3_phase_LRU-leaf_demote_edge_gpu_120s_v1.png`, `fig4_cost_decomp_*_v1.png`)
+
+Three observations from the `LRU-leaf+demote` rows, all `edge_gpu`:
+
+1. **The policy ships the same bytes regardless of the link.** Link bytes per
+   120-session run on the A100 are 7.13 TB (coding), 6.34 (lab_fast), 7.53 (lab_mid),
+   7.28 (lab_slow), 10.42 (lab_mixed) — **identical to the byte across all four link
+   profiles** (`link_bytes_by_link_v1.csv`). Nothing in the policy consults the link; it
+   only shows up in the bill.
+2. **At the slowest link it loses to plain LRU-leaf in every seed, on every device and
+   regime at 120 sessions** (mean-TTFT ratio, `verdicts_v1.csv`):
+
+   | device | coding | lab_fast | lab_mid | lab_slow | lab_mixed |
+   |---|---|---|---|---|---|
+   | A100 80 GB | 3.92× ▼ | 1.43× ▼ | 1.56× ▼ | 1.44× ▼ | 4.48× ▼ |
+   | Jetson AGX 64 GB | 2.37× ▼ | 1.38× ▼ | 1.30× ▼ | 1.20× = | 3.45× ▼ |
+
+   At the three faster profiles it *beats* LRU-leaf by 2–2.5× in the lab regimes and is
+   within noise (0.85–1.04×) in `coding` and `lab_mixed` on the A100. In `server_only`
+   (offload into local DRAM at 27 GB/s) it beats LRU-leaf by 7–17× everywhere — the
+   datacenter assumption working as the literature says it does. Verdict counts, edge
+   topologies, all cells: beats 131, loses 19, same 10 — **the losing region is
+   non-empty and is the slow-link column**.
+3. **Where the time goes flips** (`fig4_cost_decomp_a100_80g_lab_mid_v1.png`, 120
+   sessions): LRU-leaf's 12.4 s is all prefill; `+demote` at the "75 Mb/s" profile is
+   0.5 s prefill + 5.0 s fetch; at the "10 Mb/s" profile it is 0.5 s prefill + 18.8 s
+   fetch. Fetching the prefix back costs more than recomputing it once the link is slow
+   enough — M1's 40× gap, showing up as latency.
+
+**Remember the units bug when reading the columns**: the "10 Mb/s" column is the one
+that actually models a ~80 Mb/s link, i.e. the *measured* campus path. Read correctly,
+v1 says: *at the measured link, offload-by-default loses to discard-and-recompute by
+1.2–4.5× in mean TTFT at 120 sessions*, and the "beats" columns describe links we do not
+have (0.6–0.8 Gb/s). That is prediction **P5** holding where it was predicted to, with
+the magnitude awaiting v2.
+
+At 40 sessions the ratios are 0.28–1.20× in every column: the A100 then holds nearly the
+whole working set (hit 93 %), few blocks reach the link, and offload is nearly free. The
+inversion is a **contention** phenomenon, not a link-only one — consistent with F-2's
+"capacity is a ratio" finding.
+
+### 5.4 `edge_cpu` rows
+
+Reported but not interpreted: in this topology the edge has no GPU, yet recompute is
+priced on the server GPU and the edge DRAM is the fast tier, so what "prefill at the
+edge" means is undefined. Its demote verdicts are numerically identical to `edge_gpu`'s
+(same 131/19/10 split), which says the result is driven by the link and the capacity,
+not by the tier names. Settle the topology's semantics before using it.
+
+## 5b. Results — v2 grid (corrected cost model, E2b)
+
+*(filled as `results/e2b/` rows arrive; see `docs/13-progress-2026-10-11.md` for job IDs)*
+
+## 6. What this means
+
+**Established (v1, robust to the cost-model bugs because they push the other way):**
+
+- A baseline exists and is quantified: LRU-leaf hit rate and TTFT per device × regime ×
+  session count (§5.1), with seed ranges.
+- **Inefficiency A** (recompute burden) is real and is caused by tool-call duration
+  alone: same trace, same capacity, hit rate 79 → 42 % and TTFT 4.3 → 12.9 s on an A100.
+  The headroom above LRU grows with it (8 → 18 pt). P4 directionally supported on
+  feasible devices.
+- **Inefficiency C** (infeasibility) is real: on a Jetson Orin 8 GB / RTX 3090 the
+  majority / a quarter of requests cannot fit at all; no eviction policy applies; F3
+  met there. Phase II for those devices is a footprint problem (quantisation, chunking,
+  smaller model), not a policy problem.
+- **Inefficiency B** (link-oblivious offload) is real in direction: an offload-by-default
+  policy moves 6–10 TB per run regardless of the link and loses to discard-and-recompute
+  at the measured bandwidth. The *mechanism* is visible in the decomposition (fetch >
+  prefill).
+
+**Not established by v1:** the magnitude of B and the exact crossover bandwidth (the
+link was 8× too cheap and write-back free, so v1's "beats" region is too large); any
+claim about TokenCake/CacheScout/CacheTTL by name (P1 untestable: control gate unmet);
+anything over "tool-call duration as such" independent of request rate (the arrival
+window was fixed; F-3's 21-pt confound stands).
+
+## 7. Limitations
+
+- **Cost model v1 is wrong in three known ways** (§3). v2 fixes them; the rerun is E2b.
+- **Trace shape is a coding agent's.** Only timing is autolab. A real lab trace with
+  context growth does not exist yet (E3 finding-02).
+- **No named SOTA policy is implemented**, so P1 is untested; what is tested is the
+  *mechanism class* each depends on.
+- **Server HBM / NVMe and edge HBM rates are literature defaults**: every row is
+  UNCALIBRATED on those tiers. They matter little here (the link and prefill dominate),
+  but a Jetson prefill calibration is missing entirely and is swept as a factor in E2b.
+- **TTFT has no queueing, batching or decode**; it is a lower bound.
+- **Belady-leaf is a sampled oracle** (256 candidates), so the headroom is a lower bound.
+- **Links were measured over the GT VPN** and are a lower bound on bandwidth; an
+  on-campus off-VPN measurement is still owed.
+- **Request rate is not an explicit axis** (arrival window fixed at 7,200 s).
+- Three seeds is thin given the measured spread.

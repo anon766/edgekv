@@ -866,3 +866,48 @@ checked against `cost.py` before being read either way.
 4. The prep script ran `check.sh` twice (once for output, once for exit status): 10 wasted
    minutes on a node. Fixed with PIPESTATUS.
 5. `squeue` returns empty under controller load; monitors must not treat that as "done".
+
+---
+
+## 2026-10-11 — E2 analysed for the first time; three cost-model defects found and fixed; E2b launched
+
+**Who:** autonomous Claude Code session on PACE (branch `e2-analysis-cost-model`),
+asked to build an evidence-backed problem statement for the TA.
+
+**What:** `edgekv.analysis.e2_report` written and run over `results/e2/` (3,240 rows).
+Write-up: `experiments/E2-tier-sweep/result.md` §5; note:
+`experiments/E2-tier-sweep/finding-02-link-oblivious-offload.md`.
+
+**Found in the model before any verdict (all confirmed in source):**
+1. `tiers.Link.transfer_time` divided bytes by a bits/s figure — link 8× too cheap.
+2. `radix._make_room` discarded demotion time; no link queue. `lru_demote` moved
+   6.3–10.4 TB per run over a link that carries ~1.7 TB in the simulated span.
+3. Per-block promotion with `_make_room` after each block ping-ponged the chain being
+   served (4.6 M demotions vs 1.0 M with the chain pinned); RTT per block.
+4. `idle_hbm_byte_seconds` = whole fast tier × LLM-call time. Wrong on both factors.
+5. `lru_demote` rows show `blocked` 1–808 on devices that fit every chain; cause is
+   `_make_room`'s fixed 64-iteration budget failing to drain an overshoot.
+
+**Fixed as cost model v2** (commit `01b57a5`): bits/bytes, per-direction FIFO link
+queue, write-back charged to the evicting request, pipelined fetch (RTT once), chain
+pinned during fetch, per-session idle-KV by stall bucket, `_make_room` budget scales
+with overshoot. `--cost-model legacy` reproduces the committed rows to 1e-9 (4 cells
+checked, pinned as a test). v2 is also 3.5–15× faster per cell.
+
+**Verdicts read off v1 (old model, biased toward offload):** P4 directionally supported
+on the two feasible devices (Belady − LRU 8 → 18 pt, coding → lab_slow); F3 met on the
+two infeasible devices (≤ 1.5 pt). P5: `lru_demote` loses to `lru_drop` in every seed
+at the slowest profile (which, units corrected, is ≈ the measured campus link), wins at
+0.6–0.8 Gb/s. P1 untestable (no named policy). No numbers from v1's "beats" region are
+citeable.
+
+**E2b submitted** (16 jobs, `gts-ag117`/`embers`, IDs in
+`docs/13-progress-2026-10-11.md`): edge_gpu + server_only, 3 feasible-ish devices,
+links 10 Mb/s / 75 (measured) / 500 / 1,000 Mb/s, 5 regimes, 6 policies (3 old + 
+demote-local, cost-aware, stall-offload(300 s)), 40/120 sessions, 3 seeds; plus
+sensitivity jobs (edge prefill ×3/×10, KV ×0.5/×0.25 on the small devices,
+stall-offload(60 s), legacy-model ablation). Output `results/e2b/`.
+
+**Mistakes this session:** `pkill -f` matched its own shell (the CLAUDE.md gotcha,
+again). A test fixture with zero-capacity local tiers made every eviction cascade three
+times; the assertions, not the code, were wrong.

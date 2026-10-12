@@ -1,0 +1,10 @@
+policy,topology,beats,loses,same
+Belady-leaf (offline),edge_cpu,120,0,40
+Belady-leaf (offline),edge_gpu,120,0,40
+Belady-leaf (offline),server_only,30,0,10
+LRU-leaf,edge_cpu,0,0,160
+LRU-leaf,edge_gpu,0,0,160
+LRU-leaf,server_only,0,0,40
+LRU-leaf+demote,edge_cpu,131,19,10
+LRU-leaf+demote,edge_gpu,131,19,10
+LRU-leaf+demote,server_only,40,0,0
