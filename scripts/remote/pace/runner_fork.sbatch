@@ -67,6 +67,9 @@ echo "$SLURM_JOB_ID" > "$DIR/owner.job"
 cp -r src "$DIR/src_snapshot" && export PYTHONPATH="$PWD/$DIR/src_snapshot:${PYTHONPATH:-}"
 echo "== source snapshot: $(git rev-parse --short HEAD)$(git diff --quiet || echo '+dirty') in $DIR/src_snapshot"
 echo "== $(date -Is) job $SLURM_JOB_ID on $(hostname) $SLURM_JOB_PARTITION; engine=$ENGINE name=$NAME trace=$TRACE scale=$SCALE kv=$KV env=$VLLM_ENV"
+# The forks derive max_model_len from config.json before --hf-overrides (TokenCake, 14041668); the
+# YaRN override is kept so the model computes exactly as in the vLLM 0.29 runs.
+export VLLM_ALLOW_LONG_MAX_MODEL_LEN=1
 case "$ENGINE" in
   tokencake)     export VLLM_USE_SIMPLE_KV_OFFLOAD=0; FORKFLAGS=(--kv-offloading-size "$OFFLOAD_GIB" --kv-offloading-backend native --additional-config '{"tokencake":{}}');;
   tokencake_lru) FORKFLAGS=();;
