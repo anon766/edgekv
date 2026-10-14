@@ -100,17 +100,27 @@ async def replay(a) -> dict:
     n_done = 0
     errors = 0
     lock = asyncio.Lock()
+    # Posting order must be the recorded order even when due times tie (scale 0, or arrivals
+    # within the loop's timer resolution): asyncio wakes equal deadlines in no useful order and
+    # the first version posted a session's round 5 before its round 0. Each request waits for
+    # the previous one to have been posted; posting is non-blocking so concurrency is kept.
+    posted = [asyncio.Event() for _ in rows]
 
     async def one(i: int, r: dict) -> None:
         nonlocal n_done, errors
         due = t0 + a.scale * (r["submit_timestamp"] - t0_rec)
         await asyncio.sleep(max(0.0, due - time.time()))
+        if i > 0:
+            await posted[i - 1].wait()
         ids = list(r["prompt_token_ids"])
         mt = int(r.get("output_len_actual") or 1) if a.max_tokens_from == "recorded" else int(a.max_tokens_from.split(":")[1])
         if sem:
             await sem.acquire()
         try:
-            res = await _complete(client, a.base_url, a.model, ids, mt, f"replay-{i}")
+            task = asyncio.ensure_future(_complete(client, a.base_url, a.model, ids, mt, f"replay-{i}"))
+            await asyncio.sleep(0)          # let the request go out before releasing the next one
+            posted[i].set()
+            res = await task
         finally:
             if sem:
                 sem.release()
