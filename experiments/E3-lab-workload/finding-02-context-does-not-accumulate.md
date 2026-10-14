@@ -75,7 +75,15 @@ laboratory agents in general and one synthetic trace cannot support it.
 - **So the deck's design directions are aimed at the coding-agent-shaped workload**,
   and we should say which workload each claim is about.
 
-## What would settle it — cheap, and worth doing before 7 October
+## Settled 2026-10-14 (E4, M1)
+
+The executed battery campaign (`experiments/E4-real-system/`, run `bat8_k48_14033798`) answers
+this: a lab agent that carries its observations forward accumulates **+200 tokens per cycle**
+with a byte-stable prefix on 191/191 consecutive requests, 0.27 GB of KV per channel by cycle
+43 and ≈ 1.2 GB by cycle 100. **Reading 1** — the 266-token trace was a prompting artifact,
+not a property of laboratories. The timing conclusion stands: 46-minute tool calls.
+
+## What would settle it — cheap, and worth doing before 7 October (historical)
 
 Re-run `labgen` with the planner carrying conversation history forward, and compare
 blocks-per-step against this run. If context then accumulates, reading 1 was right and

@@ -40,7 +40,7 @@ when a fork runs (M5), the TokenCake / Continuum rows stop being proxies and say
 - The offload collapse magnitude (eviction waits for write-back; 2 h arrival burst; local moves asynchronous and free; no GPU queueing). Ablation bounds it, serving measurement does not exist.
 - "Recency evicts exactly the sessions about to return" (I2's interpretation): inferred from Belady headroom, not from an online policy.
 - Idle-KV retained through stalls (15–23 %) as the resource stall-aware policies target: byte-second accounting in the simulator only.
-- Whether lab agents accumulate context like coding agents (E3 finding-02: artifact vs real) — unresolved; the runner's first job is to measure it.
+- ~~Whether lab agents accumulate context like coding agents (E3 finding-02: artifact vs real)~~ **Resolved 2026-10-14 (M1):** reading 1 — the executed battery agent accumulates +200 tokens per cycle with a byte-stable prefix (191/191 pairs); labgen's 266-token trace was a prompting artifact.
 - Cloud-side load modelled only as spill capacity; prefill placement not expressible.
 
 ## 4 Negative results and conditions where the baselines' mechanisms work
@@ -78,3 +78,6 @@ Duration-at-fixed-rate stated as both established and not; upstream utilisation 
 |---|---|---|---|
 | smoke 14031185 (2026-10-13) | vLLM 0.29 on L40S: model 14.32 GiB, 24.1 GB KV = 421,088 tokens, start-up 19 min under degraded scratch | SM (start-up only; 0 requests) | `docs/04-experiment-log.md` 2026-10-13 |
 | smoke 14032055 (2026-10-13) | L40S profiled KV budget 27.08 GB (spec sheet said 32 GB); recorder = `/metrics` exactly; Engine server_only reproduces the server's hit rate (86.47 %) and per-request hits (38/38); `apc_sim` misses cross-session system-prompt sharing (92 % within a block); context grows ~165 tokens/cycle; hit TTFT 38–54 ms at 2k tokens | SM (4 channels × 12 cycles, K = 300) | `results/raw/pace/runner/smoke4_14032055/compare.json` |
+| smoke5 14033797 (2026-10-14) | with whitespace-free grammar: 49/49 parsed; every gate passes incl. TTFT (81 % within ±10 % on the L40S fit) | SM | `results/raw/pace/runner/smoke5_14033797/compare.json` |
+| M1 14033798 (2026-10-14) | A100 80 GB PCIe profiled KV 58.80 GB; 8 channels, 200 requests (agent flagged every channel at cycles 13–43 on ΔQ(V) features — no rule fired); recorder = `/metrics` exactly; cache model 198/200 exact; Engine 94.35 vs 94.32 %; **context +200 tokens/cycle, 1.2 GB per 100-cycle channel; tool calls 44/46/49 min; KV grows 300× faster than the raw stream**; TTFT ratio 1.31 on the L40S fit (A100 fit pending) | SM (truncated campaign) | `bat8_k48_14033798/{compare,workload_m1_14033798}.json`, F1/F2 |
+| M0b 14033242 (2026-10-14) | vendored UniLabOS host runs offline on PACE; four workbench actions SUCCEEDED over REST, 0.5–2 s overhead | MEAS (interface) | `results/raw/pace/unilab_spike_14033242/spike.json` |
