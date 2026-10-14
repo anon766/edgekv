@@ -1145,3 +1145,28 @@ against cycle times. The PoC keeps the emulated executor as default and the host
 an opt-in (`--unilab-host`) once the readiness wait is folded into it. Licence note: the
 virtual devices ran under DP Technology's academic-only terms (nothing copied into `src/`).
 Rerun with readiness wait + `station_id`: job 14033213.
+
+## 2026-10-14 — claude — M0b UniLabOS host spike 14033242: ALL FOUR ACTIONS SUCCEEDED through the real host
+
+```
+config:       scripts/remote/pace/unilab_spike.sbatch @ c95a3ca (readiness = /api/v1/devices/workbench_1/actions;
+              goals without sample_uuids -- the host derives it from sample_material)
+ran on:       cpu-small, 81 s of driving after a 12 s host start (HTTP up at 10 s)
+output:       results/raw/pace/unilab_spike_14033242/spike.json
+```
+
+| action (virtual workbench, plain-argument goals over `POST /api/v1/job/add`) | status | wall |
+|---|---|---|
+| `prepare_materials {count: 2}` | SUCCEEDED | 0.03 s |
+| `move_to_heating_station {material_number: 1}` | SUCCEEDED (station 1, A1) | 2.53 s (device's 2.0 s arm time + ROS round trip) |
+| `start_heating {station_id: 1, material_number: 1}` | SUCCEEDED | 60.95 s (device's 60 s heater) |
+| `move_to_output {station_id: 1, material_number: 1}` | SUCCEEDED (→ C1) | 4.04 s |
+
+Per-action overhead over the device's own duration: 0.5–2 s (0.5 s status polling plus the
+ROS action round trip). The host lists `_execute_driver_command{,_async}` as the device's two
+generic actions; the method name travels in the goal. Three attempts were needed, all for
+reasons on our side (first-run prompt, missing `pylabrobot`, posting before readiness,
+`sample_uuids` as a list). **M0b outcome: the real host is usable for the cycler's
+submit/status path**; the adapter in `runner/protocol/executor.py` still needs the readiness
+wait and `{code,message,data}` unwrapping from `runner/unilab_spike.py` folded in (deferred
+while queued jobs import `runner/`).

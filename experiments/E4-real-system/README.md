@@ -76,3 +76,6 @@ edge hardware until M7; the GPSS condition until it is run.
   and fixed (whitespace-run structured outputs imitated as "unparsed"; 36 °C rule fires on 72 % of
   real cycles → 43 °C = p99). M1 14032335 cancelled unstarted; resubmitted with the fixes as job 14032586; smoke5 = job 14032587 re-runs the 4 × 12 configuration with them.
   Details: `docs/04-experiment-log.md`.
+- **2026-10-14** M0b: the vendored UniLabOS host (ROS 2 Humble, offline behind a 404 stub) runs on a PACE
+  CPU node and executes plain-argument workbench actions over its REST API; all four spike actions
+  SUCCEEDED (job 14033242; 0.5–2 s overhead per action). Cycler submit/status can route through it.
