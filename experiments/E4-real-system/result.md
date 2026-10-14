@@ -1,9 +1,9 @@
-# E4 — Executed autonomous-lab workload: a battery closed-loop campaign on real vLLM (DRAFT, M1b pending)
+# E4 — Executed autonomous-lab workload: a battery closed-loop campaign on real vLLM (M0–M2 complete, 2026-10-14)
 
-> Status 2026-10-14 05:30: smoke runs and one truncated M1 are in; M1b (job 14035925) and the
-> A100 prefill calibration (job 14035926) are queued. Numbers below are from
-> `results/raw/pace/runner/{smoke5_14033797, bat8_k48_14033798}` and will be replaced by M1b's
-> where they differ. Pre-registered thresholds: `README.md` in this directory.
+> Status 2026-10-14 08:30: smoke5, the truncated M1 and the complete M1b (job 14035925, 802
+> requests) are in, with the A100 prefill calibration (job 14035926). Pre-registered thresholds:
+> `README.md` in this directory. Runs: `results/raw/pace/runner/{smoke5_14033797, bat8_k48_14033798,
+> bat8_k48_14035925}`.
 
 ## 1. Why we ran this
 
@@ -101,23 +101,26 @@ axis, swept over 1–120 sessions to find where contention starts.
 
 **Gates (M2 script).**
 
-| gate | smoke5 14033797 (L40S, 4 ch × 12) | M1 14033798 (A100, 8 ch × 100 planned) |
-|---|---|---|
-| M0 recorder integrity | pass (49/49 parsed, prefix 44/44) | pass (200/200 parsed, prefix 191/191) |
-| M1 completeness (≥ 800 requests, no errors) | n/a | **fail**: 200 requests — all eight channels flagged by the agent at cycles 13–43 with no rule firing |
-| M1 counters vs `/metrics` | pass (exact) | pass (exact: 656,651 / 619,376 tokens, 0 preemptions) |
-| M2a vLLM cache model (content keys) | 94 % within a block (first-round batch ambiguity) | **pass**: 198/200 exact, 99 % |
-| M2b Engine server_only | pass (87.6 vs 87.7 %, 49/49) | **pass** (94.32 vs 94.35 %, 200/200) |
-| M2c uncontended TTFT ±10 % | **pass** (81 %, median ratio 1.07, L40S fit) | fail as written: median 1.31 on the L40S fit — awaiting the A100 fit |
+| gate | smoke5 14033797 (L40S, 4 ch × 12) | M1 14033798 (A100, truncated) | **M1b 14035925 (A100, 8 ch × 100)** |
+|---|---|---|---|
+| M0 recorder integrity | pass (49/49 parsed, prefix 44/44) | pass (200/200, 191/191) | **pass** (802/802 parsed, prefix 793/793) |
+| M1 completeness (≥ 800 requests, no errors, ≤ 2.5 h) | n/a | **fail**: 200 requests — every channel flagged by the agent at cycles 13–43 with no rule firing | **pass**: 802 requests, 0 errors, all channels to cycle 100, 103 min wall (58 ungrounded flags caught by the review gate) |
+| M1 counters vs `/metrics` | pass (exact) | pass (exact) | **pass** (9,301,913 / 9,134,096 tokens, exact; 0 preemptions) |
+| M2a vLLM cache model (content keys) | 94 % within a block (first-round batch ambiguity) | pass: 198/200 exact | **pass**: 800/802 exact, 99.75 % |
+| M2b Engine server_only | pass (87.6 vs 87.7 %, 49/49) | pass (94.32 vs 94.35 %, 200/200) | **pass** (98.20 vs 98.20 %, 802/802; no evictions, as pre-registered) |
+| M2c uncontended TTFT ±10 % | **pass** (81 %, median ratio 1.07, L40S fit) | fail: 1.31 on the L40S fit | **fail** on the A100 fit: median 2.11 — TTFT rises 33 → 85 ms with context length (< 5k → 20–24k tokens) at a constant ≈ 216 uncached tokens, ≈ 2.6 ms per 1k cached tokens; the model prices uncached tokens only |
 
-**Workload (M1, `workload_m1_14033798.json`, F1/F2).** Context grows **+200 tokens per cycle**
-(174–221), 426 → 9,701 tokens by cycle 43 = 0.27 GB of KV per channel, linearly; a full
-100-cycle channel would hold ≈ 1.2 GB. Per cycle the cycler streams 36 KB, the observation is
-352 B, the prompt gains 200 tokens = **11.5 MB of KV** — the cache grows 300× faster than the
-instrument data. Tool calls are 44 / 46 / 49 min (p10/p50/p90), two orders of magnitude above
-the ranges the datacenter systems were evaluated on (0.1–30 s). Requests arrive 16/h at the
-start and 2–4/h after 20 physical hours as cycle lengths drift apart. TTFT p50/p95 33/49 ms,
-server hit rate 94.3 %, no preemptions; the compression guard K·p95(TTFT)/median gap = 0.0009.
+**Workload (M1b, `workload_m1b_14035925.json`, F1/F2).** Context grows **+233 tokens per
+cycle** (226–236), 426 → 22,855–23,892 tokens at cycle 100 = **1.3–1.37 GB of KV per
+channel**, linearly; 8 channels hold 10.9 GB, peak live KV 1.27 GB (2.1 % of the 60.7 GB
+budget). Per cycle the cycler streams 36 KB, the observation is 355 B, the prompt gains 233
+tokens = **13.3 MB of KV** — the cache grows ~370× faster than the instrument data. Tool
+calls are 43 / 45 / 49 min (p10/p50/p90), two to three orders of magnitude above the ranges
+the datacenter systems were evaluated on (0.1–30 s). Requests arrive 8–13 per physical hour
+for 75 hours, then taper as channels finish. TTFT p50/p95 57/87 ms, server hit rate 98.2 %, no
+preemptions, at most one request running at any scrape; compression guard
+K·p95(TTFT)/median gap = 0.0015. The pre-registered prediction (uncontended at 8 channels,
+≈ 1.0–1.2 GB per channel) holds, with growth 15–40 % above the assumed 165–200 tokens/cycle.
 
 **The agent's behaviour is a finding of its own.** Two of four first-round outputs in smoke4
 degenerated into a tab run under the grammar (fixed server-side); in M1 the model flagged
@@ -140,8 +143,12 @@ actions over its REST API (job 14033242), 0.5–2 s overhead per action.
   model reproduces the server's cached tokens on 198/200 requests once keys are content-hashed.
   E2's "no cross-session sharing" convention is wrong for this workload (shared system prompt).
 - **The Engine's server_only replay predicts this workload's hit rate exactly** at 8
-  channels; its TTFT term is right to ±10 % on the GPU it was calibrated on and 31 % low on an
-  uncalibrated one — calibration per GPU class is not optional.
+  channels (98.20 vs 98.20 %, 802/802 within a block). **Its TTFT term is incomplete:** right
+  to ±10 % while contexts are short (smoke5), but on 23k-token contexts measured TTFT is 2.1×
+  the prediction because the first decode step attends over the whole cached prefix (≈ 2.6 ms
+  per 1k cached tokens on the A100); `recompute_time()` prices only the uncached tokens. The
+  fix is a context-length term in the cost model, calibrated per GPU — a pre-registered-style
+  discrepancy the executed runs were meant to find.
 - **A lab agent's context accumulates like a coding agent's** (E3 finding-02, reading 1),
   only slower: +200 tokens per cycle, 1.2 GB per 100-cycle channel. The datacenter systems'
   tool-duration assumptions (seconds) are off by 10²–10³× here.
@@ -167,11 +174,17 @@ sbatch --time=04:00:00 --partition=gpu-a100 --constraint=A100 --export=ALL,NAME=
 
 ## 9. Verdict and next step
 
-**Verdict (draft):** the executed workload is credible and measurable — recorder, counters
-and both cache models agree with the engine; the lab agent's context accumulates; the
-tool-call timescale is 10²–10³× the baselines' evaluation regime. The pre-registered
-completeness gate failed once for an agent-design reason (ungrounded flags), now gated.
+**Verdict:** M0–M2 of the proof of concept are complete. The executed workload is credible and
+measurable — recorder, counters and both cache models agree with the engine to the block; the
+lab agent's context accumulates (+233 tokens per cycle, 1.35 GB per 100-cycle channel); the
+tool-call timescale is 10²–10³× the baselines' evaluation regime. Of the five pre-registered
+gates, four pass on the complete M1b run; the TTFT gate fails for a measured, nameable reason
+(no context-length term in the prefill cost). The completeness gate failed once for an
+agent-design reason (ungrounded flags), now behind a human-review gate that is itself an
+assumption to state.
 
-**Next step:** M1b (job 14035925) with the review gate; A100 prefill calibration (job
-14035926) to make M2c evaluable; then M3 (48 channels on the L40S budget, where v3 predicts
-contention from cycle ≈ 55) — the first executed contended point.
+**Next step:** M3 — 48 channels on the L40S budget, where v3 predicts contention from cycle
+≈ 55 (with 1.35 GB per channel: 27.08 GB ÷ 1.35 GB ≈ 20 channels at cycle 100, i.e. contention
+from cycle ≈ 42 at 48 channels — the revised number, written before M3 runs); add the
+context-length term to `recompute_time()` and calibrate it on both GPUs; then M4 (link) and M5
+(forks).

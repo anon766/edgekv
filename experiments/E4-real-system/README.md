@@ -103,3 +103,9 @@ thresholds scale inversely with it; that scaling, not a new number, is the allow
   the uncontended prediction stands. TTFT ratio 1.31 on the L40S fit → A100 prefill calibration
   submitted (job 14035926, `calibration/pace_gpu_a100.yaml`). Fix: ungrounded flags go to a human-review
   gate; M1b = job 14035925.
+- **2026-10-14** **M1b 14035925 complete**: 802 requests, all 8 channels to cycle 100, 103 min wall; gates M0, M1
+  completeness, M1 counters, M2a (800/802 exact), M2b (98.20 % = 98.20 %) **pass**; M2c **fails** for a measured
+  reason (TTFT grows 33 → 85 ms with 5k → 24k tokens of cached context; the model prices uncached tokens only).
+  Context +233 tokens/cycle → 1.35 GB per channel at cycle 100; uncontended as pre-registered. A100 prefill
+  calibrated (job 14035926). **Revised M3 prediction (before M3 runs):** at 1.35 GB per channel the L40S's
+  27.08 GB holds ≈ 20 fully-grown channels; 48 channels contend from cycle ≈ 42.

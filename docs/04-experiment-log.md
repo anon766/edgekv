@@ -1209,3 +1209,44 @@ the L40S's; the A100 PCIe is slower, so M2c is not evaluable until the A100 cali
 through a human-review gate that returns the channel to cycling (labgen's `manual_confirm`
 semantics; counted per channel as `flags_reviewed`), and the prompt states that only the
 configured rules constitute a safety anomaly. Resubmitted as M1b.
+
+## 2026-10-14 — claude — M1b 14035925 COMPLETE: 8 channels × 100 cycles, every gate but TTFT passes; A100 prefill calibrated (14035926)
+
+```
+config:       runner_smoke.sbatch @ 948200d; 8 channels x 100 cycles, K=48, KV=auto, human-review flag gate
+ran on:       gpu-a100 atl1-1-01-002-18-0 (A100 80GB PCIe), 1 h 46 min job (server up 130 s; campaign 6,158 s wall = 83.2 h physical)
+state:        Slurm reports PREEMPTED, but the campaign had finished (rc=0, 802 requests) 1 s before; only the
+              run.json heredoc was cut off -> reconstructed from server.log/manifest (field `reconstructed`);
+              the requeued copy was cancelled so it could not overwrite the directory; backup *_done/
+output:       results/raw/pace/runner/bat8_k48_14035925/{compare.json, ...}; figures F1/F2 *_m1b_14035925*;
+              calibration/pace_gpu_a100.yaml (hbm, kv, prefill fits; measured)
+```
+
+**Completeness gate PASS:** 802 requests (800 channel + 2 campaign checkpoints), 0 errors,
+all 8 channels reached cycle 100 (5 `finished`, 3 `stopped` by the agent at cycle 100), 103 min
+wall ≤ 2.5 h. The review gate caught **58 ungrounded flags** (52 on one channel, which kept
+flagging normal ΔQ(V) features every cycle; 5 and 1 on two others) — without it the campaign
+would have ended at cycle 13 again. **Counters PASS** (9,301,913 prompt / 9,134,096 cached
+tokens, exactly `/metrics`; 0 preemptions). **Cache model PASS**: 800/802 exact, 99.75 % within
+a block. **Engine PASS**: 98.20 % vs 98.20 %, 802/802 within a block; the Engine evicted
+nothing — as pre-registered (peak `kv_cache_usage_perc` 2.1 % = 1.27 GB live; at most one
+request running at a time). **TTFT gate FAIL, with the cause measured:** with the A100 fit the
+uncontended median measured/predicted is 2.11 and 1.3 % are within ±10 %. Binning the 786
+uncontended rows by context length at a constant ≈ 216 uncached tokens: TTFT p50 = 33 / 46 /
+60 / 74 / 85 ms for prompts of < 5k / 5–10k / 10–15k / 15–20k / 20–24k tokens. **TTFT grows
+≈ 2.6 ms per 1,000 tokens of *cached* context** — the first decode step attends over the whole
+prefix — and `recompute_time()` prices only the uncached tokens. That is the first omission
+the executed runs expose in the cost model (the L40S smokes, with ≤ 2.5k-token contexts, could
+not show it). Contended rows: 16 (round starts), ratio 1.6–3.0.
+
+**Workload (F1/F2, `workload_m1b_14035925.json`):** +233 tokens per cycle (226–236), final
+prompts 22,855–23,892 tokens = **1.3–1.37 GB of KV per channel**; 8 channels = 10.9 GB, inside
+the 60.7 GB budget (this node profiled 60.71 GB; the other A100 node 58.80 GB — a 3 % spread
+between two "identical" GPUs); 36 KB raw → 355 B observation → 233 tokens → 13.3 MB of KV per
+cycle; tool calls 43 / 45 / 49 min (p10/p50/p90); 8–13 requests per physical hour, steady
+until channels finish; server hit rate 98.2 %; TTFT p50/p95 57 / 87 ms; compression guard
+K·p95(TTFT)/median gap = 0.0015. The pre-registered prediction (uncontended at 8 channels;
+≈ 1.0–1.2 GB per channel) holds with the growth 15–40 % above the 165–200 tokens/cycle assumed.
+
+**A100 calibration (job 14035926, 11.8 min):** prefill fit on the A100 80GB PCIe, HBM↔DRAM and
+KV geometry in `calibration/pace_gpu_a100.yaml`; `runner_compare --calibration pace_gpu_a100`.
