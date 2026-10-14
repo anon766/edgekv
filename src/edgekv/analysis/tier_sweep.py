@@ -189,11 +189,15 @@ def one_cell(cell: dict) -> dict:
         stack.uncalibrated_tiers = list(stack.uncalibrated_tiers) + [f"edge_prefill_x{slow:g}"]
 
     t0 = time.time()
-    r = Engine(ev, stack, POLICIES[cell["policy"]](ev), bs, kvb, calib,
+    pol = POLICIES[cell["policy"]](ev)
+    r = Engine(ev, stack, pol, bs, kvb, calib,
                occupancy_every=0, legacy=legacy,
                oracle_stalls=cell["policy"] in ORACLE_POLICIES,
                recompute_scale=scale).run()
+    # a policy's own counters (e.g. the CacheScout proxy's learned-prefetch early/late tallies)
+    pstats = pol.summary() if hasattr(pol, "summary") else None
     out = {**cell, **r.summary(),
+           "policy_stats": pstats,
            "block_size": bs, "kv_bytes_per_token": kvb,
            "device_blocks": int(cell["device_bytes"] / (bs * kvb)),
            "oracle_stalls": cell["policy"] in ORACLE_POLICIES,
