@@ -24,10 +24,13 @@ echo "== $(date -Is) job $SLURM_JOB_ID on $(hostname); env $ENV; stub :$STUB hos
 $MM/bin/micromamba run -p "$ENV" python -c "import rclpy, unilabos, sys; print('rclpy', rclpy.__file__); print('unilabos', unilabos.__file__); print(sys.version)"
 .venv/bin/python -m edgekv.runner.unilab_spike stub --port "$STUB" > "$DIR/stub.log" 2>&1 &
 STUB_PID=$!
+# unilab asks "first use? (Y/n)" on stdin when the working dir has no local_config.py and dies
+# on EOF under Slurm (job 14032350); seed the working dir with the packaged example config.
+mkdir -p "$DIR/work" && cp "$REPO/unilabos/config/example_config.py" "$DIR/work/local_config.py"
 t0=$(date +%s)
 $MM/bin/micromamba run -p "$ENV" unilab -g "$REPO/unilabos/test/experiments/virtual_bench.json" \
     --ak x --sk x --addr "http://127.0.0.1:$STUB/api/v1" --app_bridges none --skip_env_check --disable_browser \
-    --port "$HOSTPORT" --backend ros --working_dir "$DIR/work" > "$DIR/host.log" 2>&1 &
+    --port "$HOSTPORT" --backend ros --working_dir "$DIR/work" --config "$DIR/work/local_config.py" < /dev/null > "$DIR/host.log" 2>&1 &
 HOST_PID=$!
 .venv/bin/python -m edgekv.runner.unilab_spike drive --host "http://127.0.0.1:$HOSTPORT" --out "$DIR/spike.json" --startup-wait-s 1200
 rc=$?

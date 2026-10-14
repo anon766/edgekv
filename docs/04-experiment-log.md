@@ -1086,3 +1086,10 @@ batch); channel 3's 304-token system prompt was computed first and credited to t
 while the timing model, which admits at first-token time, sees four simultaneous admissions and
 no computed blocks to hit. A within-batch ordering ambiguity of the timing model under
 simultaneous starts, not a hashing error; it will recur only at round boundaries in M1.
+
+## 2026-10-13 — claude — M0b UniLabOS spike 14032350: FAILED at start (interactive prompt); resubmitted as 14032631
+
+The RoboStack Humble + UniLabOS 0.11.3 env (2.2 GB, project storage, `rclpy` imports) is fine;
+`unilab` asked "first use? use this working dir? (Y/n)" on stdin and died with `EOFError` under
+Slurm. Fixed by seeding `work/local_config.py` from the packaged `example_config.py` and passing
+`--config`. `scripts/remote/pace/unilab_spike.sbatch`.
