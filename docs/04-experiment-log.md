@@ -1395,3 +1395,14 @@ In-process bench on the A100 80GB PCIe, 224 uncached tokens: 19.4 ms with no con
 16k → 60.4 ms at 24k → 74.4 ms at 32k cached tokens; **1.67 ms per 1,000 cached tokens** (L40S:
 1.41). `calibration/pace_gpu_a100.yaml` `ttft_context.server_gpu`. The serving-path probes
 (14044505/07) will supply the floor the gate needs; this slope is what `recompute_time()` lacks.
+
+## 2026-10-14 — claude — M4/M5 runs PREEMPTED at ~2 h (13:30); all seven arms resubmitted at replay scale 2
+
+Jobs 14041905/06 (link none, local_cpu), 14041908/09 (tokencake, tokencake_lru) were preempted
+by embers after ~2 h with 200–300 of 802 requests replayed and no errors (the remote arm had
+already been cancelled for the missing proxy; its resubmission 14044659 and the Continuum pair
+14044678/83 were still pending). A 7-hour exposure on L40S nodes is too long for embers today.
+Resubmitted all seven arms with `SCALE=2` (effective K = 24: 83 physical hours in ≈ 3.5 h of
+wall; proxy scaled ×24, which the self-test holds to 1.6 % on rate; TokenCake's stall estimates
+become 45 min / 24 ≈ 113 s, inside its 60 s–1 h window), `--time 04:30:00`, no `--requeue`.
+The partial directories of the preempted runs are left in place (names carry the job ids).
