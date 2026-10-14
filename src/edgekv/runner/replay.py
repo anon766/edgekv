@@ -15,6 +15,14 @@ closed-loop run's tool calls are copied through (they are what the arrival times
 
 Difference to the closed-loop run: here a slow answer does not delay the next request of
 that session; in the campaign it does. That difference is the F6 measurement.
+
+--engine tokencake (M5): every request carries `vllm_xargs.tokencake` (a fresh `tc-<uuid>`
+lifecycle id, agent_type = role, offload_eligible + reusable_prefix) and, after it completes,
+POST /v1/tokencake/events stall_started with `estimated_duration_s` = the recorded tool
+duration of the session's NEXT request divided by the effective compression (so TokenCake's
+own predictor sees the wait the server will actually experience, labelled); stall_finished is
+posted just before that next request. --engine continuum: nothing per request (the scheduling
+policy is a server flag). Engine names are recorded in the manifest.
 """
 from __future__ import annotations
 
@@ -24,6 +32,7 @@ import gzip
 import json
 import pathlib
 import time
+import uuid
 from typing import Any
 
 import httpx
@@ -34,9 +43,12 @@ from edgekv.runner.to_schema import read_rows
 from edgekv.traces.hashing import block_hashes, common_prefix_tokens
 
 
-async def _complete(client: httpx.AsyncClient, base: str, model: str, ids: list[int], max_tokens: int, rid: str) -> dict:
+async def _complete(client: httpx.AsyncClient, base: str, model: str, ids: list[int], max_tokens: int, rid: str,
+                    extra: dict | None = None) -> dict:
     body = {"model": model, "prompt": ids, "max_tokens": max(1, max_tokens), "temperature": 0.0, "seed": 0,
             "ignore_eos": True, "stream": True, "stream_options": {"include_usage": True}, "return_token_ids": True}
+    if extra:
+        body.update(extra)
     out_ids: list[int] = []
     usage: dict = {}
     first = None
@@ -105,6 +117,30 @@ async def replay(a) -> dict:
     # the first version posted a session's round 5 before its round 0. Each request waits for
     # the previous one to have been posted; posting is non-blocking so concurrency is kept.
     posted = [asyncio.Event() for _ in rows]
+    # per session: index of the next request (for TokenCake's stall estimate = its tool duration)
+    nxt: dict[tuple[str, int], int] = {}
+    seen: dict[str, int] = {}
+    for i, r in enumerate(rows):
+        if r["session_id"] in seen:
+            nxt[(r["session_id"], seen[r["session_id"]])] = i
+        seen[r["session_id"]] = i
+    k_eff = float(m.campaign.get("K", 1.0)) / a.scale if a.scale else 1.0
+    lifecycle: dict[str, str] = {}        # session -> lifecycle id of its last completed request
+    events_posted = {"stall_started": 0, "stall_finished": 0, "errors": 0}
+
+    async def tc_event(body: dict) -> None:
+        try:
+            resp = await client.post(f"{a.base_url}/v1/tokencake/events", json=body)
+            if resp.status_code >= 300:
+                events_posted["errors"] += 1
+                if events_posted["errors"] <= 5:
+                    print(f"tokencake event {body.get('event')} -> {resp.status_code} {resp.text[:160]}", flush=True)
+            else:
+                events_posted[body["event"]] += 1
+        except httpx.HTTPError as e:
+            events_posted["errors"] += 1
+            if events_posted["errors"] <= 5:
+                print(f"tokencake event error {e!r}", flush=True)
 
     async def one(i: int, r: dict) -> None:
         nonlocal n_done, errors
@@ -114,13 +150,32 @@ async def replay(a) -> dict:
             await posted[i - 1].wait()
         ids = list(r["prompt_token_ids"])
         mt = int(r.get("output_len_actual") or 1) if a.max_tokens_from == "recorded" else int(a.max_tokens_from.split(":")[1])
+        extra = None
+        rid = f"replay-{i}"
+        if a.engine == "tokencake":
+            prev = lifecycle.get(r["session_id"])
+            if prev:
+                await tc_event({"event": "stall_finished", "lifecycle_id": prev})
+            rid = "tc-" + uuid.uuid4().hex
+            extra = {"request_id": rid, "vllm_xargs": {"tokencake": {"lifecycle_id": rid, "agent_type": str(r.get("role") or "agent"),
+                                                                      "offload_eligible": True, "reusable_prefix": True}}}
         if sem:
             await sem.acquire()
         try:
-            task = asyncio.ensure_future(_complete(client, a.base_url, a.model, ids, mt, f"replay-{i}"))
+            task = asyncio.ensure_future(_complete(client, a.base_url, a.model, ids, mt, rid, extra))
             await asyncio.sleep(0)          # let the request go out before releasing the next one
             posted[i].set()
             res = await task
+            if a.engine == "tokencake" and not res["error"]:
+                j = nxt.get((r["session_id"], i))
+                if j is not None:
+                    tcs = rows[j].get("tool_calls") or []
+                    est = (tcs[0].get("phys_duration_s") / k_eff) if tcs and tcs[0].get("phys_duration_s") else None
+                    body = {"event": "stall_started", "lifecycle_id": rid, "kind": (tcs[0].get("name") if tcs else "stall")}
+                    if est and est > 0:
+                        body["estimated_duration_s"] = float(est)
+                    await tc_event(body)
+                    lifecycle[r["session_id"]] = rid
         finally:
             if sem:
                 sem.release()
@@ -175,7 +230,8 @@ async def replay(a) -> dict:
         fo.writelines(fi)
     (out / "requests.jsonl").unlink()
     cancelled = sum(1 for x in results if isinstance(x, asyncio.CancelledError))
-    m.campaign.update({"requests_recorded": n_done, "errors": errors, "cancelled": cancelled})
+    m.campaign.update({"requests_recorded": n_done, "errors": errors, "cancelled": cancelled, "k_eff": k_eff,
+                       "tokencake_events": events_posted if a.engine == "tokencake" else None})
     m.finish(out, "completed" if not cancelled else "stopped_wall_budget")
     await client.aclose()
     # how far the replay's cached-token counts sit from the recording's: the regenerated outputs
@@ -186,6 +242,7 @@ async def replay(a) -> dict:
         if x.get("server_cached_prompt_tokens") is not None and x.get("recorded_cached") is not None:
             deltas.append(x["server_cached_prompt_tokens"] - x["recorded_cached"])
     summary = {"replayed": n_done, "errors": errors, "cancelled": cancelled, "source_requests": len(rows), "scale": a.scale,
+               "engine": a.engine, "k_eff": k_eff, "tokencake_events": events_posted if a.engine == "tokencake" else None,
                "cached_minus_recorded_tokens": {"n": len(deltas), "within_2_blocks_frac": (sum(1 for d in deltas if abs(d) <= 32) / len(deltas)) if deltas else None,
                                                 "mean": (sum(deltas) / len(deltas)) if deltas else None}}
     (out / "replay_summary.json").write_text(json.dumps(summary, indent=1))
