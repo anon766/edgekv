@@ -5,10 +5,10 @@ meta:
   measured: true
   machine: pace_gpu
   measured_by: avandevoorde3
-  measured_on: '2026-09-17'
-  slurm_job: ''
-  node: login-phoenix-gnr-2.pace.gatech.edu
-  git_sha: 66b4edf
+  measured_on: '2026-10-14'
+  slurm_job: '14041136'
+  node: atl1-1-01-002-2-0.pace.gatech.edu
+  git_sha: b49905a
   runs:
     hbm_bench:
       measured_on: '2026-09-16'
@@ -39,6 +39,9 @@ meta:
       cuda: null
       node: null
       slurm_job: null
+    ttft_context_bench:
+      measured_on: '2026-10-14'
+      gpu: NVIDIA L40S
 models:
   qwen2.5-7b:
     hf_id: Qwen/Qwen2.5-7B-Instruct
@@ -238,3 +241,53 @@ prefill:
       tok_per_s: 3345.9
       resid_powerlaw_pct: -26.6
       resid_quadratic_pct: 1.22
+ttft_context:
+  server_gpu:
+    model: Qwen/Qwen2.5-7B-Instruct
+    gpu: NVIDIA L40S
+    measured_on: '2026-10-14'
+    slurm_job: '14041136'
+    uncached_tokens: 224
+    reps: 5
+    fit_linear:
+      a: 0.029637
+      b_per_token: 1.4104e-06
+      max_abs_resid_pct: 0.86573
+    ms_per_1k_context_tokens: 1.41
+    method: LLM.generate(max_tokens=1) on L cached random tokens + `uncached_tokens` fresh ones, prefix
+      caching on, median of reps; the context is populated by one prior generate
+    raw_points:
+    - context_tokens: 1024
+      median_s: 0.030969
+      min_s: 0.030799
+      no_context_median_s: 0.029365
+    - context_tokens: 2048
+      median_s: 0.032448
+      min_s: 0.032228
+      no_context_median_s: 0.029357
+    - context_tokens: 4096
+      median_s: 0.035303
+      min_s: 0.035077
+      no_context_median_s: 0.029363
+    - context_tokens: 8192
+      median_s: 0.041268
+      min_s: 0.041008
+      no_context_median_s: 0.029393
+    - context_tokens: 16384
+      median_s: 0.053206
+      min_s: 0.053008
+      no_context_median_s: 0.029458
+    - context_tokens: 24576
+      median_s: 0.064258
+      min_s: 0.063832
+      no_context_median_s: 0.029446
+    - context_tokens: 32768
+      median_s: 0.075656
+      min_s: 0.075284
+      no_context_median_s: 0.029411
+    hf_overrides:
+      rope_scaling:
+        rope_type: yarn
+        factor: 1.01
+        original_max_position_embeddings: 32768
+        rope_theta: 1000000

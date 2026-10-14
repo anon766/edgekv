@@ -1294,3 +1294,16 @@ only chunk/owd (5 Mb/s at 4 KiB, 5 ms) — fixed before any run.
   1,368+ against 0.11.x — rebuilt with `VLLM_PRECOMPILED_WHEEL_LOCATION` = the PyPI 0.10.2
   wheel (torch 2.8.0+cu128). The 0.10.2 base has `--kv-cache-memory-bytes`, `return_token_ids`,
   `ignore_eos` and prompt-token details, so the same replay client applies.
+
+## 2026-10-14 — claude — M4 link arms and TokenCake M5 runs FAILED at start (4 GiB < vLLM's minimum for 131k); L40S TTFT-vs-context calibrated
+
+`--kv-cache-memory-bytes 4 GiB` with `--max-model-len 131072` is refused by vLLM 0.29 and the
+TokenCake fork alike ("7.0 GiB KV cache is needed to serve one request at the max seq len");
+jobs 14041431 (link none), 14041802/03 (tokencake, tokencake_lru) died in 2 min; 14041432/33
+cancelled before they repeated it. Resubmitted with `MAXLEN=32768` (every recorded prompt is
+≤ 23.9k tokens; the YaRN override is unchanged, so the model computes as in the recording).
+
+**TTFT-vs-cached-context, L40S (job 14041136, `ttft_context_bench`, 224 uncached tokens):**
+29.4 ms with no context → 64.3 ms at 24k → 75.7 ms at 32k cached tokens; linear fit
+**1.41 ms per 1,000 cached tokens**, max residual 0.9 % (`calibration/pace_gpu.yaml`
+`ttft_context.server_gpu`). The A100 bench (14041135) is still queued.
