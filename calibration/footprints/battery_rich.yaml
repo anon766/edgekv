@@ -16,16 +16,17 @@ components:
 - name: feature_store
   tier: edge_dram
   per_session_per_cycle_bytes: 24160
-  retention_cycles: null
+  retention_cycles: 100.0
   status: measured
-  source: Qdlin/Tdlin/dQdV 1000 pts x 8 B x 3 + 20 scalars per cycle, kept for the
-    campaign
+  source: Qdlin/Tdlin/dQdV 1000 pts x 8 B x 3 + 20 scalars per cycle, kept in DRAM
+    for the current cell (100 cycles), archived afterwards
 - name: observation_store
   tier: edge_dram
   per_session_per_cycle_bytes: 6000
-  retention_cycles: null
+  retention_cycles: 100.0
   status: assumed
-  source: JSON observation per cycle as fed to the agent (summary / rich)
+  source: JSON observation per cycle as fed to the agent (summary / rich); current
+    cell only
 - name: analysis_working_set
   tier: edge_dram
   fixed_bytes: 6000000000.0

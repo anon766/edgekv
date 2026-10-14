@@ -1093,3 +1093,25 @@ The RoboStack Humble + UniLabOS 0.11.3 env (2.2 GB, project storage, `rclpy` imp
 `unilab` asked "first use? use this working dir? (Y/n)" on stdin and died with `EOFError` under
 Slurm. Fixed by seeding `work/local_config.py` from the packaged `example_config.py` and passing
 `--config`. `scripts/remote/pace/unilab_spike.sbatch`.
+
+## 2026-10-14 — claude — E2c v3 sweep: first footprint pass SUPERSEDED (unbounded DRAM growth); rerun
+
+Jobs 14031997–14032012 (4 devices × {none, battery_measured, battery_rich}, 136 cells each,
+5–7 min per job) finished for A100, AGX and RTX 3090. The `none` rows stand. The footprint rows
+are set aside in `results/e2c/superseded/`: the feature and observation stores grew per cycle
+with no retention, and the AgentX trace retimed to `lab_slow` spans 160 days = 5,100 cycles,
+so the edge-DRAM reservation reached 18–25 GB at 120 sessions — a modelling slip, since a
+channel's per-cell stores are kept for that cell's 100 cycles and archived. Fixed in
+`footprint.py` (`CAMPAIGN_CYCLES = 100`; DRAM reservation now 2.3 GB measured / 6.4 GB rich at
+120 sessions, NVMe archive 23 GB) and the footprint's content hash is now part of a cell's
+identity (`data_footprint_sha` in `CELL_KEY`), so a regenerated footprint cannot be resumed
+over. Rerun: battery_* for 4 devices + L40S {none, measured} × {spec, vllm} budgets.
+
+**What the first pass already shows (none footprint, GPU edge, LRU-leaf, seed 0, lab_mid/slow):**
+first eviction at 4 sessions on the A100 (64 GB spec budget), 2 on the AGX, 1 on the 3090 and
+Orin; the hit rate stays 3 points under its 1–3-session plateau from 15 sessions (A100), 6–10
+(AGX), 10–12 (3090), 8 (Orin); mean TTFT reaches 1.5× the plateau at 10 (A100) and 4 (AGX).
+On the GPU edge the footprint cannot move the LRU line (it lives in DRAM/NVMe, not HBM); the
+budget vLLM actually reports is the lever — the L40S jobs test it (27.08 GB profiled vs 32 GB
+spec). Analysis: `edgekv.analysis.contention_threshold` (the loader's de-duplication key had
+to learn the v3 axes first: it had silently collapsed the footprint variants).

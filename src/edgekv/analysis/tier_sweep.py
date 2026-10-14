@@ -110,7 +110,7 @@ DEFAULT_POLICIES = ["lru_drop", "lru_demote", "belady"]
 CELL_KEY = ("topology", "device", "link", "regime", "policy", "sessions", "seed",
             "cost_model", "edge_prefill_slowdown", "kv_bytes_scale", "arrival_window_s",
             "edge_nvme_bytes", "server_hbm_bytes", "server_dram_bytes",
-            "data_footprint", "device_kv_budget_from")
+            "data_footprint", "device_kv_budget_from", "data_footprint_sha")
 
 # Edge local storage behind the device. Until 2026-10-12 this was a literal 1 TB, which
 # happens to equal the 40-session working set (1.08 TB unique KV), so "offload never
@@ -203,6 +203,7 @@ def build_grid(a) -> list[dict]:
             a.policies.split(","), [int(x) for x in a.sessions.split(",")]):
         links = ["none"] if topo == "server_only" else a.links.split(",")
         dev_bytes = DEVICES[dev] if a.device_kv_budget_from == "spec" else vllm_kv_budget(dev)
+        fp_sha = load_footprint(a.data_footprint).sha256     # a regenerated footprint is a new cell
         for link in links:
             cells.append({
                 "topology": topo, "device": dev, "device_bytes": dev_bytes,
@@ -218,6 +219,7 @@ def build_grid(a) -> list[dict]:
                 "server_dram_bytes": a.server_dram_bytes,
                 "data_footprint": a.data_footprint,
                 "device_kv_budget_from": a.device_kv_budget_from,
+                "data_footprint_sha": fp_sha,
             })
     # server_only is the control and does not vary with link, so it appears once per
     # (device, regime, policy, sessions) -- dedupe rather than running it N times.
@@ -238,7 +240,7 @@ def cell_key(row: dict) -> tuple:
                 "arrival_window_s": 7200.0, "edge_nvme_bytes": DEFAULT_EDGE_NVME_BYTES,
                 "server_hbm_bytes": DEFAULT_SERVER_HBM_BYTES,
                 "server_dram_bytes": DEFAULT_SERVER_DRAM_BYTES,
-                "data_footprint": "none", "device_kv_budget_from": "spec"}
+                "data_footprint": "none", "device_kv_budget_from": "spec", "data_footprint_sha": ""}
     key = []
     for k in CELL_KEY:
         v = row.get(k, defaults.get(k))

@@ -125,6 +125,12 @@ def load_footprint(name_or_path: str) -> Footprint:
                      sha256=hashlib.sha256(raw).hexdigest()[:12])
 
 
+CAMPAIGN_CYCLES = 100.0   # Attia 2020: a cell is cycled 100 times, then the channel takes a new cell. The
+                          # per-cell feature/observation stores stay in DRAM for that cell and are archived
+                          # afterwards; without this cap the AgentX lab_slow span (160 days = 5,100 cycles)
+                          # grew the DRAM footprint to 18-25 GB (first E2c pass, 2026-10-13, superseded).
+
+
 def footprint_from_battery_stats(stats: dict, *, name: str, rich: bool = False,
                                  retention_cycles: float = 2.0, qdlin_points: int = 1000,
                                  analysis_working_set_bytes: float = 2.0e9,
@@ -147,11 +153,11 @@ def footprint_from_battery_stats(stats: dict, *, name: str, rich: bool = False,
          "per_session_per_cycle_bytes": raw_pc, "retention_cycles": retention_cycles,
          "status": "measured", "source": f"{stats_path}: p50 samples/cycle = {samples:.0f} x {fields} fields x 8 B; retention assumed"},
         {"name": "feature_store", "tier": "edge_dram",
-         "per_session_per_cycle_bytes": feat_pc, "retention_cycles": None,
-         "status": "measured", "source": f"Qdlin/Tdlin/dQdV {qdlin} pts x 8 B x 3 + 20 scalars per cycle, kept for the campaign"},
+         "per_session_per_cycle_bytes": feat_pc, "retention_cycles": CAMPAIGN_CYCLES,
+         "status": "measured", "source": f"Qdlin/Tdlin/dQdV {qdlin} pts x 8 B x 3 + 20 scalars per cycle, kept in DRAM for the current cell (100 cycles), archived afterwards"},
         {"name": "observation_store", "tier": "edge_dram",
-         "per_session_per_cycle_bytes": obs_pc, "retention_cycles": None,
-         "status": "assumed", "source": "JSON observation per cycle as fed to the agent (summary / rich)"},
+         "per_session_per_cycle_bytes": obs_pc, "retention_cycles": CAMPAIGN_CYCLES,
+         "status": "assumed", "source": "JSON observation per cycle as fed to the agent (summary / rich); current cell only"},
         {"name": "analysis_working_set", "tier": "edge_dram",
          "fixed_bytes": analysis_working_set_bytes,
          "status": "assumed", "source": "numpy/scipy process RSS for feature extraction + early-prediction fit; to be replaced by measured RSS from the M1 run"},
