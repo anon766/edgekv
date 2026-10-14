@@ -109,3 +109,29 @@ thresholds scale inversely with it; that scaling, not a new number, is the allow
   Context +233 tokens/cycle → 1.35 GB per channel at cycle 100; uncontended as pre-registered. A100 prefill
   calibrated (job 14035926). **Revised M3 prediction (before M3 runs):** at 1.35 GB per channel the L40S's
   27.08 GB holds ≈ 20 fully-grown channels; 48 channels contend from cycle ≈ 42.
+
+## M3 pre-registration (written 2026-10-14 before any M3 job was submitted)
+
+One axis at a time from the M1b point (8 channels × 100 cycles, K = 48, summary observations,
+one per cycle, `max_num_seqs` 8, profiled KV budget). Predictions use the measured growth
+(+233 tokens/cycle → 1.35 GB per channel at cycle 100; KV per channel at cycle c ≈ 0.0135·c GB)
+and assume every channel's whole context stays resident until the budget is full; "contention
+from cycle c*" means the first eviction, c* = budget ÷ (channels × 0.0135 GB).
+
+| run | axis | prediction (before the run) |
+|---|---|---|
+| `bat48_k48` L40S, KV auto ≈ 27.1 GB | channels 8 → 48 | contention from cycle ≈ 42; hit rate falls below 95 % after it; `num_preemptions` may be > 0 at round starts; Engine replay should still track hits within a block |
+| `bat48_kv8g` L40S, KV 8 GiB | KV budget | contention from cycle ≈ 13; the most-stale channel's context is evicted every round; hit rate well under 90 % |
+| `bat48_a100` A100, KV auto ≈ 60 GB | channels, large budget | contention only from cycle ≈ 92 (48 × 1.35 = 65 GB > 60 GB) |
+| `bat48_kv40g` A100, KV 40 GiB | KV budget | contention from cycle ≈ 66 |
+| `bat8_kv8g` L40S, KV 8 GiB | KV budget at 8 channels | contention from cycle ≈ 79 (8 × 1.35 = 10.8 GB > 8.6 GB) |
+| `bat8_k12` L40S, K = 12 | time compression | identical cache behaviour to M1b (same order of events; wall 4× longer); TTFT unchanged — a check that K does not change the cache story |
+| `bat48_seqs48` L40S, `max_num_seqs` 48 | batching | same cache behaviour as `bat48_k48`; contended-round TTFT lower (no FCFS wait), per-request TTFT higher inside a batch |
+| `bat8_rich` L40S, rich observations | context growth | growth ≈ 2–3× (≈ 500–700 tokens/cycle); still uncontended at 8 channels on 27 GB |
+| `bat8_step` L40S, two observations per cycle (after the charge step and after discharge) | cadence | twice the requests, half the gaps (10–35 min); growth per *cycle* ≈ 2×; uncontended |
+
+Each closed-loop run is paired with an open-loop replay of the M1b trace at the same budget
+(`runner/replay.py`, to be written): the difference in request timing is the closed-loop effect
+(F6). Analysis: `runner_compare` per run, `contention_executed.py` for the hit-rate-vs-cycle
+curves, both against the thresholds above. The TTFT gate uses the GPU's own calibration and,
+once calibrated, the context-length term; until then TTFT rows are reported, not gated.
