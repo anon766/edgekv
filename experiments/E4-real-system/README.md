@@ -51,3 +51,14 @@ refuses to run if any calibration file changed after the recording (manifest SHA
 Anything about TokenCake / CacheScout / CacheWise / Continuum by name until the fork runs
 (M5) and the approximations (behind the control gate) exist; link effects until M4; real
 edge hardware until M7; the GPSS condition until it is run.
+
+## Status log (append-only; details in `docs/04-experiment-log.md`)
+
+- **2026-10-13** M0 smoke jobs 14031184 / 14031185 failed: degraded scratch storage made vLLM
+  take 19 min to start, then a mid-flight source edit crashed the campaign. Measured along
+  the way: L40S model load 14.32 GiB, 24.1 GB KV = 421,088 tokens. Resubmitted as 14032055
+  with the env on project storage, unbuffered logs, `KV=auto` (profiled budget), 4 channels ×
+  12 cycles, K = 300. **M2b** v3 sweep submitted: jobs 14031997–14032012 (4 devices × 3
+  footprints, sessions 1–120, `results/e2c/`); analysis `edgekv.analysis.contention_threshold`
+  → `fig13_contention_threshold_v3.png` + `contention_threshold_v3.csv`. The threshold
+  prediction will be written here **before** M3 is submitted (plan §8.3).
