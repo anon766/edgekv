@@ -108,7 +108,7 @@ def fig_f1(rows, m, runj, out: pathlib.Path, tag: str, summ: dict) -> None:
     ax.plot([], [], "|", color=C["ink"], ms=9, label="channel agent request to the model")
     if camp:
         ax.plot([], [], color=C["red"], ls="--", label="campaign agent checkpoint")
-    ax.legend(fontsize=7, loc="lower right")
+    ax.legend(fontsize=7, loc="upper center", bbox_to_anchor=(0.5, -0.16), ncol=3, frameon=False)
     # (b) arrivals per physical hour
     ax = axes[0][1]
     hrs = [r["phys_arrival_s"] / 3600 for r in rows]
