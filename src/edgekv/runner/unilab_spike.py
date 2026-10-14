@@ -45,11 +45,13 @@ class HostAdapter(UniLabOSHostAdapter):
 
 # Plain-argument actions of unilabos/devices/virtual/workbench.py (no Resource goals), in a
 # workflow order: materials -> arm moves one to a heating station -> heat -> move to output.
+# `sample_uuids` is NOT a goal field: the host derives it (a dict) from `sample_material`; passing a
+# list made every action run to completion and then fail building its result (job 14033213).
 SPIKE_ACTIONS = [
-    ("workbench_1", "prepare_materials", {"sample_uuids": [], "count": 2}),
-    ("workbench_1", "move_to_heating_station", {"sample_uuids": [], "material_number": 1}),
-    ("workbench_1", "start_heating", {"sample_uuids": [], "station_id": 1, "material_number": 1}),
-    ("workbench_1", "move_to_output", {"sample_uuids": [], "station_id": 1, "material_number": 1}),   # 14032843: station_id is required
+    ("workbench_1", "prepare_materials", {"count": 2}),
+    ("workbench_1", "move_to_heating_station", {"material_number": 1}),
+    ("workbench_1", "start_heating", {"station_id": 1, "material_number": 1}),
+    ("workbench_1", "move_to_output", {"station_id": 1, "material_number": 1}),   # 14032843: station_id is required
 ]
 
 
