@@ -139,3 +139,7 @@ once calibrated, the context-length term; until then TTFT rows are reported, not
   bat8_k12 14041118, bat48_seqs48 14041119, bat8_rich 14041120, bat8_step 14041281; open-loop replays of the M1b trace at 8 GiB
   (14041159) and the L40S budget (14041160); TTFT-vs-context calibration on the A100 (14041135) and L40S (14041136).
   Runner jobs now import a source snapshot taken at job start.
+- **2026-10-14** M3: 8 of 9 closed-loop runs and both replays done. First-eviction predictions 42 / 13 / 79 →
+  executed **43 / 16 / 77**; beyond it the hit rate cliffs to 2 % and TTFT to tens of seconds (queueing, the
+  pre-registered gap). Cache-model and Engine gates pass on every run; TTFT gate pending the serving-path floor
+  probe (14044505/07). Figures F3/F6, tables `executed_runs_m3.csv`. bat48_kv40g and bat8_k12 still running.

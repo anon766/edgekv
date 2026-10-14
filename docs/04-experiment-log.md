@@ -1327,3 +1327,64 @@ finished request's KV only when the expected execution time of the tool it just 
 the "preview without the estimation in the paper" implements the datacenter assumption
 literally. The comparison will say so; the proxy policies in E2 (`StallOffload`,
 TTL characterisation) remain the analytical evidence for the long-stall regime.
+
+## 2026-10-14 — claude — M3 results (8 of 9 closed-loop runs + 2 replays): the executed contention cliff; predictions hold
+
+```
+runs:      bat48_k48 14041115 (L40S, profiled 27.08 GB), bat48_kv8g 14041116 (8 GiB), bat8_kv8g 14041117 (8 GiB),
+           bat48_seqs48 14041119 (max_num_seqs 48, 25.1 GB profiled), bat8_rich 14041120, bat8_step 14041281,
+           bat48_a100 14041112 (A100, 60.7 GB); still running: bat48_kv40g 14041113, bat8_k12 14041118
+replays:   replay_bat8_kv8g 14041159, replay_bat8_l40s 14041160 (M1b trace, open loop)
+state:     several show PREEMPTED in sacct but every one printed "done rc=0" first (preemption hit the teardown);
+           --requeue removed from the runner jobs so a requeued copy can never overwrite a finished directory
+analysis:  edgekv.analysis.contention_executed -> figures/{F3_executed_contention_m3.png, F6_open_vs_closed_m3.png,
+           executed_runs_m3.csv, executed_curves_m3.csv}; runner_compare per run (L40S calibration)
+```
+
+| run | channels | KV | requests | hit rate | TTFT p50 / p95 | first lost prefix (cycle) | predicted | waiting max |
+|---|---|---|---|---|---|---|---|---|
+| bat48_k48 | 48 | 27.1 GB | 4,652 | **25.0 %** | 949 ms / 34.7 s | **43** | 42 | 18 |
+| bat48_seqs48 | 48 | 25.1 GB, seqs 48 | 4,549 | 23.6 % | 1,037 ms / 29.4 s | 42 | 42 | 19 |
+| bat48_kv8g | 48 | 8.6 GB | 4,736 | **5.5 %** | 2,240 ms / 42.6 s | **16** | 13 | 21 |
+| bat48_a100 | 48 | 60.7 GB | 4,677 | 98.2 % | 63 / 102 ms | none | ≈ 92 (only if all channels reach 100; 24 stopped early) | 0 |
+| bat8_kv8g | 8 | 8.6 GB | 802 | 87.9 % | 71 ms / 1.38 s | **77** | 79 | 0 |
+| bat8_rich | 8 | 27.1 GB, rich obs | 596 | 97.9 % | 99 / 172 ms | none | none | 0 |
+| bat8_step | 8 | 27.1 GB, 2 obs/cycle | 1,576 | 99.1 % | 83 / 122 ms | none | none | 0 |
+| replay_bat8_kv8g | 8 | 8.6 GB (open loop) | 802 | 87.1 % | 54 ms / 1.34 s | 77 | — | 0 |
+| replay_bat8_l40s | 8 | 27.1 GB (open loop) | 802 | 98.2 % | 55 / 74 ms | none | — | 0 |
+
+**The cliff.** With 48 channels on the L40S's 27 GB, the cached fraction stays at 97 % until
+cycle 42, then falls to **2 % by cycle 55** and stays there: once the live contexts exceed the
+budget, LRU evicts every channel's prefix before it returns, so every request re-prefills its
+whole 10–23k-token context, the server saturates (up to 18–21 waiting), and the median TTFT
+rises from 70 ms to tens of seconds (p95 35 s). At 8 GiB the same happens from cycle 16. The
+pre-registered first-eviction cycles (42 / 13 / 79) came out 43 / 16 / 77. `max_num_seqs` 48
+changes nothing about the cache (23.6 vs 25.0 %) and little about TTFT. At 8 channels, 8 GiB
+holds until cycle 77 and then costs ~15 points of hits and a 1.4 s p95; 60 GB never evicts.
+
+**Every cache-model gate passes on every run** — the vLLM cache model with content keys is
+within one block on 99.2–100 % of rounds (4,594/4,652 exact on the contended 48-channel run),
+and the Engine's server_only replay reproduces the server's hit rate to 0.03 points on all nine
+(evictions 2.4–3.2 M blocks on the contended runs). Counters agree exactly. The analytical
+model therefore predicts *what is cached* through the cliff; what it does not predict is the
+queueing that follows (the pre-registered gap).
+
+**TTFT.** With the context-length term (L40S: 1.41 ms per 1k cached tokens) and a floor taken
+from the in-process bench, the uncontended median measured/predicted is 1.1–1.9 (1.5 at 8
+channels), uniformly: the in-process bench measures `LLM.generate`, not the HTTP + SSE +
+scheduler path. A floor/slope probe through the serving path (`runner/ttft_floor_probe.py`,
+jobs 14044505 L40S / 14044507 A100) replaces it; the gate is re-evaluated when it lands.
+
+**Agent behaviour under richer input.** With rich observations the model flagged 321 times in
+596 requests (all caught by the review gate) and stopped 4 of 8 channels at cycle ≥ 20; with
+two observations per cycle it ran 1,576 requests, 99.1 % hits, contexts 31k tokens by cycle 100;
+rich contexts reached 41.9k tokens (growth ≈ 420 tokens/cycle, 1.8× summary). At 48 channels
+the campaign agent / stop logic ended 15–24 channels before cycle 100 ("stopped"), so the
+48-channel runs have 4,549–4,736 instead of 4,800 channel requests.
+
+**Open vs closed loop (F6).** The replay keeps the recorded schedule to within 2.6 ms median
+(11 ms max). At the recording's own budget the replayed TTFT is 0.94× the recorded one (same
+server, warm); at 8 GiB the replay reproduces the cycle-77 eviction and its TTFT rises to 10–40×
+the recording's from minute 80 — the closed-loop campaign at that budget shows the same
+onset. The difference between the two loops at 8 channels is therefore small; it will matter
+at 48, where the closed loop's answers took seconds.

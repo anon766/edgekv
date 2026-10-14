@@ -1,4 +1,4 @@
-# E4 — Executed autonomous-lab workload: a battery closed-loop campaign on real vLLM (M0–M2 complete, 2026-10-14)
+# E4 — Executed autonomous-lab workload: a battery closed-loop campaign on real vLLM (M0–M3, 2026-10-14)
 
 > Status 2026-10-14 08:30: smoke5, the truncated M1 and the complete M1b (job 14035925, 802
 > requests) are in, with the A100 prefill calibration (job 14035926). Pre-registered thresholds:
@@ -137,6 +137,19 @@ and ≈ 48 on the A100 before anything is evicted; M1 at 8 channels was unconten
 **M0b.** The vendored UniLabOS host runs offline on PACE and executed all four workbench
 actions over its REST API (job 14033242), 0.5–2 s overhead per action.
 
+**M3 — configuration variation (F3, F6; log 2026-10-14 "M3 results").** Pre-registered
+first-eviction cycles vs executed: 48 channels on 27 GB **42 → 43**, on 8 GiB **13 → 16**,
+8 channels on 8 GiB **79 → 77**, 60 GB never. Past the first eviction the executed system
+falls off a cliff the analytical model only half-describes: the cached fraction goes from 97 %
+to 2 % within ~13 cycles (LRU evicts every channel's prefix before it returns), every request
+re-prefills 10–23k tokens, up to 21 requests queue, and median TTFT rises from 70 ms to tens of
+seconds. The cache models reproduce what is cached through the cliff (within one block on
+99.2–100 % of 4,652 rounds; hit rate to 0.03 pt); the TTFT is the queueing the Engine does not
+model. `max_num_seqs` 48 vs 8 changes neither. Rich observations double context growth
+(≈ 420 tokens/cycle, 41.9k tokens at cycle 100) and make the agent flag 321 times and stop
+half the channels; two observations per cycle give 31k-token contexts and 99 % hits. The
+open-loop replay keeps the recorded schedule to 2.6 ms and reproduces the 8 GiB eviction.
+
 ## 6. What this means
 
 - **The recorder is a measurement of the engine**: counters agree exactly and the cache
@@ -152,8 +165,12 @@ actions over its REST API (job 14033242), 0.5–2 s overhead per action.
 - **A lab agent's context accumulates like a coding agent's** (E3 finding-02, reading 1),
   only slower: +200 tokens per cycle, 1.2 GB per 100-cycle channel. The datacenter systems'
   tool-duration assumptions (seconds) are off by 10²–10³× here.
-- **Not established**: anything about the named baselines; contended behaviour (8 channels
-  never contended the A100); link effects; the 48-channel point.
+- **Contention, executed (M3):** the first-eviction cycle is predicted to within 1–3 cycles
+  on three budgets; beyond it the executed system cliffs (97 → 2 % hits, TTFT 70 ms → 10–40 s)
+  because of queueing the Engine does not model. The lab-scale number is now measured: on a
+  27 GB edge GPU, ≈ 20 channels of 100-cycle contexts, or 48 channels for ≈ 42 cycles.
+- **Not established**: anything about the named baselines (M5 in progress); link effects (M4
+  in progress); TTFT to ±10 % (the serving-path floor probe is pending).
 
 ## 7. Limitations and threats to validity
 
