@@ -1307,3 +1307,23 @@ cancelled before they repeated it. Resubmitted with `MAXLEN=32768` (every record
 29.4 ms with no context → 64.3 ms at 24k → 75.7 ms at 32k cached tokens; linear fit
 **1.41 ms per 1,000 cached tokens**, max residual 0.9 % (`calibration/pace_gpu.yaml`
 `ttft_context.server_gpu`). The A100 bench (14041135) is still queued.
+
+## 2026-10-14 — claude — Continuum fork: three start-up/API problems fixed; what its code says before any run
+
+1. `std::bad_alloc` at `import vllm._C`: the second build had reused the compiled extensions left in
+   the fork tree by the first (nightly-wheel) build; deleted them and extracted the six `.so` files
+   straight from the PyPI 0.10.2 wheel (`/storage/scratch1/.../wheels/`). 2. `transformers` 5.19 was
+   resolved (`>= 4.55.2`); the 0.10.2-era code needs 4.x (`all_special_tokens_extended`) — pinned
+   4.56.2. 3. `KeyError: 'func_call'`: every request had `job_id=None` (a top-level request field
+   the paper's client sets), so all requests were one "job"; and the fork's tool-call parser only
+   recognises mini-swe-agent `bash` blocks, so on our JSON decisions no tool is ever identified. The
+   replay now sends `job_id` = session and `vllm_xargs.func_call` = the recorded next tool; a
+   12-line shim in the fork tolerates a running job's missing entry and accepts the hint
+   (`experiments/E4-real-system/continuum_shim.patch`, labelled on every result).
+
+**Read from the code (before results):** `FIXED_THRESHOLD_CONTINUUM = 2.0 s` — the fork pins a
+finished request's KV only when the expected execution time of the tool it just called is
+≤ 2 s (`set_up_pin`), and for 2 s. On 43–49-minute cycler calls it will, by design, never pin:
+the "preview without the estimation in the paper" implements the datacenter assumption
+literally. The comparison will say so; the proxy policies in E2 (`StallOffload`,
+TTL characterisation) remain the analytical evidence for the long-stall regime.
