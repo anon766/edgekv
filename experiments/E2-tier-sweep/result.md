@@ -542,6 +542,71 @@ WAN as we measured it (class B, lower half) everything that crosses the link los
 it loses by 10⁴–10⁵×, and the local-spill result is unchanged because it never uses the
 link. Seed 0; the ×8–×16 crossover is a one-seed estimate.
 
+### 5b.11 Model v3 — the instrument data shares the edge's memory; where contention really starts (`fig13_contention_threshold_v3.png`, `contention_threshold_v3.csv`, `contention_curves_v3.csv`, `results/e2c/`)
+
+§5b.9 read "uncontended below ~20 sessions" off a 1/2/5/10/20-session grid with every tier
+given to KV. Two things were missing: the instrument streams, feature stores and analysis that
+share a lab host's memory, and the fact that a GPU's KV budget is what vLLM reports after
+weights, activations and CUDA graphs, not the spec sheet minus weights. Jobs 14031997–14032012
+and 14032825–37 (2026-10-13/14, commit `7658edf`): `edge_gpu` (and `edge_cpu`, see below),
+sessions 1, 2, 3, 4, 5, 6, 8, 10, 12, 15, 20, 25, 30, 40, 60, 80, 120 at the fixed 7,200 s
+arrival window, `lab_mid` + `lab_slow`, measured link, `lru_drop` + `lru_demote_local`, seed 0,
+three footprints and — for the L40S, the GPU the executed runs use — two KV budgets.
+
+**Footprints** (`calibration/footprints/`, generated from the measured MATR stream statistics,
+`results/e4/battery_stream_stats.json`): one simulated session = one cycler channel;
+`battery_measured` = 38 KB raw per cycle per channel kept two cycles + a 24 KB/cycle feature
+store and 2 KB/cycle observations kept for the current cell's 100 cycles + an assumed 2 GB
+analysis working set, all in edge DRAM, raw archive on NVMe; `battery_rich` = ten cycles of
+raw, 6 KB observations, 6 GB working set. At 120 channels: 2.3 GB / 6.4 GB of DRAM.
+
+**Budgets**: `spec` = the DEVICES table (HBM − weights; L40S 32 GB); `vllm` = what vLLM 0.29
+profiled on the L40S at 0.9 utilisation with the 131k context (**27.08 GB**, run 14032055,
+`calibration/vllm_kv_budget.yaml`).
+
+**Where the plain LRU baseline becomes contended (GPU edge, median of the two lab regimes):**
+
+| device, KV budget | first eviction | mean TTFT 1.5× its 1–3-session value | hit rate ≥ 3 pt under its plateau, sustained | plateau (1–3 sessions) |
+|---|---|---|---|---|
+| A100, 64 GB spec | 4 sessions | 10 | 15 | 95.6 % |
+| Jetson AGX, 40 GB spec | 2 | 4 | 6–10 | 95.6 % |
+| **L40S, 32 GB spec** | 1 | 4 | 4–6 | 95.6 % |
+| **L40S, 27.08 GB vLLM-profiled** | 1 | 4 | 4 | 95.6 % |
+| RTX 3090, 8 GB spec | 1 | — | 10–12 | 40 % (60 % of requests infeasible) |
+| Jetson Orin, 4 GB spec | 1 | — | 8 | 17 % |
+
+So the honest number is **not ~20**: on the A100 the first eviction comes at 4 sessions, TTFT
+has risen 50 % by 10 and the hit rate is sustainably down by 15; on a 40 GB device by 2 / 4 /
+6–10; on the L40S by 1 / 4 / 4. The 5-point grid and the all-regime median in §5b.9 hid the
+knee. Between 4 and 20 sessions the L40S at its profiled budget serves 3–5 points fewer hits
+than the spec-sheet budget predicts (86.9 vs 90.3 % at 4 sessions, 81.8 vs 86.4 % at 10) and
+its mean TTFT is 20–50 % higher (2.4 vs 1.6 s at 4; 3.1 vs 2.2 s at 10); the threshold itself
+moves from 4–6 to 4. **Device KV budgets should be the profiled number** — the executed runs
+record it (`KV=auto`) and `--device-kv-budget-from vllm` uses it.
+
+**What the data footprint does and does not change.** On the GPU edge, nothing for the LRU
+line (the footprint lives in DRAM and NVMe, the KV in HBM) and ≤ 0.02 in the local-spill ratio
+(2–6 GB out of 16 GB of DRAM, with a 1 TB NVMe behind it): local spill still beats LRU by 4–5×
+from ~15 sessions on the A100, ~10 on the AGX, ~6 on the L40S; still 0.8× on the 3090 and
+0.97× on the Orin. On a host that serves from DRAM (`edge_cpu` rows, kept in the CSVs with the
+same byte sizes as the GPU table, so "A100" there means a 64 GB DRAM host — the CPU prefill
+is not calibrated, so only the capacity effect is meaningful): 64 GB: 15 → 12 sessions (rich);
+40 GB: 6–10 → 4–6; **8 GB: 10–12 → 3–6 with the measured footprint, and nothing fits with the
+rich one** (6.4 GB reserved of 8); 4 GB: 8 → everything infeasible. The footprint matters
+exactly where the memory is small and shared, which is the Jetson/CPU-host class.
+
+**Transfer to the battery workload.** These thresholds are for the AgentX contexts (median
+88,768 tokens = 5.1 GB per request). The executed battery agent grows ~165 tokens per cycle
+from a 430-token start (run 14032055), i.e. ≈ 17k tokens ≈ 1.0 GB per channel at cycle 100.
+Dividing the profiled L40S budget by that gives ≈ 27 fully-grown channels before anything has
+to be evicted, which is the prediction written into `experiments/E4-real-system/README.md`
+before M1/M3 ran: 8 channels uncontended throughout; 48 channels contended from roughly cycle
+55. The AgentX-based "4 sessions" is a statement about coding-agent contexts, not about the
+lab agent — which is precisely why the executed trace exists.
+
+*Labels:* SR, seed 0, one arrival window; the footprint byte counts are MEAS (stream) +
+assumption (working set, retention); the L40S budget is SM.
+
 ## 6. What this means
 
 **Established (v1, robust to the cost-model bugs because they push the other way):**

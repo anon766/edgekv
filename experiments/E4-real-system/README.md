@@ -79,3 +79,19 @@ edge hardware until M7; the GPSS condition until it is run.
 - **2026-10-14** M0b: the vendored UniLabOS host (ROS 2 Humble, offline behind a 404 stub) runs on a PACE
   CPU node and executes plain-argument workbench actions over its REST API; all four spike actions
   SUCCEEDED (job 14033242; 0.5–2 s overhead per action). Cycler submit/status can route through it.
+
+## Pre-registered v3 prediction for M1 / M3 (written 2026-10-14, before M1 ran)
+
+From `experiments/E2-tier-sweep/result.md` §5b.11 and the smoke run 14032055: the channel
+agent's context grows ≈ 165 tokens per cycle from ≈ 430 tokens, so a channel holds ≈ 17k
+tokens ≈ 1.0 GB of KV at cycle 100 (57,344 B/token). With the L40S's profiled budget of
+27.08 GB (472,192 tokens):
+
+| configuration | prediction |
+|---|---|
+| M1: 8 channels × 100 cycles, L40S or larger | **uncontended throughout**: peak live KV ≈ 8 GB < budget; `num_preemptions` = 0; cached-token fraction ≥ 85 % after cycle 2; the Engine's server_only replay matches the server within one block on ≥ 95 % of requests |
+| M3: 48 channels × 100 cycles, L40S budget | contended from ≈ cycle 55 (48 × 0.56 GB ≈ 27 GB): evictions begin there, hit rate falls for the oldest channels, preemptions possible at round starts |
+| M3: 48 channels, 80 GB-class GPU (profiled budget to be recorded by M1) | uncontended if the profiled budget exceeds ≈ 48 GB |
+
+If the measured growth differs from 165 tokens/cycle (e.g. richer observations), the
+thresholds scale inversely with it; that scaling, not a new number, is the allowed revision.

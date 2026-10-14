@@ -275,6 +275,7 @@ window), 4,460 in all.
 | `sweep_e2b-fastlink-s{40,120a,120b}-j*_seed0.jsonl` | 420 + 240 + 180 | link faster than measured: `campus_x{2,4,8,16,32,128}` + `campus_rtt1ms`; A100 + AGX, 5 regimes, `lru_drop` + `lru_demote` + `lru_demote_local` + `lru_cost_aware` + `stall_offload_300` + `stall_offload_amort`, 40 + 120 sessions | 13988400–02 |
 | `sweep_e2b-lowlink-j*_seed0.jsonl` | 480 | link slower than measured, survey classes: `cellular_field`, `starlink`, `broadband_business`, `vessel_vsat`; same devices, regimes, policies, sessions | 13988509 |
 | `sweep_e2b-nvme{128,256,512}-j*_seed0.jsonl` | 180 each | `--edge-nvme-bytes` 128 / 256 / 512 GB (1 TB is the main grid), `edge_gpu`, A100 + AGX + RTX 3090, measured link + `lan_1g`, 5 regimes, `lru_drop` + `lru_demote` + `lru_demote_local`, 40 + 120 sessions | 13984821–23 |
+| `results/e2c/sweep_e2c-v3-{none,battery_measured,battery_rich}-{spec,vllm}-j*_seed0.jsonl` | 136 each (16 files) | **model v3**: sessions 1–120 (17 values), `edge_gpu` + `edge_cpu`, `lab_mid` + `lab_slow`, measured link, `lru_drop` + `lru_demote_local`; 5 devices × 3 data footprints (+ L40S with the vLLM-profiled budget). First footprint pass superseded (`results/e2c/superseded/`) | 14031997–14032012, 14032825–37 |
 
 The server tiers' capacity for this edge's spill is also an axis since 2026-10-12
 (`--server-hbm-bytes`, `--server-dram-bytes`, defaults 64 GB / 512 GB); the server is
@@ -362,6 +363,7 @@ Each analysis maps to one of the TA's three questions or to a frozen prediction:
 | Is it tool-call duration or request rate (F-3's confound)? | LRU-leaf and offload at 4× / 16× wider arrival windows | `result.md` §5b.7 |
 | Where on the link axis does offloading start to pay, and where do real labs sit? | every link-crossing policy vs LRU-leaf against upload bandwidth from 5 Mb/s to 15.5 Gb/s, deployment classes marked | `fig12_link_speed_v2`, `link_speed_v2.csv`, `result.md` §5b.10, `docs/14-autolab-link-survey.md` |
 | What happens with few edge sessions and a busy cloud? | baseline, offload, local spill and stall-offload vs 1–120 sessions; cloud modelled as spill space | `fig11_low_edge_busy_cloud_v2`, `low_edge_v2.csv`, `result.md` §5b.9 |
+| Where does contention really start, once the instrument data and the real vLLM budget are counted? | LRU hit rate / TTFT vs sessions 1–120 per device, footprint and KV-budget source; local spill ratio; thresholds | `contention_threshold.py` | `fig13_contention_threshold_v3.png`, `contention_threshold_v3.csv`, `contention_curves_v3.csv` (§5b.11) |
 | Does the assumed edge storage decide the result? | offload and local spill vs LRU-leaf at 128 GB – 1 TB of edge NVMe; link bytes | `fig10_sens_edge_nvme_v2`, `nvme_sensitivity_v2.csv`, `result.md` §5b.8 |
 | link accounting | bytes and utilisation per link | `link_bytes_by_link_v*.csv`, `link_utilisation_a100_80g_v2.csv` |
 
