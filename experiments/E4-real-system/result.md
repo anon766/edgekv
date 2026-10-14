@@ -138,8 +138,9 @@ and ≈ 48 on the A100 before anything is evicted; M1 at 8 channels was unconten
 actions over its REST API (job 14033242), 0.5–2 s overhead per action.
 
 **M3 — configuration variation (F3, F6; log 2026-10-14 "M3 results").** Pre-registered
-first-eviction cycles vs executed: 48 channels on 27 GB **42 → 43**, on 8 GiB **13 → 16**,
-8 channels on 8 GiB **79 → 77**, 60 GB never. Past the first eviction the executed system
+first-eviction cycles vs executed: 48 channels on 27 GB **42 → 43**, on 8 GiB **13 → 16**, on
+40 GiB **66 → 68**, 8 channels on 8 GiB **79 → 77**, 60 GB never; K = 12 vs 48 leaves the per-cycle
+cached fraction identical to 0.3 points (partial run, 46 cycles). Past the first eviction the executed system
 falls off a cliff the analytical model only half-describes: the cached fraction goes from 97 %
 to 2 % within ~13 cycles (LRU evicts every channel's prefix before it returns), every request
 re-prefills 10–23k tokens, up to 21 requests queue, and median TTFT rises from 70 ms to tens of

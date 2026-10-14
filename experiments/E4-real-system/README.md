@@ -143,3 +143,5 @@ once calibrated, the context-length term; until then TTFT rows are reported, not
   executed **43 / 16 / 77**; beyond it the hit rate cliffs to 2 % and TTFT to tens of seconds (queueing, the
   pre-registered gap). Cache-model and Engine gates pass on every run; TTFT gate pending the serving-path floor
   probe (14044505/07). Figures F3/F6, tables `executed_runs_m3.csv`. bat48_kv40g and bat8_k12 still running.
+- **2026-10-14** M3 complete: bat48_kv40g eviction at cycle 68 (predicted 66); bat8_k12 preempted at cycle 46 but
+  identical to K = 48 cycle by cycle (0.3 pt), not rerun. All five first-eviction predictions executed within 1–3 cycles.

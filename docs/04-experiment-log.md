@@ -1406,3 +1406,18 @@ Resubmitted all seven arms with `SCALE=2` (effective K = 24: 83 physical hours i
 wall; proxy scaled ×24, which the self-test holds to 1.6 % on rate; TokenCake's stall estimates
 become 45 min / 24 ≈ 113 s, inside its 60 s–1 h window), `--time 04:30:00`, no `--requeue`.
 The partial directories of the preempted runs are left in place (names carry the job ids).
+
+## 2026-10-14 — claude — M3 completed: bat48_kv40g (14041113) and the partial bat8_k12 (14041118)
+
+| run | channels | KV | requests | hit rate | TTFT p50 | first lost prefix | predicted | waiting max |
+|---|---|---|---|---|---|---|---|---|
+| bat48_kv40g (A100) | 48 | 42.9 GB | 4,671 | 61.2 % | 58 ms | **68** | 66 | 15 |
+| bat8_k12 (L40S, K = 12) | 8 | 27.1 GB | 344 (preempted at cycle 46 of 100; 2 h 49 min of a 7-hour run) | 95.9 % | 50 ms | none | none | 0 |
+
+bat48_kv40g: eviction at cycle 68 vs 66 predicted; cache gates pass (99.3–99.6 % within a block).
+bat8_k12 vs M1b over the 46 common cycles: cached fraction per cycle identical to **0.3 points
+(max), 0.04 mean** — the compression factor does not change the cache story, as pre-registered
+(TTFT p50 is 1.27× M1b's because this run was on an L40S and M1b on an A100, not because of K).
+Not rerun: a 7-hour embers exposure for a check that is already answered. All five
+pre-registered first-eviction cycles are now executed: 42→43, 13→16, 79→77, 66→68, 92→none (24
+of 48 channels stopped before cycle 100). F3/F6 and `executed_runs_m3.csv` regenerated.
