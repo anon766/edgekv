@@ -218,8 +218,27 @@ def replay(records: list[dict], num_blocks: int, bs: int) -> dict:
     return _summarise(rows, num_blocks, bs, cache.evictions)
 
 
+def _content_keys(r: dict, bs: int) -> tuple[list[tuple], list[tuple]] | None:
+    """Block keys from the RECORDED token ids (the runner stores `block_hashes_16`,
+    `prompt_token_ids`, `output_token_ids`), so two sessions that share a system prompt share
+    keys -- as vLLM's content-hashed prefix cache does. `SessionChain` (the session_runner
+    convention, also E2's) cannot express that: smoke 14032055 showed three channels hitting a
+    304-token shared prefix the chain model predicted as misses. Returns (prompt_keys,
+    out_keys) or None when the record has no token ids."""
+    ids = r.get("prompt_token_ids")
+    if not ids:
+        return None
+    from edgekv.traces.hashing import block_hashes
+    n_prompt = int(r["prompt_len"])
+    n_out = int(r.get("output_len_actual") or 0)
+    keys = [("h", h) for h in (r.get("block_hashes_16") or block_hashes(ids, bs))][: n_prompt // bs]
+    computed_ids = list(ids) + list(r.get("output_token_ids") or [])[: max(n_out, 1) - 1]
+    all_keys = [("h", h) for h in block_hashes(computed_ids, bs)]
+    return keys, all_keys[len(keys):]
+
+
 def replay_concurrent(records: list[dict], num_blocks: int, bs: int,
-                      prefill_tok_s: float = float("inf")) -> dict:
+                      prefill_tok_s: float = float("inf"), content_keys: bool = False) -> dict:
     """Several requests in flight. What the sequential replay gets for free -- WHEN a
     request's hit is computed and when its blocks are live -- now has to be
     reconstructed from the runner's client-side timestamps:
@@ -295,11 +314,16 @@ def replay_concurrent(records: list[dict], num_blocks: int, bs: int,
         r = records[i]
         sid = str(r["session_id"])
         if kind == "admit":
-            ch = chains.setdefault(sid, SessionChain(sid, bs))
-            keys, n_prompt = ch.prompt(int(r["prefix_len"]), int(r["input_len"]))
-            assert n_prompt == int(r["prompt_len"]), (n_prompt, r["prompt_len"])
             n_out = int(r.get("output_len_actual") or 0)
-            out_keys = ch.finish(keys, n_prompt, n_out)
+            ck = _content_keys(r, bs) if content_keys else None
+            if ck is not None:
+                keys, out_keys = ck
+                n_prompt = int(r["prompt_len"])
+            else:
+                ch = chains.setdefault(sid, SessionChain(sid, bs))
+                keys, n_prompt = ch.prompt(int(r["prefix_len"]), int(r["input_len"]))
+                assert n_prompt == int(r["prompt_len"]), (n_prompt, r["prompt_len"])
+                out_keys = ch.finish(keys, n_prompt, n_out)
             hit_slots = cache._hit_slots(keys, n_prompt)
             for sl in hit_slots:
                 cache.free.pop(sl, None)
@@ -331,6 +355,7 @@ def replay_concurrent(records: list[dict], num_blocks: int, bs: int,
     res = _summarise([rows[i] for i in range(len(records))], num_blocks, bs, cache.evictions)
     res["preemptions"] = forced
     res["prefill_tok_s"] = prefill_tok_s
+    res["keys"] = "content" if content_keys else "session_chain"
     return res
 
 

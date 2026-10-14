@@ -109,15 +109,18 @@ def counters_vs_metrics(rows: list[dict], metrics: list[dict], bs: int) -> dict:
     return out
 
 
-def cache_model(rows: list[dict], num_blocks: int, bs: int) -> dict:
+def cache_model(rows: list[dict], num_blocks: int, bs: int, content_keys: bool = True) -> dict:
+    """content_keys=True: block keys from the recorded token ids (sessions sharing a system
+    prompt share blocks, as on the server). False: the session_runner / E2 convention of one
+    private chain per session, reported for reference."""
     ok = sorted(_ok_rows(rows), key=lambda r: r["submit_timestamp"])
     ok = [r for r in ok if r.get("server_cached_prompt_tokens") is not None]
     if not ok or not num_blocks:
         return {"available": False}
-    res = replay_concurrent(ok, num_blocks, bs)
+    res = replay_concurrent(ok, num_blocks, bs, content_keys=content_keys)
     n = res["rounds_with_server_usage"]
     frac = res["rounds_within_one_block"] / n if n else None
-    return {"available": True, "rounds": n, "server_prefix_hit_rate": res["server_prefix_hit_rate"],
+    return {"available": True, "keys": res["keys"], "rounds": n, "server_prefix_hit_rate": res["server_prefix_hit_rate"],
             "sim_prefix_hit_rate": res["sim_prefix_hit_rate"], "delta_points": res["delta_points"],
             "rounds_within_one_block_frac": frac, "rounds_exact_match": res["rounds_exact_match"],
             "sim_preemptions": res["preemptions"],
@@ -194,7 +197,14 @@ def ttft_check(rows: list[dict], calib: dict, device: str = "server_gpu") -> dic
         t = r["post_timestamp"]
         conc.append(sum(1 for j, (a, b) in enumerate(iv) if j != i and a <= t < b))
     full = [r["first_token_ms"] / 1000 for r in ok if r["server_cached_prompt_tokens"] >= r["prompt_len"] - 16]
-    floor = min(full) if full else min(r["first_token_ms"] / 1000 for r in ok)
+    # Floor = the fixed part of TTFT (HTTP, scheduling, one decode step). Preferred: measured
+    # full-hit rows (the planned ttft_floor_bench). Otherwise the floor IMPLIED by the run:
+    # min over rows of (measured - predicted prefill of that row's own uncached tokens). The
+    # smoke's first version used the fastest row's whole TTFT, which already contained its
+    # prefill and so double-counted it (median predicted/measured 1.2).
+    implied = min(r["first_token_ms"] / 1000 - recompute_time(int(r["prompt_len"]) - int(r["server_cached_prompt_tokens"]), device, calib)
+                  for r in ok)
+    floor = min(full) if full else max(0.0, implied)
     unc, con = [], defaultdict(list)
     for r, c in zip(ok, conc):
         miss = int(r["prompt_len"]) - int(r["server_cached_prompt_tokens"])
@@ -203,7 +213,8 @@ def ttft_check(rows: list[dict], calib: dict, device: str = "server_gpu") -> dic
         rec = {"pred": pred, "meas": meas, "ratio": meas / pred if pred else None, "miss_tokens": miss}
         (unc if c == 0 else con[c]).append(rec)
     within = sum(1 for x in unc if x["pred"] and abs(x["meas"] - x["pred"]) / x["pred"] <= THRESH["m2c_uncontended_tol"])
-    return {"available": True, "ttft_floor_s": floor, "floor_from": "full-hit rows" if full else "fastest row",
+    return {"available": True, "ttft_floor_s": floor, "floor_from": "full-hit rows" if full else "implied (min of measured - predicted prefill)",
+            "floor_fastest_row_s": min(r["first_token_ms"] / 1000 for r in ok), "floor_implied_s": implied,
             "prefill_device": device,
             "uncontended_rows": len(unc), "uncontended_within_10pct_frac": within / len(unc) if unc else None,
             "uncontended_median_ratio": statistics.median(x["ratio"] for x in unc) if unc else None,
@@ -242,7 +253,8 @@ def main() -> None:
            "thresholds": THRESH}
     out["m0_recorder"] = recorder_integrity(rows, bs)
     out["m1_counters"] = counters_vs_metrics(rows, metrics, bs)
-    out["m2a_cache_model"] = cache_model(rows, int(kv_tokens // bs) if kv_tokens else 0, bs)
+    out["m2a_cache_model"] = cache_model(rows, int(kv_tokens // bs) if kv_tokens else 0, bs, content_keys=True)
+    out["m2a_cache_model_session_chain"] = cache_model(rows, int(kv_tokens // bs) if kv_tokens else 0, bs, content_keys=False)
     eng = engine_server_only(rows, kv_bytes or 0, bs, calib, kvb) if kv_bytes else {"available": False}
     pairs = eng.pop("pairs", None)
     out["m2b_engine"] = eng

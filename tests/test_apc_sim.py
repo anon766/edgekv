@@ -55,3 +55,22 @@ def test_partial_block_is_reused_before_hashed_blocks():
     c.run_request(keys, n, out, 0)
     partial_slot = next(iter(c.free))               # front of the queue
     assert c.slot_key[partial_slot] is None
+
+
+def test_content_keys_share_a_common_system_prompt_across_sessions():
+    """Two sessions whose prompts start with the same 320 tokens: the server's content-hashed
+    cache serves the second's shared prefix; the per-session chain convention cannot."""
+    from edgekv.calib.apc_sim import replay_concurrent
+    shared = list(range(1000, 1320))
+    def row(sid, i, ids, out, t):
+        return {"session_id": sid, "round_idx": i, "prompt_len": len(ids), "prefix_len": 0, "input_len": len(ids),
+                "output_len_actual": len(out), "submit_timestamp": t, "post_timestamp": t,
+                "first_token_timestamp": t + 0.1, "complete_timestamp": t + 0.5, "first_token_ms": 100.0,
+                "server_cached_prompt_tokens": 0 if sid == "a" else 320,
+                "prompt_token_ids": ids, "output_token_ids": out}
+    rows = [row("a", 0, shared + list(range(1, 100)), [7, 8, 9], 0.0),
+            row("b", 0, shared + list(range(200, 300)), [7, 8, 9], 1.0)]
+    content = replay_concurrent(rows, 4096, 16, content_keys=True)
+    chain = replay_concurrent(rows, 4096, 16, content_keys=False)
+    assert content["per_round"][1]["sim_cached"] == 320 and content["rounds_exact_match"] == 2
+    assert chain["per_round"][1]["sim_cached"] == 0 and chain["keys"] == "session_chain"
