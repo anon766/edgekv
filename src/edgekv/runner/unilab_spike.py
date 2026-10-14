@@ -24,24 +24,8 @@ from edgekv.runner.clock import CampaignClock
 from edgekv.runner.protocol.executor import UniLabOSHostAdapter
 
 
-class HostAdapter(UniLabOSHostAdapter):
-    """The host wraps every answer as {code, message, data: {jobId, status, result}}
-    (unilabos/app/model.py JobAddResp / JobStatusResp). The base adapter reads the job id
-    and status at the top level; this unwraps `data` and keeps code/message for the record.
-    (To be folded into the base adapter once no queued job imports runner/.)"""
+HostAdapter = UniLabOSHostAdapter   # the envelope unwrapping and readiness wait now live in the base adapter
 
-    @staticmethod
-    def _unwrap(resp: dict) -> dict:
-        data = resp.get("data") if isinstance(resp, dict) else None
-        if isinstance(data, dict):
-            return {**data, "_code": resp.get("code"), "_message": resp.get("message")}
-        return resp
-
-    def _post(self, path, body):
-        return self._unwrap(super()._post(path, body))
-
-    def _get(self, path):
-        return self._unwrap(super()._get(path))
 
 # Plain-argument actions of unilabos/devices/virtual/workbench.py (no Resource goals), in a
 # workflow order: materials -> arm moves one to a heating station -> heat -> move to output.

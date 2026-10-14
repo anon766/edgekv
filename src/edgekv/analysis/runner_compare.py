@@ -229,16 +229,21 @@ def main() -> None:
     ap.add_argument("--block-size", type=int, default=16)
     ap.add_argument("--allow-calibration-drift", action="store_true")
     ap.add_argument("--out", default=None)
+    ap.add_argument("--calibration", default="pace_gpu",
+                    help="calibration file (stem under calibration/) whose prefill fit matches the GPU of the run: "
+                         "pace_gpu = L40S (E1), pace_gpu_a100 = A100 80GB PCIe (job 14035926)")
     a = ap.parse_args()
     run = pathlib.Path(a.run)
     m = RunManifest.load(run)
     rows = read_rows(run)
     bs = a.block_size
     metrics = [json.loads(l) for l in (run / "metrics.jsonl").open() if l.strip()] if (run / "metrics.jsonl").exists() else []
-    runj = json.loads((run / "run.json").read_text()) if (run / "run.json").exists() else {}
+    runj = {}
+    if (run / "run.json").exists() and (run / "run.json").stat().st_size > 2:
+        runj = json.loads((run / "run.json").read_text())
     kv_bytes = runj.get("kv_cache_memory_bytes") or m.kv_cache_memory_bytes
     kv_tokens = runj.get("kv_cache_size_tokens") or m.kv_cache_size_tokens
-    calib, _ = load_calibration("pace_gpu")
+    calib, _ = load_calibration(a.calibration)
     kvb = int(calib["models"]["qwen2.5-7b"]["kv_bytes_per_token"])
     if not kv_tokens and kv_bytes:
         kv_tokens = int(kv_bytes // kvb)
@@ -249,6 +254,7 @@ def main() -> None:
                          f"(refusing: validation must not use constants fitted after the measurement; "
                          f"pass --allow-calibration-drift to report anyway)")
     out = {"run": str(run), "manifest_status": m.status, "git_sha": m.git_sha, "calibration_drift": drift,
+           "prefill_calibration": a.calibration, "gpu": runj.get("gpu") or m.gpu,
            "kv_cache_memory_bytes": kv_bytes, "kv_cache_size_tokens": kv_tokens, "block_size": bs,
            "thresholds": THRESH}
     out["m0_recorder"] = recorder_integrity(rows, bs)

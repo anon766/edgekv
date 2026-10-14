@@ -37,7 +37,9 @@ def load(run: pathlib.Path):
     rows = [r for r in read_rows(run) if r.get("status") == "ok" and not r.get("warmup")]
     rows.sort(key=lambda r: r["submit_timestamp"])
     m = RunManifest.load(run)
-    runj = json.loads((run / "run.json").read_text()) if (run / "run.json").exists() else {}
+    runj = {}
+    if (run / "run.json").exists() and (run / "run.json").stat().st_size > 2:
+        runj = json.loads((run / "run.json").read_text())
     return rows, m, runj
 
 

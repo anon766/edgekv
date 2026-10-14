@@ -66,15 +66,45 @@ class UniLabOSHostAdapter(Executor):
         self.poll_s = poll_s
         self.timeout_s = timeout_s
 
+    @staticmethod
+    def _unwrap(resp: Any) -> dict[str, Any]:
+        """The host answers {code, message, data: {jobId, status, result}} (unilabos/app/model.py);
+        keep the job fields at the top level and the envelope as _code/_message."""
+        data = resp.get("data") if isinstance(resp, dict) else None
+        if isinstance(data, dict):
+            return {**data, "_code": resp.get("code"), "_message": resp.get("message")}
+        return resp if isinstance(resp, dict) else {"_raw": resp}
+
     def _post(self, path: str, body: dict[str, Any]) -> dict[str, Any]:
         req = urllib.request.Request(f"{self.base}{path}", data=json.dumps(body).encode(),
                                      headers={"Content-Type": "application/json"}, method="POST")
         with urllib.request.urlopen(req, timeout=30) as r:
-            return json.loads(r.read().decode())
+            return self._unwrap(json.loads(r.read().decode()))
 
     def _get(self, path: str) -> dict[str, Any]:
         with urllib.request.urlopen(f"{self.base}{path}", timeout=30) as r:
-            return json.loads(r.read().decode())
+            return self._unwrap(json.loads(r.read().decode()))
+
+    def wait_ready(self, device_id: str, timeout_s: float = 900.0, poll_s: float = 2.0) -> dict[str, Any]:
+        """Block until the host lists `device_id`'s actions. The REST server answers before the
+        host node has initialised its devices; a job posted in that window is accepted with a
+        jobId whose status stays 0 forever (spike 14032843)."""
+        t0 = time.time()
+        last: Any = None
+        while time.time() - t0 < timeout_s:
+            try:
+                resp = self._get(f"/api/v1/devices/{device_id}/actions")
+                data = resp.get("data", resp)
+                names = ([a.get("name") if isinstance(a, dict) else a for a in data] if isinstance(data, list)
+                         else list(data) if isinstance(data, dict) else [])
+                names = [n for n in names if n and not str(n).startswith("_")]
+                if names:
+                    return {"ready": True, "after_s": time.time() - t0, "actions": names}
+                last = f"no actions yet: {str(resp)[:120]}"
+            except (urllib.error.URLError, OSError, ValueError) as e:
+                last = repr(e)
+            time.sleep(poll_s)
+        return {"ready": False, "after_s": time.time() - t0, "error": last}
 
     async def run(self, device_id: str, action: str, goal: dict[str, Any], clock: CampaignClock) -> ActionResult:
         spec = self.registry.get(action)
