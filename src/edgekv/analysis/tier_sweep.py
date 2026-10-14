@@ -45,6 +45,7 @@ import yaml
 from ..sim.cost import load_calibration, load_stack
 from ..sim.engine import Engine
 from ..sim.policies.belady import BeladyLeaf, next_use_index
+from ..sim.policies.cachescout_proxy import SurvivalDemotePrefetch, SurvivalDrop, SurvivalLocalPrefetch
 from ..sim.policies.edge_aware import (LRULeafCostAware, LRULeafDemoteLocal, StallOffload,
                                         StallOffloadAmortized)
 from ..sim.policies.lru_leaf import LRULeafDemote, LRULeafDrop
@@ -97,6 +98,11 @@ POLICIES = {
     "stall_offload_300": lambda ev: StallOffload(300.0),
     "stall_offload_amort": lambda ev: StallOffloadAmortized(2.0, prefetch=True),
     "stall_offload_amort_nopf": lambda ev: StallOffloadAmortized(2.0, prefetch=False),
+    # 2026-10-14: CacheScout mechanism proxies (sim/policies/cachescout_proxy.py). Learned, not oracle.
+    "survival_drop": lambda ev: SurvivalDrop(),
+    "survival_local_pf": lambda ev: SurvivalLocalPrefetch(),
+    "survival_local_nopf": lambda ev: SurvivalLocalPrefetch(prefetch=False),
+    "survival_demote_pf": lambda ev: SurvivalDemotePrefetch(),
 }
 # Policies that need the true stall duration (oracle ablation). Recorded per row.
 ORACLE_POLICIES = {"stall_offload_60", "stall_offload_300", "stall_offload_amort",
@@ -344,7 +350,8 @@ def main() -> None:
     # Expensive cells first so the tail of the run is short ones, not one straggler.
     cost_rank = {"lru_drop": 0, "belady": 0, "stall_offload_60": 1, "stall_offload_300": 1,
                  "stall_offload_amort": 1, "stall_offload_amort_nopf": 1,
-                 "lru_demote_local": 2, "lru_cost_aware": 2, "lru_demote": 3}
+                 "lru_demote_local": 2, "lru_cost_aware": 2, "lru_demote": 3,
+                 "survival_drop": 1, "survival_local_pf": 2, "survival_local_nopf": 2, "survival_demote_pf": 3}
     grid.sort(key=lambda c: (-c["sessions"], -cost_rank.get(c["policy"], 1)))
 
     sha = git_sha()
