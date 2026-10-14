@@ -93,3 +93,37 @@ artifacts:
     verified_on: "2026-09-14"
     license: "UNLICENSED — see the warning in docs/03-workloads.md. Do not publish
               results derived from this until the authors add a license."
+
+  # --- E4 runner: MATR battery cycling batches (Severson 2019 / Attia 2020), fetched 2026-10-13 ---
+  - name: matr_batch_20170512
+    path: /storage/scratch1/7/avandevoorde3/edgekv_data/battery/raw/MATR_batch_20170512.mat   # scratch, NOT in the repo, never redistributed
+    url: https://data.matr.io/1/api/v1/file/5c86c0b5fa2ede00015ddf66/download
+    sha256: 9d928ab978f0e3c70b31cb833a749fedd35094d01af76475d69b40aa3497f5ba
+    bytes: 3025320241
+    license: "UNSTATED on data.matr.io (no licence field in the file API); Severson 2019 / Attia 2020 'publicly available'; academic coursework use only -- see docs/04-experiment-log.md 2026-10-13"
+    verified_on: "2026-10-13"
+    note: "Severson 2019 batch; MATLAB v7.3; ingested to per-cell npz by edgekv.runner.datasets.battery"
+  - name: matr_batch_20170630
+    path: /storage/scratch1/7/avandevoorde3/edgekv_data/battery/raw/MATR_batch_20170630.mat   # scratch, NOT in the repo, never redistributed
+    url: https://data.matr.io/1/api/v1/file/5c86bf13fa2ede00015ddd82/download
+    sha256: 63ab200d09ecb237fee5ef3a5c5db76e3212e3206a0bd92f769e1427fed338b8
+    bytes: 2007331155
+    license: "UNSTATED on data.matr.io (no licence field in the file API); Severson 2019 / Attia 2020 'publicly available'; academic coursework use only -- see docs/04-experiment-log.md 2026-10-13"
+    verified_on: "2026-10-13"
+    note: "Severson 2019 batch; MATLAB v7.3; ingested to per-cell npz by edgekv.runner.datasets.battery"
+  - name: matr_batch_20180412
+    path: /storage/scratch1/7/avandevoorde3/edgekv_data/battery/raw/MATR_batch_20180412.mat   # scratch, NOT in the repo, never redistributed
+    url: https://data.matr.io/1/api/v1/file/5c86bd64fa2ede00015ddbb2/download
+    sha256: 62c30e413b63e6144720e016deed3661fac8468641794a5807b123fe84717998
+    bytes: 3236690412
+    license: "UNSTATED on data.matr.io (no licence field in the file API); Severson 2019 / Attia 2020 'publicly available'; academic coursework use only -- see docs/04-experiment-log.md 2026-10-13"
+    verified_on: "2026-10-13"
+    note: "Severson 2019 batch; MATLAB v7.3; ingested to per-cell npz by edgekv.runner.datasets.battery"
+  - name: matr_batch_20190124
+    path: /storage/scratch1/7/avandevoorde3/edgekv_data/battery/raw/MATR_batch_20190124.mat   # scratch, NOT in the repo, never redistributed
+    url: https://data.matr.io/1/api/v1/file/5dcef152110002c7215b2c90/download
+    sha256: 9604dfd58926a99d8aece76e1c407defb7359190edcc21e4d4dd217a726882af
+    bytes: 2601295745
+    license: "UNSTATED on data.matr.io (no licence field in the file API); Severson 2019 / Attia 2020 'publicly available'; academic coursework use only -- see docs/04-experiment-log.md 2026-10-13"
+    verified_on: "2026-10-13"
+    note: "Attia 2020 closed-loop batch (45 cells); MATLAB v7.3; ingested to per-cell npz by edgekv.runner.datasets.battery"

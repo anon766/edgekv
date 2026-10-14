@@ -957,3 +957,32 @@ policies in legacy mode are not a supported combination, and `lru_drop` under le
 is covered by the pinned reproduction test at 40 sessions. Found while rewriting
 `experiments/E2-tier-sweep/README.md`; the 2026-10-11 progress log lists the job ID
 without its outcome.
+
+## 2026-10-13 — claude (autonomous, dax approved plan) — E4 runner: dataset decision and groundwork
+
+```
+config:       docs/17-runner-plan.md (approved plan), experiments/E4-real-system/README.md (pre-registration)
+git_sha:      3b8bff1 (branch runner-battery-clo, off e2-analysis-cost-model)
+data:         MATR batches 2017-05-12 / 2017-06-30 / 2018-04-12 / 2019-01-24 (Severson 2019, Attia 2020),
+              downloaded from https://data.matr.io/1/api/v1/file/<id>/download (3.0 / 2.0 / 3.2 / 2.6 GB),
+              sha256 in /storage/scratch1/7/avandevoorde3/edgekv_data/battery/npz/index.json and data/manifest.yaml
+ran on:       login node (download, ingest), Slurm CPU job (last batch + stats)
+```
+
+**Decision (recorded, to be confirmed by dax):** the MATR data carry **no licence statement
+reachable by machine** — the file API returns no licence field and the project pages are a
+JavaScript app whose metadata routes fall back to the SPA. Both papers say only "available at
+https://data.matr.io/1". Used for academic coursework analysis; raw files stay in scratch and
+are never redistributed; the index records this verbatim and the loader refuses an index
+without a licence string. The plan's fallback (CC-BY Zenodo sets) was **not** taken because it
+removes the 224-protocol campaign structure the experiment is about; if dax prefers the
+fallback, `--index` points at a different ingest and nothing else changes.
+
+**Result:** 139 cells ingested (45 / 46 / 48; the 2018-04-12 batch failed on a NaN cycle life,
+fixed, re-ingesting as a Slurm job). 2019-01-24 cell 0: 983 cycles, within-cycle `t` in
+minutes (cycle 5: 44.5 min, 747 samples), Qdlin 1,000 points; `barcode`/`channel_id` are
+MATLAB empties in that batch; `dQdV` is named `discharge_dQdV` there. Per-cycle raw stream ≈
+samples × 6 fields × 8 B (tens of KB). End-to-end runner test passes against a fake vLLM.
+
+**Operational:** two processes were killed on the login node (exit 137) during the ingest;
+anything longer than a few seconds now runs under Slurm.

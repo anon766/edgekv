@@ -1,25 +1,53 @@
-# E4 — Real-system spot checks
+# E4 — Executed autonomous-lab workload (battery closed-loop campaign on real vLLM)
 
-**Owner: P2. Week 4 (one sanity check), then properly in Phase II.**
-Jetson as edge, 3090/5090 or Azure GPU VM as server, real WAN or `tc netem`.
+**Written 2026-10-13, before the first campaign job was submitted.** This file fixes the
+design and the acceptance thresholds of the first executed runs so that nothing in the
+comparison with the analytical model is tuned after the measurement. Plan:
+`docs/17-runner-plan.md` (copy of the approved plan). Code: `src/edgekv/runner/`.
 
 ## Question
 
-Does the simulator's *ordering* of policies hold on real hardware?
+Does an embodied-lab agent workload, executed with a real model on a real GPU against
+instruments emulated from recorded data with recorded timing, behave the way the analytical
+model (E2/E2b) predicts on matched configurations — and where it does not, which omitted
+effect explains the difference?
 
-**Not a sweep.** Take the two or three E2 predictions with the largest effect size
-and test those points only. Absolute numbers will differ from simulation — say so
-explicitly in the writeup rather than hiding it. Ordering is the claim.
+## The workload (one sentence per component, with its label)
 
-## Harness
+- **Campaign** (literature-derived design): Attia et al. 2020 closed-loop fast-charging
+  optimisation — N cycler channels, 100 cycles per cell (≈ 50–60 min per cycle), early
+  prediction from cycles 10/100, Bayesian-optimisation-assisted protocol choice per round.
+- **Instruments** (simulation/replay): channels replay recorded cells from the Severson 2019 /
+  Attia 2020 MATR batches; per-cycle durations and measurements are recorded, cycles are
+  assumed back-to-back; a shared acquisition host holds each cycle for 20 s (assumption).
+- **Analysis** (executed software): per-cycle features (capacity, IR, temperature, ΔQ(V)
+  features vs cycle 10, anomaly rules) → a JSON observation; early prediction (Severson
+  variance model fitted on batches 2017-05-12 and 2017-06-30; replay uses 2019-01-24 and
+  2018-04-12 so the predictor never sees the replayed cells).
+- **Agents** (executed software, real model): one channel agent per channel (continue / stop /
+  flag, structured output), one campaign agent (round planning, checkpoints); transcripts
+  carried forward; Qwen2.5-7B-Instruct fp16 on vLLM 0.29 with prefix caching.
+- **Time** (explicit assumption): one global compression factor K; LLM calls run at real
+  speed; both clocks recorded; the guard K·p95(latency) < 5 % median gap is checked.
 
-`third_party/TraceLab/replay/` (`session_runner`) drives vLLM; LMCache provides the
-tiered backend and the hook where a policy shim goes. Our retiming maps directly
-onto it: scaling `tool_wait_after_ms` in the input CSV is `retime.py` applied to a
-live stack, which is what makes a real-hardware test of the autolab timescale
-possible at all.
+## Pre-registered acceptance thresholds (M0 → M2)
 
-## Week-4 scope
+| Gate | Threshold | Why |
+|---|---|---|
+| M0 recorder integrity | every row has prompt token ids, `server_cached_prompt_tokens`, `first_token_ms`; `/tokenize(messages)` ids equal the recorded prompt ids on all rows; structured outputs parse ≥ 99 % | the recording is a measurement of the engine, not of our bookkeeping |
+| M0 prefix property | per session, `prefix_len(i+1) ≥ prompt_len(i) − 16` on ≥ 95 % of consecutive pairs | the agent's context accumulates and the chat template keeps the prefix byte-stable |
+| M1 completeness | 8 channels × 100 cycles: ≥ 800 channel requests, ≥ 1 checkpoint request, zero `error` rows, wall ≤ 2.5 h at K = 48 | one complete traced experiment |
+| M1 counters | recorder sums of prompt tokens and cached tokens within 1 % of the `/metrics` prefix-cache queries/hits deltas (in 16-token blocks) | the recorder and the engine agree |
+| M2 cache model | `calib.apc_sim.replay_concurrent` reproduces the server's cached tokens within one 16-token block on ≥ 95 % of rounds (E1 standard) | the simulator's vLLM model holds on this workload |
+| M2 engine hit rate | `Engine` (`server_only`, 16-token blocks, global namespace, capacity = `--kv-cache-memory-bytes`) within 1 pt of the server's hit rate; per-request hit blocks within one block on ≥ 95 % | trace-conditioned prediction of what was cached |
+| M2 uncontended TTFT | for requests with `num_requests_running ≤ 1` at submit: predicted TTFT (prefill fit for the GPU used + measured TTFT floor) within ±10 % of measured on ≥ 80 % of such rows | the cost model's prefill term |
+| M2 contended TTFT | reported as the ratio measured/predicted per concurrency level; **no threshold** — the Engine has no GPU queueing, so under-prediction here is the expected, pre-registered discrepancy | honesty about the model's scope |
 
-One point, two policies, one link profile. Enough to catch a simulator that is
-qualitatively wrong before Phase II is designed on top of it.
+Thresholds that fail are reported as failures with their numbers; the comparison script
+refuses to run if any calibration file changed after the recording (manifest SHA check).
+
+## What this experiment cannot show
+
+Anything about TokenCake / CacheScout / CacheWise / Continuum by name until the fork runs
+(M5) and the approximations (behind the control gate) exist; link effects until M4; real
+edge hardware until M7; the GPSS condition until it is run.
