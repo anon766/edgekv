@@ -256,7 +256,9 @@ def main() -> None:
     ap.add_argument("--run-dir", required=True)
     ap.add_argument("--base-url", default="http://127.0.0.1:8000")
     ap.add_argument("--model", default="qwen")
-    ap.add_argument("--engine", default="vllm")
+    ap.add_argument("--engine", default="vllm",
+                    help="vllm | tokencake | tokencake_lru | continuum | continuum_lru (only 'tokencake' sends the lifecycle/stall protocol; the _lru "
+                         "variants are the forks with their mechanism off, and get plain requests)")
     ap.add_argument("--scale", type=float, default=1.0, help="multiply the recorded inter-arrival times")
     ap.add_argument("--max-tokens-from", default="recorded", help="recorded | fixed:<n>")
     ap.add_argument("--max-inflight", type=int, default=None)

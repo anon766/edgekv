@@ -106,7 +106,7 @@ kv_tokens=$(grep -oE "GPU KV cache size: [0-9,]+ tokens" "$DIR/server.log" | hea
 if [ "$KV" = auto ]; then KV=$(( ${kv_tokens:-0} * 57344 )); echo "== profiled KV budget: $kv_tokens tokens = $KV bytes"; fi
 WALL_BUDGET=$(( WALL_BUDGET - ( $(date +%s) - t0 ) ))
 
-"$PY" -m edgekv.runner.replay --trace "$TRACE" --run-dir "$DIR" --base-url "http://127.0.0.1:$PORT" --model qwen --engine "$FORK" \
+"$PY" -m edgekv.runner.replay --trace "$TRACE" --run-dir "$DIR" --base-url "http://127.0.0.1:$PORT" --model qwen --engine "$ENGINE" \
     --scale "$SCALE" --max-tokens-from "$MAXTOK" --kv-cache-memory-bytes "$KV" --max-num-seqs "$MAXSEQS" \
     --wall-budget-s "$WALL_BUDGET" > "$DIR/replay.log" 2>&1
 rc=$?
