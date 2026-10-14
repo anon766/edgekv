@@ -22,7 +22,8 @@ DESIGN CHOICES THAT MATTER:
   * Session count is swept alongside capacity, because F-2 showed the miss-ratio knee
     moves with concurrency: "contended" is a ratio, not a capacity.
   * `blocked` is reported per cell. At edge capacities a chain may not fit at all
-    (AgentX median 1,387 blocks vs a Jetson Orin's ~1,090), and if `blocked` dominates
+    (AgentX median 1,387 blocks over the whole trace = 88,768 tokens / 64; finding-01's
+    40-session sample has p50 1,552; a Jetson Orin holds ~1,090), and if `blocked` dominates
     then capacity explains the result rather than policy choice -- which is
     falsification criterion F4, not support for P1.
 
