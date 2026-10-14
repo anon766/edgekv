@@ -1275,3 +1275,22 @@ only chunk/owd (5 Mb/s at 4 KiB, 5 ms) — fixed before any run.
 
 **M5 forks** (outside the repo, `/storage/project/r-ag117-0/avandevoorde3/forks`): TokenCake @ `1901ebf31`
 (2026-09-28; now a current-vLLM fork pinned to torch 2.11, not the v0.22 the paper used; API: `vllm_xargs.tokencake.lifecycle_id`, `POST /v1/tokencake/events` stall_started/finished, `--kv-offloading-size` + `--additional-config '{"tokencake":{}}'`), vllm-continuum @ `316a587` (2026-03-19; `--scheduling-policy continuum`). Envs are being built with `VLLM_USE_PRECOMPILED=1 uv pip install -e .` (first attempt failed on an unsupported uv flag, relaunched). `replay.py --engine tokencake` posts the lifecycle and stall events with the recorded tool durations ÷ K_eff.
+
+## 2026-10-14 — claude — M5 fork envs built; TokenCake smoke PASSES; Continuum env rebuilt on its real base
+
+- **TokenCake** (`uv_envs/tokencake`, precompiled wheel for its base, vllm 0.1.dev16962+g1901ebf31 on torch
+  2.11.0+cu130): first smoke died — the fork derives `max_model_len` from config.json before
+  `--hf-overrides` (`VLLM_ALLOW_LONG_MAX_MODEL_LEN=1` fixes it, YaRN kept). Second smoke
+  (14041710, smoke5 trace, 49 requests): server up in 215 s with `TokenCakeConnector`, all 44
+  stall_started / stall_finished events accepted (HTTP 200), 0 errors, cached tokens within two
+  blocks of the recording on 47/47 rows (mean −9.5 tokens: the fork's outputs differ slightly, so
+  a session's next prompt misses the tail of the previous output). The `_lru` arm (14041711) ran
+  with offload disabled and returned 503 to the events the replay still posted — now the `_lru`
+  arms get plain requests. TokenCake runs on the M1b trace at the M4 budget (4 GiB, K_eff 12,
+  16 GiB CPU preservation): tokencake / tokencake_lru submitted.
+- **Continuum**: the first build pulled the latest nightly wheel for a fork with no upstream
+  history (9 commits total) and crashed with `std::bad_alloc` at start-up (ABI mismatch).
+  Diffing against release tags: 220 files vs **v0.10.2** (experiments and mini-swe-agent) vs
+  1,368+ against 0.11.x — rebuilt with `VLLM_PRECOMPILED_WHEEL_LOCATION` = the PyPI 0.10.2
+  wheel (torch 2.8.0+cu128). The 0.10.2 base has `--kv-cache-memory-bytes`, `return_token_ids`,
+  `ignore_eos` and prompt-token details, so the same replay client applies.
