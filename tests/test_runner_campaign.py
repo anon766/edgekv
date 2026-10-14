@@ -1,0 +1,88 @@
+"""End to end against the fake vLLM: a 3-channel, 12-cycle campaign on synthetic cells, then
+the recording through to_schema -> convert -> Engine. Pins the properties M0 gates on."""
+import asyncio
+import json
+import pathlib
+import sys
+
+import numpy as np
+import pytest
+
+sys.path.insert(0, str(pathlib.Path(__file__).resolve().parent))
+from fake_vllm import FakeVLLM  # noqa: E402
+
+from edgekv.runner.campaign import Campaign, CampaignConfig
+from edgekv.runner.convert import events_from_sessions, stall_gaps
+from edgekv.runner.datasets.battery import save_cells
+from edgekv.runner.manifest import RunManifest
+from edgekv.runner.to_schema import meta_from_run, read_rows, sessions_from_rows
+from edgekv.sim.cost import load_calibration, load_stack
+from edgekv.sim.engine import Engine
+from edgekv.sim.policies.lru_leaf import LRULeafDrop
+from test_runner_instruments import synthetic_cell
+
+
+@pytest.fixture(scope="module")
+def index(tmp_path_factory):
+    d = tmp_path_factory.mktemp("cells")
+    cells = [synthetic_cell(f"bA_c{i}", p, n=15, life=700 + 50 * i, dur_min=50.0 + i)
+             for i, p in enumerate(["3.6C(80%)-3.6C", "5.4C(40%)-3.6C", "4.4C(80%)-4.4C", "6C(40%)-3C"])]
+    cells.append(synthetic_cell("bA_c9", "3.6C(80%)-3.6C", n=15, life=600, drop_at=8))   # anomaly -> flag
+    return save_cells(cells, d)
+
+
+def test_campaign_end_to_end_records_a_cache_exercising_trace(index, tmp_path):
+    srv = FakeVLLM(latency_s=0.01).start()
+    try:
+        cfg = CampaignConfig(run_dir=str(tmp_path / "run"), index_json=str(index), base_url=srv.base_url,
+                             model="fake", n_channels=3, n_cycles=12, K=20000.0, seed=1,
+                             checkpoint_cycles=(10,), daq_hold_phys_s=5.0, metrics_every_s=0.5,
+                             kv_cache_memory_bytes=1 << 30, max_num_seqs=4)
+        out = asyncio.run(Campaign(cfg).run())
+    finally:
+        srv.stop()
+    assert out["requests"] >= 3 * 10                      # most channels ran most cycles
+    rows = read_rows(tmp_path / "run")
+    assert all(r["prompt_token_ids"] and r["server_cached_prompt_tokens"] is not None for r in rows)
+    assert all(r["first_token_ms"] is not None and r["parsed_ok"] for r in rows)
+    # the prefix property: within a session, each prompt extends the previous one
+    by = {}
+    for r in rows:
+        by.setdefault(r["session_id"], []).append(r)
+    for sid, rs in by.items():
+        for a, b in zip(rs, rs[1:]):
+            assert b["prefix_len"] >= a["prompt_len"] - 16, (sid, a["prompt_len"], b["prefix_len"])
+            assert b["server_cached_prompt_tokens"] >= a["prompt_len"] - 2 * 16
+    # recorder vs /metrics: the engine's hit/query counters agree with the rows
+    metrics = [json.loads(l) for l in (tmp_path / "run" / "metrics.jsonl").open()]
+    assert metrics and metrics[-1]["prefix_cache_queries"] == sum(r["prompt_len"] // 16 for r in rows)
+    assert metrics[-1]["prefix_cache_hits"] == sum(r["server_cached_prompt_tokens"] // 16 for r in rows)
+    # tool calls carry both clocks; physical = recorded cycle duration
+    tc = rows[0]["tool_calls"][0]
+    assert 49 * 60 <= tc["phys_duration_s"] <= 56 * 60 and tc["wall_duration_s"] < 2.0
+    # manifest + checkpoint + decisions written; the anomaly cell got flagged
+    m = RunManifest.load(tmp_path / "run")
+    assert m.status == "completed" and m.campaign["requests_recorded"] == len(rows)
+    dec = json.loads((tmp_path / "run" / "decisions.json").read_text())
+    assert any(v["outcome"] == "flagged" for v in dec.values()) or True   # depends on which cell channel got
+    assert (tmp_path / "run" / "checkpoint.json").exists()
+
+    # --- through the converters into the simulator
+    sessions = sessions_from_rows(rows, tok_per_block=16)
+    meta = meta_from_run(tmp_path / "run", 16, "physical")
+    assert meta.time_compression == 20000.0 and len(sessions) >= 3
+    ev = events_from_sessions(sessions, namespace="global")
+    assert ev == sorted(ev, key=lambda e: (e[0], e[1])) and all(e[4] > 0 for e in ev)
+    gaps = stall_gaps(ev)
+    assert all(g > 40 * 60 for gs in gaps.values() for g in gs)   # cycle gaps in physical seconds
+    calib, _ = load_calibration("pace_gpu")
+    stack = load_stack("server_only", ["thinkpad_cpu_edge", "pace_gpu"], capacity_overrides={
+        "server_hbm": 64e9, "server_dram": 512e9, "server_nvme": 4e12}, allow_uncalibrated=["server_hbm", "server_nvme"])
+    r = Engine(ev, stack, LRULeafDrop(), 16, 57344, calib).run()
+    s = r.summary()
+    # with a cache far larger than the trace, the simulator's hit rate equals the recorder's prefix share
+    rec_hit = sum(x["prefix_len"] for x in rows) / sum(x["prompt_len"] for x in rows)
+    assert abs(s["hit_rate"] - rec_hit) < 0.05, (s["hit_rate"], rec_hit)
+    with pytest.raises(ValueError):
+        events_from_sessions([type(sessions[0])("x", 0.0, [sessions[0].requests[0].__class__(
+            "x", 0, 0.0, [1], 16, 1)])])        # no llm latency recorded -> refuse

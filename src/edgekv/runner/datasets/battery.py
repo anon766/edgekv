@@ -118,7 +118,8 @@ def ingest_mat(mat_path: str | pathlib.Path, out_dir: str | pathlib.Path,
         n = b["summary"].shape[0]
         for i in range(n if max_cells is None else min(n, max_cells)):
             cell_id = f"{batch_name}_c{i}"
-            cl = int(np.asarray(f[b["cycle_life"][i, 0]][()]).ravel()[0])
+            _cl = float(np.asarray(f[b["cycle_life"][i, 0]][()]).ravel()[0])
+            cl = int(_cl) if np.isfinite(_cl) else -1          # -1 = not reached / excluded (2018 batch has NaNs)
             policy = _str(f, b["policy_readable"][i, 0])
             barcode = _str(f, b["barcode"][i, 0])
             channel = _int_or_none(f, b["channel_id"][i, 0]) if "channel_id" in b else None
@@ -154,6 +155,37 @@ def ingest_mat(mat_path: str | pathlib.Path, out_dir: str | pathlib.Path,
             written.append(cell_id)
     index_p.write_text(json.dumps(index, indent=1))
     return written
+
+
+def save_cells(cells: list[CellRecord], out_dir: str | pathlib.Path, source: str = "synthetic",
+               licence: str = "synthetic test data") -> pathlib.Path:
+    """Write CellRecords in the ingest's npz/index format (tests and fixtures)."""
+    out_dir = pathlib.Path(out_dir)
+    out_dir.mkdir(parents=True, exist_ok=True)
+    index = {"sources": {source: {"path": source, "sha256": "", "source_url": "", "licence": licence, "bytes": 0}},
+             "cells": {}}
+    for c in cells:
+        L = c.cycles[0].qdlin.size if c.cycles else 0
+        np.savez_compressed(
+            out_dir / f"{c.cell_id}.npz", cycle_life=c.cycle_life, protocol=c.protocol, barcode=c.barcode,
+            channel=-1 if c.channel is None else c.channel, batch=c.batch, n_cycles=len(c.cycles),
+            summary_cycle=np.array([x.cycle for x in c.cycles], float),
+            summary_QDischarge=np.array([x.qd for x in c.cycles], float),
+            summary_QCharge=np.array([x.qc for x in c.cycles], float),
+            summary_IR=np.array([x.ir for x in c.cycles], float),
+            summary_Tmax=np.array([x.t_max for x in c.cycles], float),
+            summary_Tavg=np.array([x.t_avg for x in c.cycles], float),
+            summary_Tmin=np.array([x.t_min for x in c.cycles], float),
+            summary_chargetime=np.array([x.charge_time_min for x in c.cycles], float),
+            duration_min=np.array([x.duration_min for x in c.cycles], float),
+            n_samples=np.array([x.n_samples for x in c.cycles], np.int64),
+            qdlin=np.stack([x.qdlin[:L] for x in c.cycles]) if L else np.zeros((0, 0), np.float32),
+            tdlin=np.stack([x.tdlin[:L] for x in c.cycles]) if L else np.zeros((0, 0), np.float32),
+            dqdv=np.stack([x.dqdv[:L] for x in c.cycles]) if L else np.zeros((0, 0), np.float32))
+        index["cells"][c.cell_id] = {"npz": f"{c.cell_id}.npz", "batch": c.batch, "protocol": c.protocol,
+                                     "cycle_life": c.cycle_life, "n_cycles": len(c.cycles), "source": source}
+    (out_dir / "index.json").write_text(json.dumps(index, indent=1))
+    return out_dir / "index.json"
 
 
 # ------------------------------------------------------------------ load (numpy only)
