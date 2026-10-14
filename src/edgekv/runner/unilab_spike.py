@@ -70,20 +70,39 @@ def stub(port: int) -> None:
     HTTPServer(("127.0.0.1", port), H).serve_forever()
 
 
-def wait_host(base: str, timeout_s: float) -> dict:
+def _get_json(url: str, timeout: float = 5.0):
+    with urllib.request.urlopen(url, timeout=timeout) as r:
+        return json.loads(r.read().decode())
+
+
+def wait_host(base: str, timeout_s: float, device_id: str = "workbench_1") -> dict:
+    """The REST server answers before the host node has initialised its devices: job 14032843
+    posted its first job 2 s early and got "Host node not initialized" (a jobId whose status
+    stays 0 forever). Ready = `/api/v1/devices/<device>/actions` lists the device's actions."""
     t0 = time.time()
     last = None
+    http_up = None
     while time.time() - t0 < timeout_s:
-        for path in ("/api/v1/job/nonexistent/status", "/", "/docs"):
-            try:
-                with urllib.request.urlopen(base + path, timeout=5) as r:
-                    return {"up": True, "after_s": time.time() - t0, "path": path, "code": r.status}
-            except urllib.error.HTTPError as e:      # any HTTP answer means the server is up
-                return {"up": True, "after_s": time.time() - t0, "path": path, "code": e.code}
-            except (urllib.error.URLError, OSError) as e:
-                last = repr(e)
+        try:
+            resp = _get_json(f"{base}/api/v1/devices/{device_id}/actions")
+            http_up = http_up or time.time() - t0
+            data = resp.get("data") if isinstance(resp, dict) else None
+            names = []
+            if isinstance(data, list):
+                names = [a.get("name") if isinstance(a, dict) else a for a in data]
+            elif isinstance(data, dict):
+                names = list(data.get("actions", data).keys()) if isinstance(data.get("actions", data), dict) else list(data)
+            if names:
+                return {"up": True, "http_up_after_s": http_up, "ready_after_s": time.time() - t0,
+                        "device": device_id, "actions": names}
+            last = f"actions empty: {str(resp)[:200]}"
+        except urllib.error.HTTPError as e:
+            http_up = http_up or time.time() - t0
+            last = f"HTTP {e.code}"
+        except (urllib.error.URLError, OSError, ValueError) as e:
+            last = repr(e)
         time.sleep(2)
-    return {"up": False, "after_s": time.time() - t0, "error": last}
+    return {"up": False, "after_s": time.time() - t0, "error": last, "http_up_after_s": http_up}
 
 
 async def drive(host: str, out: pathlib.Path, timeout_s: float, startup_wait_s: float) -> dict:
@@ -92,6 +111,11 @@ async def drive(host: str, out: pathlib.Path, timeout_s: float, startup_wait_s: 
     if not rec["wait"]["up"]:
         out.write_text(json.dumps(rec, indent=1))
         return rec
+    print(f"host ready after {rec['wait']['ready_after_s']:.0f} s; {len(rec['wait']['actions'])} actions on workbench_1", flush=True)
+    try:
+        rec["devices"] = _get_json(f"{host}/api/v1/devices", 10).get("data")
+    except Exception as e:  # noqa: BLE001
+        rec["devices"] = repr(e)
     ad = HostAdapter(host, timeout_s=timeout_s, poll_s=0.5)
     clock = CampaignClock(1.0)
     for dev, action, goal in SPIKE_ACTIONS:
@@ -114,7 +138,7 @@ def main() -> None:
     d = sub.add_parser("drive")
     d.add_argument("--host", default="http://127.0.0.1:8002")
     d.add_argument("--out", required=True)
-    d.add_argument("--timeout-s", type=float, default=600.0)
+    d.add_argument("--timeout-s", type=float, default=180.0)
     d.add_argument("--startup-wait-s", type=float, default=900.0)
     a = ap.parse_args()
     if a.cmd == "stub":
