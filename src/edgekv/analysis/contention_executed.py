@@ -112,7 +112,7 @@ def fig_f3(summ: pd.DataFrame, curves: pd.DataFrame, out: pathlib.Path, tag: str
         lab = f"{r.run.split('_1')[0]}: {int(r.channels)} ch, {r.kv_gb:.0f} GB" + (f", seqs {int(r.max_num_seqs)}" if r.max_num_seqs and r.max_num_seqs != 8 else "") + (f", {r.observation_mode}" if r.observation_mode == "rich" else "") + (", 2 obs/cycle" if r.cadence == "step" else "")
         axes[0].plot(cv.cycle, 100 * cv.hit_frac, "-", lw=1.6, color=cols[i % len(cols)], label=lab)
         axes[1].plot(cv.cycle, cv.ttft_ms_p50, "-", lw=1.6, color=cols[i % len(cols)])
-        if r.first_evict_cycle:
+        if pd.notna(r.first_evict_cycle) and r.first_evict_cycle:
             axes[0].axvline(r.first_evict_cycle, color=cols[i % len(cols)], lw=0.8, ls=":")
     axes[0].set_ylabel("cached fraction of prompt tokens (%), per cycle over channels")
     axes[0].set_xlabel("cycle number of the cell on the channel")
@@ -124,9 +124,10 @@ def fig_f3(summ: pd.DataFrame, curves: pd.DataFrame, out: pathlib.Path, tag: str
     axes[1].set_title("TTFT vs cycle", loc="left")
     ax = axes[2]
     xs = np.arange(len(closed))
-    ax.bar(xs, closed.first_evict_cycle.fillna(0), color=[cols[i % len(cols)] for i in range(len(closed))])
-    for i, (_, r) in enumerate(closed.iterrows()):
-        ax.text(i, (r.first_evict_cycle or 0) + 1, "none" if not r.first_evict_cycle else f"{int(r.first_evict_cycle)}", ha="center", fontsize=7)
+    fe = closed.first_evict_cycle.astype(float)
+    ax.bar(xs, fe.fillna(0), color=[cols[i % len(cols)] for i in range(len(closed))])
+    for i, v in enumerate(fe):
+        ax.text(i, (0 if pd.isna(v) else v) + 1, "none" if pd.isna(v) else f"{int(v)}", ha="center", fontsize=7)
     ax.set_xticks(xs, [f"{int(r.channels)}ch\n{r.kv_gb:.0f}GB" for _, r in closed.iterrows()], fontsize=7)
     ax.set_ylabel("first cycle with a lost prefix (executed first eviction)")
     ax.set_title("Where contention started", loc="left")

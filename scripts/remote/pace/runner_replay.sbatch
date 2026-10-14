@@ -17,7 +17,7 @@
 #SBATCH --cpus-per-task=8
 #SBATCH --mem=64G
 #SBATCH --time=02:00:00
-#SBATCH --requeue
+# (no --requeue: a requeued campaign would overwrite its own run directory; 2026-10-14)
 #SBATCH --output=results/raw/pace/slurm-%j.out
 set -uo pipefail
 cd "${SLURM_SUBMIT_DIR:-$(dirname "$0")/../../..}"

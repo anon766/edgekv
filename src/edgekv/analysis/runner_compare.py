@@ -187,6 +187,16 @@ def engine_server_only(rows: list[dict], kv_bytes: int, bs: int, calib: dict, kv
 
 
 def ttft_check(rows: list[dict], calib: dict, device: str = "server_gpu") -> dict:
+    """Predicted TTFT = floor + prefill(uncached tokens) + ctx_per_token * prompt_len. The last term
+    is the attention over the cached prefix in the first decode step, measured by
+    calib.ttft_context_bench (M1b showed TTFT doubling with context at constant uncached tokens);
+    it is 0 when the calibration file has no `ttft_context` section (then the gate is reported
+    as 'uncalibrated')."""
+    srv = ((calib.get("ttft_server") or {}).get(device) or {}).get("fit_linear", {})
+    ctx = ((calib.get("ttft_context") or {}).get(device) or {}).get("fit_linear", {})
+    # prefer the floor and slope measured through the serving path (ttft_floor_probe) over the in-process bench
+    ctx_per_token = float((srv or ctx).get("b_per_token", 0.0) or 0.0)
+    server_floor = float(srv["floor_s"]) if srv.get("floor_s") is not None else None
     ok = sorted(_ok_rows(rows), key=lambda r: r["submit_timestamp"])
     ok = [r for r in ok if r.get("first_token_ms") is not None and r.get("server_cached_prompt_tokens") is not None]
     if not ok:
@@ -203,17 +213,32 @@ def ttft_check(rows: list[dict], calib: dict, device: str = "server_gpu") -> dic
     # smoke's first version used the fastest row's whole TTFT, which already contained its
     # prefill and so double-counted it (median predicted/measured 1.2).
     implied = min(r["first_token_ms"] / 1000 - recompute_time(int(r["prompt_len"]) - int(r["server_cached_prompt_tokens"]), device, calib)
-                  for r in ok)
-    floor = min(full) if full else max(0.0, implied)
+                  - ctx_per_token * int(r["prompt_len"]) for r in ok)
+    # Calibrated floor (preferred): the bench's TTFT with NO cached context minus the prefill of its
+    # own uncached tokens -- a microbench constant, not a quantity read off the validated run. The
+    # run-implied minimum is the luckiest row and sat 8-16 ms under it on every M3 run.
+    bench = ((calib.get("ttft_context") or {}).get(device) or {})
+    pts = bench.get("raw_points") or []
+    cal_floor = None
+    if pts and bench.get("uncached_tokens"):
+        nc = min(float(p_.get("no_context_median_s", 0) or 0) for p_ in pts if p_.get("no_context_median_s")) if any(p_.get("no_context_median_s") for p_ in pts) else None
+        if nc:
+            cal_floor = max(0.0, nc - recompute_time(int(bench["uncached_tokens"]), device, calib))
+    if server_floor is not None:
+        cal_floor = server_floor
+    floor = min(full) if full else (cal_floor if cal_floor is not None else max(0.0, implied))
     unc, con = [], defaultdict(list)
     for r, c in zip(ok, conc):
         miss = int(r["prompt_len"]) - int(r["server_cached_prompt_tokens"])
-        pred = floor + recompute_time(miss, device, calib)
+        pred = floor + recompute_time(miss, device, calib) + ctx_per_token * int(r["prompt_len"])
         meas = r["first_token_ms"] / 1000
         rec = {"pred": pred, "meas": meas, "ratio": meas / pred if pred else None, "miss_tokens": miss}
         (unc if c == 0 else con[c]).append(rec)
     within = sum(1 for x in unc if x["pred"] and abs(x["meas"] - x["pred"]) / x["pred"] <= THRESH["m2c_uncontended_tol"])
-    return {"available": True, "ttft_floor_s": floor, "floor_from": "full-hit rows" if full else "implied (min of measured - predicted prefill)",
+    return {"available": True, "ttft_floor_s": floor,
+            "floor_from": "full-hit rows" if full else ("server probe (ttft_floor_probe)" if server_floor is not None else ("calibrated (ttft_context_bench no-context TTFT - its prefill)" if cal_floor is not None else "implied (min of measured - predicted prefill)")),
+            "floor_calibrated_s": cal_floor,
+            "ctx_ms_per_1k_tokens": ctx_per_token * 1e6, "context_term_calibrated": bool(ctx_per_token),
             "floor_fastest_row_s": min(r["first_token_ms"] / 1000 for r in ok), "floor_implied_s": implied,
             "prefill_device": device,
             "uncontended_rows": len(unc), "uncontended_within_10pct_frac": within / len(unc) if unc else None,
