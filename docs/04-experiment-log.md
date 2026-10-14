@@ -1170,3 +1170,10 @@ reasons on our side (first-run prompt, missing `pylabrobot`, posting before read
 submit/status path**; the adapter in `runner/protocol/executor.py` still needs the readiness
 wait and `{code,message,data}` unwrapping from `runner/unilab_spike.py` folded in (deferred
 while queued jobs import `runner/`).
+
+## 2026-10-14 — claude — smoke5 14032587 FAILED at start (flag validation); M1 14032586 cancelled unstarted; both resubmitted
+
+`--structured-outputs-config '{"disable_any_whitespace": true}'` is rejected by vLLM 0.29
+("only supported for xgrammar and guidance backends": the default backend is `auto`), so the
+server died in 1 min. Fixed to `{"backend": "xgrammar", "disable_any_whitespace": true}`
+(validated offline against `StructuredOutputsConfig`). smoke5 → job 14033797, M1 → job 14033798.

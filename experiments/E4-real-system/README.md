@@ -74,7 +74,7 @@ edge hardware until M7; the GPSS condition until it is run.
   Engine server_only **pass** (86.47 % = 86.47 %, 38/38 within one block); TTFT fail as written
   (floor definition + 40 ms scale). Profiled L40S budget 27.08 GB recorded. Two agent bugs found
   and fixed (whitespace-run structured outputs imitated as "unparsed"; 36 °C rule fires on 72 % of
-  real cycles → 43 °C = p99). M1 14032335 cancelled unstarted; resubmitted with the fixes as job 14032586; smoke5 = job 14032587 re-runs the 4 × 12 configuration with them.
+  real cycles → 43 °C = p99). M1 14032335 cancelled unstarted; resubmitted with the fixes as job 14033798; smoke5 = job 14033797 re-runs the 4 × 12 configuration with them.
   Details: `docs/04-experiment-log.md`.
 - **2026-10-14** M0b: the vendored UniLabOS host (ROS 2 Humble, offline behind a 404 stub) runs on a PACE
   CPU node and executes plain-argument workbench actions over its REST API; all four spike actions
