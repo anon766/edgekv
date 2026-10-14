@@ -1,0 +1,63 @@
+# Device registry for the battery closed-loop lab, in UniLabOS's registry style
+# (unilabos/registry/devices/*.yaml: class.module, class.action_value_mappings with goal /
+# feedback / result maps, status_types). Original content; the class modules are ours.
+battery_cycler.replay:
+  description: "Multi-channel battery cycler emulated from recorded cells (Severson/Attia MATR); action names follow the Neware BTS driver vocabulary"
+  class:
+    module: edgekv.runner.instruments.cycler:ArbinCycler
+    type: python
+    status_types: {channel_status: "list", n_channels: "int"}
+    action_value_mappings:
+      start_protocol:
+        type: UniLabJsonCommand
+        description: "Start cycling a channel under a named fast-charging protocol (served by a recorded cell)"
+        goal: {channel: "int", protocol: "str"}
+        feedback: {}
+        result: {channel: "int", protocol: "str", requested_protocol: "str", substituted: "bool", cell: "str", max_cycles: "int"}
+        schema: {type: object, properties: {channel: {type: integer}, protocol: {type: string}}, required: [channel, protocol]}
+      read_cycle:
+        type: UniLabJsonCommandAsync
+        description: "Wait for the channel's next cycle to complete and return its recorded measurements"
+        goal: {channel: "int"}
+        feedback: {remaining_cycles: "int"}
+        result: {cycle: "int", qd_ah: "float", qc_ah: "float", ir_ohm: "float", t_max_c: "float", duration_min: "float", samples: "int"}
+        schema: {type: object, properties: {channel: {type: integer}}, required: [channel]}
+      stop_channel:
+        type: UniLabJsonCommand
+        goal: {channel: "int", reason: "str"}
+        result: {channel: "int", status: "str"}
+        schema: {type: object, properties: {channel: {type: integer}, reason: {type: string}}, required: [channel, reason]}
+      flag_channel:
+        type: UniLabJsonCommand
+        goal: {channel: "int", reason: "str"}
+        result: {channel: "int", status: "str"}
+        schema: {type: object, properties: {channel: {type: integer}, reason: {type: string}}, required: [channel, reason]}
+      get_channel_status:
+        type: UniLabJsonCommand
+        goal: {channel: "int"}
+        result: {channel: "int", status: "str", cell: "str", protocol: "str", cycles_done: "int"}
+      export_status_json:
+        type: UniLabJsonCommand
+        goal: {}
+        result: {status_json: "str"}
+planner.llm:
+  description: "Campaign planner backed by an LLM agent (Bayesian-optimisation assisted protocol selection)"
+  class:
+    module: edgekv.runner.agents.campaign_agent:CampaignAgent
+    type: python
+    action_value_mappings:
+      plan_round:
+        type: UniLabJsonCommandAsync
+        goal: {results: "dict", candidates: "list", n: "int"}
+        result: {protocols: "list", justification: "str"}
+      manual_confirm:
+        type: UniLabJsonCommand
+        description: "Human-in-the-loop gate (UniLabOS workbench vocabulary)"
+        goal: {message: "str"}
+        result: {confirmed: "bool"}
+acquisition_host.shared:
+  description: "The data-acquisition/analysis host every channel's cycle data passes through (contention point)"
+  class:
+    module: edgekv.runner.instruments.stream:CycleStream
+    type: python
+    action_value_mappings: {}

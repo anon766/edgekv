@@ -32,7 +32,7 @@ from dataclasses import dataclass, field
 import numpy as np
 
 SUMMARY_KEYS = ("cycle", "QDischarge", "QCharge", "IR", "Tmax", "Tavg", "Tmin", "chargetime")
-CYCLE_KEYS = ("t", "Qc", "I", "V", "T", "Qd", "dQdV", "Qdlin", "Tdlin")
+CYCLE_KEYS = ("t", "Qc", "I", "V", "T", "Qd", "dQdV", "Qdlin", "Tdlin")   # 2019 batch names dQdV "discharge_dQdV"
 
 
 @dataclass
@@ -79,9 +79,20 @@ def sha256_file(p: pathlib.Path) -> str:
 # ------------------------------------------------------------------ ingest (needs h5py)
 
 def _str(f, ref) -> str:
-    arr = f[ref][()]
-    # MATLAB stores char arrays as uint16 column vectors
-    return "".join(chr(int(c)) for c in np.asarray(arr).ravel() if int(c) != 0)
+    """MATLAB char arrays arrive as uint16 vectors; an empty/missing MATLAB value arrives as a
+    uint32 (1, 6) reference stub (seen for barcode/channel_id in the 2019-01-24 batch) -> ''."""
+    arr = np.asarray(f[ref][()])
+    if arr.dtype != np.uint16:
+        return ""
+    return "".join(chr(int(c)) for c in arr.ravel() if 0 < int(c) < 0x110000)
+
+
+def _int_or_none(f, ref) -> int | None:
+    arr = np.asarray(f[ref][()])
+    if arr.dtype.kind != "f" or arr.size != 1:
+        return None
+    v = float(arr.ravel()[0])
+    return int(v) if np.isfinite(v) else None
 
 
 def ingest_mat(mat_path: str | pathlib.Path, out_dir: str | pathlib.Path,
@@ -110,14 +121,12 @@ def ingest_mat(mat_path: str | pathlib.Path, out_dir: str | pathlib.Path,
             cl = int(np.asarray(f[b["cycle_life"][i, 0]][()]).ravel()[0])
             policy = _str(f, b["policy_readable"][i, 0])
             barcode = _str(f, b["barcode"][i, 0])
-            try:
-                channel = int(np.asarray(f[b["channel_id"][i, 0]][()]).ravel()[0])
-            except Exception:  # noqa: BLE001
-                channel = None
+            channel = _int_or_none(f, b["channel_id"][i, 0]) if "channel_id" in b else None
             summ = f[b["summary"][i, 0]]
             s = {k: np.asarray(summ[k][()]).ravel() for k in SUMMARY_KEYS if k in summ}
             cyc = f[b["cycles"][i, 0]]
             n_cyc = cyc["I"].shape[0]
+            dqdv_key = "dQdV" if "dQdV" in cyc else ("discharge_dQdV" if "discharge_dQdV" in cyc else None)
             per_cycle = {k: [] for k in ("duration_min", "n_samples")}
             qdlin, tdlin, dqdv = [], [], []
             for j in range(n_cyc):
@@ -126,7 +135,8 @@ def ingest_mat(mat_path: str | pathlib.Path, out_dir: str | pathlib.Path,
                 per_cycle["n_samples"].append(int(t.size))
                 qdlin.append(np.asarray(f[cyc["Qdlin"][j, 0]][()]).ravel().astype(np.float32))
                 tdlin.append(np.asarray(f[cyc["Tdlin"][j, 0]][()]).ravel().astype(np.float32))
-                dqdv.append(np.asarray(f[cyc["dQdV"][j, 0]][()]).ravel().astype(np.float32))
+                dqdv.append(np.asarray(f[cyc[dqdv_key][j, 0]][()]).ravel().astype(np.float32) if dqdv_key
+                            else np.zeros(0, np.float32))
             L = min(len(v) for v in qdlin) if qdlin else 0
             np.savez_compressed(
                 out_dir / f"{cell_id}.npz",
