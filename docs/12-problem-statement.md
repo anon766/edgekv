@@ -262,18 +262,33 @@ any policy matters; halving the footprint moves a device one class up the table 
 The last row is the Phase II target for small devices: footprint reduction *plus* local
 spill, not eviction policy.
 
-### 2.5 Few sessions at the edge, many on the cloud (`fig11_low_edge_busy_cloud_v2.png`, `result.md` §5b.9)
+### 2.5 Few sessions at the edge, many on the cloud (`fig11_low_edge_busy_cloud_v2.png`, `fig13_contention_threshold_v3.png`; `result.md` §5b.9, §5b.11)
 
 The deployment this project targets has one edge node per lab component, so a handful
 of agent sessions at the edge, while the cloud GPU serves many other streams. Swept
 (seed 0): 1–20 edge sessions; server spill space from an idle cloud (64 + 512 GB for
 this lab) down to a nearly full one (2 + 8 GB); edge NVMe 1 TB and 128 GB.
 
-- **Below ~20 sessions the edge is uncontended.** Plain LRU-leaf on an A100 holds 95–96 %
-  hit rate and 0.4–0.6 s mean TTFT at 1–10 sessions (90 %, 2.2 s at 20; 79 %, 4.3 s at
-  120). Offload and local spill are 1.00× LRU up to 5 sessions on every device: there is
-  nothing to win. With a 128 GB edge drive, offload starts crossing the link at 10
-  sessions and loses 20–40× by 20 sessions (A100 / Jetson AGX); local spill is 0.3–0.7×.
+- **The edge is uncontended only for a handful of sessions — fewer than the first grid
+  suggested.** On the 1/2/5/10/20 grid, plain LRU-leaf on an A100 held 95–96 % hit rate and
+  0.4–0.6 s mean TTFT at 1–10 sessions (90 %, 2.2 s at 20; 79 %, 4.3 s at 120), and we wrote
+  "uncontended below ~20". **Model v3** (`result.md` §5b.11, `fig13_contention_threshold_v3.png`,
+  17 session counts from 1 to 120, lab regimes, seed 0) puts the knee earlier: the first
+  eviction at **4** sessions on the A100 (64 GB KV), **2** on a 40 GB Jetson AGX, **1** on an
+  L40S; mean TTFT 1.5× its single-session value by 10 / 4 / 4 sessions; hit rate sustainably
+  3 points under its plateau by 15 / 6–10 / 4. Counting the KV budget vLLM actually reports
+  (L40S: 27.08 GB profiled, not the 32 GB spec-sheet subtraction) costs a further 3–5 points
+  of hits between 4 and 20 sessions. The instrument data's own memory (2.3–6.4 GB of edge
+  DRAM from the measured battery stream) does **not** move the GPU edge's line and barely
+  moves local spill; it decides everything on a host that serves from ≤ 8 GB of DRAM. Offload
+  and local spill are 1.00× LRU up to 4–5 sessions on every device: there is nothing to win.
+  With a 128 GB edge drive, offload starts crossing the link at 10 sessions and loses 20–40×
+  by 20 sessions (A100 / Jetson AGX); local spill is 0.3–0.7×. These thresholds are for
+  coding-agent-sized contexts (5 GB per request); the executed battery agent's contexts are
+  ~1 GB per channel at cycle 100, so the same budgets hold ≈ 27 channels on an L40S before
+  anything is evicted (the pre-registered E4 prediction).
+
+  ![Where contention starts once the instrument data shares the edge's memory (model v3)](../experiments/E2-tier-sweep/figures/fig13_contention_threshold_v3.png)
 - **Shipping KV during tool calls loses even with one session**: 270–1,500× at the
   measured link on the A100, 3–22× on the RTX 3090, and still 10–17× at 1 Gb/s. No queue
   is needed: one 5 GB round trip costs ≈ 15 min against 15 s of recompute (M1).
