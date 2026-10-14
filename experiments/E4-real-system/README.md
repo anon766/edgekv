@@ -74,5 +74,5 @@ edge hardware until M7; the GPSS condition until it is run.
   Engine server_only **pass** (86.47 % = 86.47 %, 38/38 within one block); TTFT fail as written
   (floor definition + 40 ms scale). Profiled L40S budget 27.08 GB recorded. Two agent bugs found
   and fixed (whitespace-run structured outputs imitated as "unparsed"; 36 °C rule fires on 72 % of
-  real cycles → 43 °C = p99). M1 14032335 cancelled unstarted; resubmitted with the fixes (see below).
+  real cycles → 43 °C = p99). M1 14032335 cancelled unstarted; resubmitted with the fixes as job 14032586; smoke5 = job 14032587 re-runs the 4 × 12 configuration with them.
   Details: `docs/04-experiment-log.md`.
