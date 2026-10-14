@@ -79,6 +79,7 @@ case "$ENGINE" in
   *) echo "unknown ENGINE $ENGINE"; exit 2;;
 esac
 $PY -c "import vllm; print('fork vllm', vllm.__version__)"
+export RUN_OUTPUT_DIR="$PWD/$DIR/continuum_exp"   # the Continuum fork's recorder (pin/unpin timestamps) writes here instead of the cwd
 nvidia-smi --query-gpu=name,memory.total --format=csv
 
 if [ -z "$WALL_BUDGET" ]; then
