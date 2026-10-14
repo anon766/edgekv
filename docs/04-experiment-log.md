@@ -1177,3 +1177,35 @@ while queued jobs import `runner/`).
 ("only supported for xgrammar and guidance backends": the default backend is `auto`), so the
 server died in 1 min. Fixed to `{"backend": "xgrammar", "disable_any_whitespace": true}`
 (validated offline against `StructuredOutputsConfig`). smoke5 → job 14033797, M1 → job 14033798.
+
+## 2026-10-14 — claude — smoke5 14033797 COMPLETED (fixes verified); M1 14033798 COMPLETED but truncated by agent flags
+
+```
+smoke5:  4 ch x 12 cycles, K=300, L40S, 5.5 min; 49 requests; results/raw/pace/runner/smoke5_14033797/
+M1:      8 ch x 100 cycles, K=48, NVIDIA A100 80GB PCIe (atl1-1-01-002-10-0), 44 min; 200 requests;
+         results/raw/pace/runner/bat8_k48_14033798/; profiled KV budget 58.80 GB = 1,025,456 tokens
+```
+
+**smoke5:** with `disable_any_whitespace` and the repairing parser, 49/49 outputs parse, all four
+channels finish 12 cycles; gates M0 pass, M1 counters pass (62,377 / 54,640 tokens exactly), M2a
+94 % within a block (the three simultaneous first-round rows, as diagnosed), M2b pass (87.6 %
+vs 87.7 %), M2c **pass** (81 % of uncontended rows within ±10 %, median ratio 1.07, L40S fit).
+
+**M1:** the recorder, counters and both cache models pass at scale — 200 rows, recorder =
+`/metrics` exactly (656,651 prompt / 619,376 cached tokens, 0 preemptions), `apc_sim` with
+content keys **198/200 exact**, Engine server_only 94.35 % vs 94.32 %, 200/200 within a
+block; prefix property 191/191. Context grows **174–221 tokens per cycle** (426 → 9,701 tokens
+by cycle 43), slightly above the 165 used for the pre-registered prediction; at that rate a
+channel holds ≈ 1.2 GB at cycle 100 and 8 channels stay far inside 58.8 GB — no eviction, no
+preemption, as predicted. **Completeness gate FAILS**: all eight channels were *flagged* by the
+agent between cycles 13 and 43 ("high skew and kurtosis in discharge curve", "sudden capacity
+drop") although no configured anomaly rule fired — the dQ(V) features that appear from cycle 11
+read as alarming to Qwen2.5-7B. 200 requests instead of ≥ 800; 2,363 s wall = 32.6 h physical.
+TTFT: uncontended median measured/predicted **1.31** (4 % within ±10 %): the prefill fit is
+the L40S's; the A100 PCIe is slower, so M2c is not evaluable until the A100 calibration exists
+(job submitted, `calibration/pace_gpu_a100.yaml`). The contended rows are the first-round pair.
+
+**Fix (agent design, recorded as such):** a "flag" with an empty `anomalies` list now goes
+through a human-review gate that returns the channel to cycling (labgen's `manual_confirm`
+semantics; counted per channel as `flags_reviewed`), and the prompt states that only the
+configured rules constitute a safety anomaly. Resubmitted as M1b.

@@ -95,3 +95,11 @@ tokens ≈ 1.0 GB of KV at cycle 100 (57,344 B/token). With the L40S's profiled 
 
 If the measured growth differs from 165 tokens/cycle (e.g. richer observations), the
 thresholds scale inversely with it; that scaling, not a new number, is the allowed revision.
+- **2026-10-14** smoke5 (14033797) **passed every gate** (M2c 81 % within ±10 % on the L40S fit). M1
+  (14033798, A100 80 GB PCIe, profiled budget 58.80 GB) completed in 44 min but **fails the completeness
+  gate**: all eight channels were flagged by the agent at cycles 13–43 with no configured rule firing
+  (200 requests, not ≥ 800). Recorder/counters/cache-model/Engine gates all pass at that scale (198/200
+  exact; 94.3 % hit rate; 0 preemptions). Context grows 174–221 tokens/cycle (prediction used 165), so
+  the uncontended prediction stands. TTFT ratio 1.31 on the L40S fit → A100 prefill calibration
+  submitted (job 14035926, `calibration/pace_gpu_a100.yaml`). Fix: ungrounded flags go to a human-review
+  gate; M1b = job 14035925.

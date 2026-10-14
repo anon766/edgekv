@@ -22,9 +22,12 @@ health, internal resistance, temperatures, charge time, and (from cycle 11 on) f
 between this cycle's discharge curve and cycle 10's, plus any anomaly flags. Decide, as JSON: "continue" \
 (normal ageing), "stop" (the cell has reached end of life, or its predicted lifetime is clearly below the \
 campaign's interest so the channel should be freed for another protocol), or "flag" (a safety-relevant \
-anomaly: temperature excursion, sudden capacity drop, resistance jump; a human will review). Be \
-conservative about stopping before cycle 100: the campaign's early-prediction model needs cycles 10-100. \
-Keep reasons short. The transcript below is this channel's full history."""
+anomaly; a human will review). Flag ONLY when the observation's "anomalies" list is non-empty (the \
+acquisition host applies the lab's configured rules: temperature above 43 C, a single-cycle capacity drop \
+over 3 %, a resistance jump over 10 %). The discharge-curve difference features (dq_var, dq_min, dq_skew, \
+dq_kurt) describe normal ageing and are inputs to the lifetime prediction, never by themselves a safety \
+anomaly. Be conservative about stopping before cycle 100: the campaign's early-prediction model needs \
+cycles 10-100. Keep reasons short. The transcript below is this channel's full history."""
 
 
 @dataclass

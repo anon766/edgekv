@@ -20,3 +20,22 @@ devices:
     measured: true
     method: vLLM profiling at start-up (no --kv-cache-memory-bytes); tokens x 57,344
       B/token
+  a100_80g:
+    gpu: NVIDIA A100 80GB PCIe
+    available_kv_bytes: 58803748864
+    kv_cache_size_tokens: 1025456
+    available_kv_gib_logged: 54.77
+    initial_free_gib: null
+    model_weights_gib: 14.32
+    gpu_memory_utilization: 0.9
+    max_model_len: 131072
+    max_num_seqs: 8
+    model: Qwen/Qwen2.5-7B-Instruct
+    vllm: 0.29.0
+    block_size: 16
+    kv_bytes_per_token: 57344
+    source_run: results/raw/pace/runner/bat8_k48_14033798
+    slurm_job: '14033798'
+    measured: true
+    method: vLLM profiling at start-up (no --kv-cache-memory-bytes); tokens x 57,344
+      B/token

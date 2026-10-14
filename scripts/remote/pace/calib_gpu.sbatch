@@ -23,8 +23,8 @@ cd "${SLURM_SUBMIT_DIR:-$(dirname "$0")/../../..}"
 
 source scripts/remote/pace/env.sh
 MODEL=${MODEL:-Qwen/Qwen2.5-7B-Instruct}
-OUT=calibration/pace_gpu.yaml
-PROG=results/raw/pace/prefill_progress_${MODEL//\//_}.json
+OUT=${OUT:-calibration/pace_gpu.yaml}            # one file per GPU class: OUT=calibration/pace_gpu_a100.yaml
+PROG=${PROG:-results/raw/pace/prefill_progress_${MODEL//\//_}_$(basename "$OUT" .yaml).json}
 
 echo "== $(date -Is) job $SLURM_JOB_ID on $(hostname) partition $SLURM_JOB_PARTITION"
 nvidia-smi --query-gpu=name,memory.total,driver_version --format=csv

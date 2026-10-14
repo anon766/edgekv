@@ -145,7 +145,13 @@ class Campaign:
                                   "confidence": dec.confidence, "anomalies": obs.data.get("anomalies", [])})
             if ev.record.cycle in self.cfg.checkpoint_cycles and channel == 0:
                 asyncio.create_task(self._checkpoint(f"cycle {ev.record.cycle}"))
-            if dec.action == "flag":
+            if dec.action == "flag" and not obs.data.get("anomalies"):
+                # Human review gate (labgen's manual_confirm semantics): a flag with no configured
+                # rule behind it is reviewed and the channel returned to cycling. M1 (job 14033798)
+                # lost all 8 channels at cycles 13-43 to flags on the dQ(V) feature values alone.
+                run.decisions[-1]["review"] = "no rule fired; reviewer returned the channel to cycling"
+                run.flags_reviewed = getattr(run, "flags_reviewed", 0) + 1
+            elif dec.action == "flag":
                 self.cycler.stop(channel, dec.reason, flagged=True); run.outcome = "flagged"; break
             if dec.action == "stop" and ev.record.cycle >= 20:
                 self.cycler.stop(channel, dec.reason); run.outcome = "stopped"; break
