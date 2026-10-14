@@ -108,6 +108,11 @@ class TieredCache:
         self.bytes_in: dict[str, float] = {t.name: 0.0 for t in stack.tiers}
         self.tier_names = [t.name for t in stack.tiers]
         self.cap = {t.name: t.capacity_bytes for t in stack.tiers}
+        # v3 (2026-10-13): bytes of each tier that are NOT available to KV at time t --
+        # instrument buffers, feature stores, the analysis working set, the serving
+        # stack's own non-KV memory. `reserved[tier](t)` returns bytes; default 0, which
+        # reproduces every v2 row exactly. Set via TierStack.reserved (see tiers.py).
+        self.reserved = dict(getattr(stack, "reserved", {}) or {})
 
         self.hist_hits: collections.Counter = collections.Counter()
         # accounting
@@ -298,6 +303,13 @@ class TieredCache:
                 pnd.kids.add(b)
         self.policy.on_insert(self, b, t)
 
+    def cap_at(self, tier: str, t: float) -> float:
+        """Capacity usable by KV in `tier` at time `t`: nominal minus reserved(t)."""
+        fn = self.reserved.get(tier)
+        if fn is None:
+            return self.cap[tier]
+        return max(0.0, self.cap[tier] - float(fn(t)))
+
     def _make_room(self, tier: str, t: float, need: float = 0.0) -> bool:
         """Free space in `tier` until `need` more bytes would still fit.
 
@@ -311,10 +323,11 @@ class TieredCache:
         # Bound the loop by how far over capacity the tier is, plus a cascade
         # allowance. With a fixed 64, a bulk promotion of 1,500 blocks into a full
         # tier could never be drained, and every later insert was reported `blocked`.
-        over = self.bytes_in[tier] + need - self.cap[tier]
+        cap = self.cap_at(tier, t)
+        over = self.bytes_in[tier] + need - cap
         budget = self.max_cascade + (int(over / self.block_bytes) + 1 if over > 0 else 0)
         for _ in range(budget):
-            if self.bytes_in[tier] + need <= self.cap[tier]:
+            if self.bytes_in[tier] + need <= cap:
                 return True
             victim = self.policy.select_victim(self, tier, t)
             if victim is None:
@@ -334,7 +347,7 @@ class TieredCache:
                     return False
             else:  # "keep" on a tier that is over capacity would loop forever
                 return False
-        return self.bytes_in[tier] + need <= self.cap[tier]
+        return self.bytes_in[tier] + need <= cap
 
     def insert(self, chain, start: int, t: float, sess) -> None:
         """Admit chain[start:] into the fastest tier, pinning the whole chain."""

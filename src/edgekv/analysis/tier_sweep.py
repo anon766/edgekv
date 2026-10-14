@@ -49,6 +49,7 @@ from ..sim.policies.edge_aware import (LRULeafCostAware, LRULeafDemoteLocal, Sta
 from ..sim.policies.lru_leaf import LRULeafDemote, LRULeafDrop
 from ..traces.agentx_bridge import load_events
 from ..traces.retime import retime_events
+from .footprint import load_footprint
 
 # Real devices, from F-2's table. KV budget after model weights.
 DEVICES = {
@@ -56,7 +57,28 @@ DEVICES = {
     "rtx3090_24g": 8e9,
     "jetson_agx_64g": 40e9,
     "a100_80g": 64e9,
+    # 2026-10-13: the GPU the executed runs (E4) actually land on. Spec-sheet budget:
+    # 48 GB minus 15.2 GB fp16 weights minus ~1 GB runtime.
+    "l40s_48g": 32e9,
 }
+
+# v3 (2026-10-13): what vLLM itself reports as KV-usable on that GPU class, read from a
+# server log ("Available KV cache memory") by `footprint.py from-server-log`. Spec-sheet
+# subtraction ignores activation workspace, CUDA graphs and the allocator; the gap is a
+# measurement, not an assumption. Devices absent here cannot run with
+# --device-kv-budget-from vllm (no silent fallback to the spec number).
+VLLM_KV_BUDGET_FILE = pathlib.Path(__file__).resolve().parents[3] / "calibration" / "vllm_kv_budget.yaml"
+
+
+def vllm_kv_budget(device: str) -> float:
+    if not VLLM_KV_BUDGET_FILE.exists():
+        raise FileNotFoundError(f"{VLLM_KV_BUDGET_FILE} missing: run footprint.py from-server-log")
+    doc = yaml.safe_load(VLLM_KV_BUDGET_FILE.read_text()) or {}
+    ent = (doc.get("devices") or {}).get(device)
+    if not ent or not ent.get("available_kv_bytes"):
+        raise KeyError(f"no measured vLLM KV budget for {device!r} in {VLLM_KV_BUDGET_FILE}; "
+                       f"have {sorted((doc.get('devices') or {}))}")
+    return float(ent["available_kv_bytes"])
 
 # Link profiles: the two measured, plus constrained points to bracket them.
 LINKS = ["campus_wan_phoenix", "campus_wan_ice", "constrained_100m", "constrained_10m"]
@@ -87,7 +109,8 @@ DEFAULT_POLICIES = ["lru_drop", "lru_demote", "belady"]
 # the simulated system must be here, or a resumed run will skip cells it should run.
 CELL_KEY = ("topology", "device", "link", "regime", "policy", "sessions", "seed",
             "cost_model", "edge_prefill_slowdown", "kv_bytes_scale", "arrival_window_s",
-            "edge_nvme_bytes", "server_hbm_bytes", "server_dram_bytes")
+            "edge_nvme_bytes", "server_hbm_bytes", "server_dram_bytes",
+            "data_footprint", "device_kv_budget_from")
 
 # Edge local storage behind the device. Until 2026-10-12 this was a literal 1 TB, which
 # happens to equal the 40-session working set (1.08 TB unique KV), so "offload never
@@ -134,6 +157,10 @@ def one_cell(cell: dict) -> dict:
             "edge_nvme": float(cell.get("edge_nvme_bytes", DEFAULT_EDGE_NVME_BYTES))}
     caps[fast] = cell["device_bytes"]
 
+    # v3: non-KV reservations per tier (instrument buffers, feature store, analysis,
+    # serving non-KV). "none" reproduces v2 exactly. Sessions play the role of channels.
+    fp = load_footprint(cell.get("data_footprint", "none"))
+
     stack = load_stack(
         cell["topology"], ["thinkpad_cpu_edge", "pace_gpu"],
         link_profile=None if cell["topology"] == "server_only" else cell["link"],
@@ -142,6 +169,9 @@ def one_cell(cell: dict) -> dict:
         link_model="fifo" if cell.get("cost_model", "v2") == "v2" else "unconstrained",
         legacy_link_units=legacy,
     )
+    if fp.components:
+        t0 = ev[0][0] if ev else 0.0
+        stack.reserved = fp.reserved_map([t.name for t in stack.tiers], cell["sessions"], t0)
 
     # Prefill is calibrated on an L40S only. In an edge topology the edge GPU does the
     # prefill; `edge_prefill_slowdown` scales the fit (1.0 = "as fast as the L40S",
@@ -160,6 +190,7 @@ def one_cell(cell: dict) -> dict:
            "block_size": bs, "kv_bytes_per_token": kvb,
            "device_blocks": int(cell["device_bytes"] / (bs * kvb)),
            "oracle_stalls": cell["policy"] in ORACLE_POLICIES,
+           "data_footprint_sha": fp.sha256,
            "wall_s": round(time.time() - t0, 1)}
     return out
 
@@ -171,9 +202,10 @@ def build_grid(a) -> list[dict]:
             topos, a.devices.split(","), a.regimes.split(","),
             a.policies.split(","), [int(x) for x in a.sessions.split(",")]):
         links = ["none"] if topo == "server_only" else a.links.split(",")
+        dev_bytes = DEVICES[dev] if a.device_kv_budget_from == "spec" else vllm_kv_budget(dev)
         for link in links:
             cells.append({
-                "topology": topo, "device": dev, "device_bytes": DEVICES[dev],
+                "topology": topo, "device": dev, "device_bytes": dev_bytes,
                 "link": link, "regime": regime, "policy": pol,
                 "sessions": sess, "seed": a.seed,
                 "arrival_window_s": a.arrival_window,
@@ -184,6 +216,8 @@ def build_grid(a) -> list[dict]:
                 "edge_nvme_bytes": a.edge_nvme_bytes,
                 "server_hbm_bytes": a.server_hbm_bytes,
                 "server_dram_bytes": a.server_dram_bytes,
+                "data_footprint": a.data_footprint,
+                "device_kv_budget_from": a.device_kv_budget_from,
             })
     # server_only is the control and does not vary with link, so it appears once per
     # (device, regime, policy, sessions) -- dedupe rather than running it N times.
@@ -203,7 +237,8 @@ def cell_key(row: dict) -> tuple:
     defaults = {"cost_model": "legacy", "edge_prefill_slowdown": 1.0, "kv_bytes_scale": 1.0,
                 "arrival_window_s": 7200.0, "edge_nvme_bytes": DEFAULT_EDGE_NVME_BYTES,
                 "server_hbm_bytes": DEFAULT_SERVER_HBM_BYTES,
-                "server_dram_bytes": DEFAULT_SERVER_DRAM_BYTES}
+                "server_dram_bytes": DEFAULT_SERVER_DRAM_BYTES,
+                "data_footprint": "none", "device_kv_budget_from": "spec"}
     key = []
     for k in CELL_KEY:
         v = row.get(k, defaults.get(k))
@@ -269,6 +304,12 @@ def main() -> None:
                     help="server HBM available to this edge's spilled KV (proxy for a busy cloud)")
     ap.add_argument("--server-dram-bytes", type=float, default=DEFAULT_SERVER_DRAM_BYTES,
                     help="server DRAM available to this edge's spilled KV (proxy for a busy cloud)")
+    ap.add_argument("--data-footprint", default="none",
+                    help="v3: name in calibration/footprints/ (or a path) of the non-KV memory "
+                         "footprint reserved per tier over time; 'none' = v2 (all memory is KV)")
+    ap.add_argument("--device-kv-budget-from", choices=["spec", "vllm"], default="spec",
+                    help="spec: DEVICES table (HBM minus weights); vllm: the KV bytes vLLM "
+                         "reports as available on that GPU (calibration/vllm_kv_budget.yaml)")
     ap.add_argument("--no-resume", action="store_true",
                     help="run every cell even if a row for it already exists in --out")
     ap.add_argument("--dry-run", action="store_true")

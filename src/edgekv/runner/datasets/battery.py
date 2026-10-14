@@ -198,18 +198,32 @@ def licence_check(index: dict) -> None:
 
 
 def load_cells(index_json: str | pathlib.Path, cell_ids: list[str] | None = None,
-               require_licence: bool = True) -> dict[str, CellRecord]:
+               require_licence: bool = True, summary_only: bool = False) -> dict[str, CellRecord]:
+    """Load cells into memory. A cell with its per-cycle vectors is ~25 KB x cycles, so the four
+    MATR batches (185 cells, ~180k cycles) are ~5 GB plus object overhead -- which is what
+    killed `stats` twice (exit 137 on the login node, OOM at 16 GB under Slurm, 2026-10-13).
+    `summary_only=True` keeps the scalars and drops the per-cycle vectors; `iter_cells`
+    streams one cell at a time."""
+    return dict(iter_cells(index_json, cell_ids, require_licence, summary_only))
+
+
+def iter_cells(index_json: str | pathlib.Path, cell_ids: list[str] | None = None,
+               require_licence: bool = True, summary_only: bool = False):
     index_json = pathlib.Path(index_json)
     index = json.loads(index_json.read_text())
     if require_licence:
         licence_check(index)
-    out: dict[str, CellRecord] = {}
+    empty = np.zeros(0, np.float32)
     for cid, meta in index["cells"].items():
         if cell_ids is not None and cid not in cell_ids:
             continue
         z = np.load(index_json.parent / meta["npz"], allow_pickle=False)
         n = int(z["n_cycles"])
         s = {k: z[f"summary_{k}"] for k in SUMMARY_KEYS if f"summary_{k}" in z}
+        vec = {}
+        for k in ("qdlin", "tdlin", "dqdv"):
+            arr = None if summary_only else z[k]
+            vec[k] = arr if arr is not None and arr.ndim == 2 else None
         cycles = []
         for j in range(n):
             ns = int(z["n_samples"][j])
@@ -224,14 +238,13 @@ def load_cells(index_json: str | pathlib.Path, cell_ids: list[str] | None = None
                 charge_time_min=float(s["chargetime"][j]) if "chargetime" in s and j < len(s["chargetime"]) else float("nan"),
                 duration_min=float(z["duration_min"][j]),
                 n_samples=ns, raw_bytes=ns * 6 * 8,
-                qdlin=z["qdlin"][j] if z["qdlin"].ndim == 2 else np.zeros(0, np.float32),
-                tdlin=z["tdlin"][j] if z["tdlin"].ndim == 2 else np.zeros(0, np.float32),
-                dqdv=z["dqdv"][j] if z["dqdv"].ndim == 2 else np.zeros(0, np.float32),
+                qdlin=vec["qdlin"][j] if vec["qdlin"] is not None else empty,
+                tdlin=vec["tdlin"][j] if vec["tdlin"] is not None else empty,
+                dqdv=vec["dqdv"][j] if vec["dqdv"] is not None else empty,
             ))
-        out[cid] = CellRecord(cell_id=cid, batch=str(z["batch"]), protocol=str(z["protocol"]),
+        yield cid, CellRecord(cell_id=cid, batch=str(z["batch"]), protocol=str(z["protocol"]),
                               cycle_life=int(z["cycle_life"]), barcode=str(z["barcode"]),
                               channel=None if int(z["channel"]) < 0 else int(z["channel"]), cycles=cycles)
-    return out
 
 
 def protocol_table(cells: dict[str, CellRecord]) -> dict[str, list[str]]:
@@ -274,17 +287,24 @@ def main() -> None:
     s = sub.add_parser("stats")
     s.add_argument("--index", required=True)
     s.add_argument("--no-licence-check", action="store_true")
+    s.add_argument("--json-out", default=None)
     args = ap.parse_args()
     if args.cmd == "ingest":
         for m in args.mat:
             ids = ingest_mat(m, args.out, args.source_url, args.licence, args.max_cells)
             print(f"{m}: {len(ids)} cells -> {args.out}")
     else:
-        cells = load_cells(args.index, require_licence=not args.no_licence_check)
-        print(json.dumps(stream_stats(cells), indent=1))
+        cells = load_cells(args.index, require_licence=not args.no_licence_check, summary_only=True)
+        st = stream_stats(cells)
         pt = protocol_table(cells)
-        print(f"{len(pt)} protocols; cells per protocol p50 = "
-              f"{np.median([len(v) for v in pt.values()]):.0f}, max = {max(len(v) for v in pt.values())}")
+        st["protocol_coverage"] = {"protocols": len(pt),
+                                   "cells_per_protocol_p50": float(np.median([len(v) for v in pt.values()])),
+                                   "cells_per_protocol_max": max(len(v) for v in pt.values())}
+        st["index"] = str(args.index)
+        out = json.dumps(st, indent=1)
+        print(out)
+        if args.json_out:
+            pathlib.Path(args.json_out).write_text(out + "\n")
 
 
 if __name__ == "__main__":

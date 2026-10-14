@@ -92,6 +92,11 @@ class RunResult:
     stall_held_byte_seconds: dict = field(default_factory=dict)      # retained through the stall
     stall_demand_byte_seconds: dict = field(default_factory=dict)    # held at stall start x stall
     fast_capacity_bytes: float = 0.0
+    # v3: nominal fast-tier bytes reserved for non-KV data at the start and end of the run
+    fast_reserved_bytes_start: float = 0.0
+    fast_reserved_bytes_end: float = 0.0
+    # per-request records when Engine(record_requests=True); not in summary()
+    per_request: list = field(default_factory=list)
     sim_span_s: float = 0.0
     occupancy_samples: list[dict] = field(default_factory=list)
 
@@ -135,6 +140,8 @@ class RunResult:
             "blocked": self.blocked,
             "idle_hbm_byte_seconds": self.idle_hbm_byte_seconds,
             "fast_capacity_bytes": self.fast_capacity_bytes,
+            "fast_reserved_bytes_start": self.fast_reserved_bytes_start,
+            "fast_reserved_bytes_end": self.fast_reserved_bytes_end,
             "sim_span_s": self.sim_span_s,
         }
         for name, _hi in STALL_BUCKETS:
@@ -167,8 +174,10 @@ class Engine:
     def __init__(self, events, stack, policy, tok_per_block: int,
                  kv_bytes_per_token: int, calib: dict, device: str = "server_gpu",
                  occupancy_every: int = 500, legacy: bool = False,
-                 oracle_stalls: bool = False, recompute_scale: float = 1.0):
+                 oracle_stalls: bool = False, recompute_scale: float = 1.0,
+                 record_requests: bool = False):
         self.ev = events
+        self.record_requests = record_requests
         self.stack = stack
         self.policy = policy
         self.tpb = tok_per_block
@@ -200,6 +209,8 @@ class Engine:
         r.fast_capacity_bytes = c.cap[self.fast]
         if self.ev:
             r.sim_span_s = self.ev[-1][0] - self.ev[0][0]
+            r.fast_reserved_bytes_start = c.cap[self.fast] - c.cap_at(self.fast, self.ev[0][0])
+            r.fast_reserved_bytes_end = c.cap[self.fast] - c.cap_at(self.fast, self.ev[-1][0])
         nxt = next_arrival_per_event(self.ev)
 
         # A session's tool call is the gap from its last response ending to its next
@@ -234,7 +245,7 @@ class Engine:
             # serve it from cache: charge full prefill, cache nothing, count it. The
             # legacy path credited such a request with whatever prefix a slower tier
             # happened to hold, which is not attendable without the HBM to hold it.
-            if not self.legacy and n * c.block_bytes > c.cap[self.fast]:
+            if not self.legacy and n * c.block_bytes > c.cap_at(self.fast, t):
                 r.ref_blocks += n
                 miss_tokens = n * self.tpb
                 r.recomputed_tokens += miss_tokens
@@ -243,6 +254,11 @@ class Engine:
                 r.recompute_seconds += recompute_s
                 r.n_requests += 1
                 c.blocked += 1
+                if self.record_requests:
+                    r.per_request.append({"i": step, "t": t, "session": si, "n_blocks": n,
+                                          "hit_blocks": 0, "transfer_s": 0.0,
+                                          "recompute_s": recompute_s, "evict_wait_s": 0.0,
+                                          "ttft_s": recompute_s, "infeasible": True})
                 end = t + api
                 gap = None if nxt[step] is None else max(0.0, nxt[step] - end)
                 self.policy.on_tool_call_start(c, si, end, gap if self.oracle_stalls else None)
@@ -300,6 +316,12 @@ class Engine:
             evict_wait = 0.0 if self.legacy else max(0.0, c.evict_complete_t - t)
 
             r.ttfts.append(transfer_s + recompute_s + evict_wait)
+            if self.record_requests:
+                r.per_request.append({"i": step, "t": t, "session": si, "n_blocks": n,
+                                      "hit_blocks": k, "transfer_s": transfer_s,
+                                      "recompute_s": recompute_s, "evict_wait_s": evict_wait,
+                                      "ttft_s": transfer_s + recompute_s + evict_wait,
+                                      "infeasible": False})
             r.transfer_seconds += transfer_s
             r.recompute_seconds += recompute_s
             r.evict_wait_seconds += evict_wait

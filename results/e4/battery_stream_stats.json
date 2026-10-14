@@ -1,0 +1,28 @@
+{
+ "cells": 185,
+ "cycles": 154411,
+ "cycle_duration_min": {
+  "p10": 39.10390466666625,
+  "p50": 45.32060999999909,
+  "p90": 58.82474066666658
+ },
+ "charge_time_min": {
+  "p10": 10.043421666665624,
+  "p50": 10.202726666666665,
+  "p90": 13.341333333333022
+ },
+ "samples_per_cycle": {
+  "p10": 700.0,
+  "p50": 787.0,
+  "p90": 1234.0
+ },
+ "raw_bytes_per_cycle_p50": 37776.0,
+ "qdlin_points": 0,
+ "protocols": 81,
+ "protocol_coverage": {
+  "protocols": 81,
+  "cells_per_protocol_p50": 2.0,
+  "cells_per_protocol_max": 8
+ },
+ "index": "/storage/scratch1/7/avandevoorde3/edgekv_data/battery/npz/index.json"
+}

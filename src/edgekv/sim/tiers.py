@@ -146,6 +146,10 @@ class TierStack:
     # "fifo": the link is a shared per-direction queue (LinkQueue). "unconstrained":
     # every transfer is priced in isolation, as the 2026-09-30 grid did.
     link_model: str = "fifo"
+    # v3: tier name -> callable(t) giving bytes of that tier occupied by things that are
+    # not KV (instrument buffers, feature stores, analysis, serving non-KV memory).
+    # Empty => every tier is all-KV, as in v2. See analysis/footprint.py.
+    reserved: dict[str, object] = field(default_factory=dict, repr=False)
     _by_name: dict[str, int] = field(default_factory=dict, init=False, repr=False)
     queue: LinkQueue | None = field(default=None, init=False, repr=False)
 

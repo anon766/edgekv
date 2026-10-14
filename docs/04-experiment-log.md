@@ -986,3 +986,34 @@ samples × 6 fields × 8 B (tens of KB). End-to-end runner test passes against a
 
 **Operational:** two processes were killed on the login node (exit 137) during the ingest;
 anything longer than a few seconds now runs under Slurm.
+
+## 2026-10-13 — claude — E4 M0 smoke jobs 14031184 / 14031185: FAILED (storage, then a self-inflicted bug)
+
+```
+config:       scripts/remote/pace/runner_smoke.sbatch @ 22b59d1; smoke (2 ch x 5 cycles, K=600) and smoke4 (4 ch x 12, K=300)
+ran on:       gpu-l40s atl1-1-01-002-4-0 / atl1-1-03-007-31-0, embers, 1 h
+result:       14031184 never served (killed at the 20-min startup deadline, 0-byte server.log);
+              14031185 served after 1,133 s, then the campaign crashed on import
+```
+
+**Why.** Scratch (Lustre) small-file reads were ~40 ms per file tonight (300 files: 11.8 s on
+scratch vs 0.7 s on project storage; `import transformers` from the scratch env took 439 s
+on the login node). vLLM's API server spent ~11 min importing before it even spawned the
+engine core; in September the same env went banner → engine in 39 s. Diagnosed with
+`py-spy dump`, `gdb`, `strace` and `/proc/<pid>/wchan` (`cl_sync_io_wait`). Not a vLLM
+bug, not our flags. Then, while 14031185 was waiting for its server, I rewrote
+`datasets/battery.py` in the working tree and left `load_cells` as a generator for ~10 min;
+the job imported that version and died on `cells.items()`. **Never edit modules under
+`src/` while a job that imports the working tree is queued or running** — or submit from a
+checked-out commit.
+
+**Kept from 14031185 (measured, L40S, vLLM 0.29.0, util 0.9, max-len 131072):** model
+loading 14.32 GiB / 75.8 s; initial free memory 44.05 GiB; `--kv-cache-memory-bytes`
+24,147,656,704 → 421,088 tokens (= 57,344 B/token, consistent with calibration); init engine
+275.6 s with the AOT compile cache hit (5.3 s); CUDA graph capture 4 s. Zero requests served.
+
+**Changes.** `PYTHONUNBUFFERED=1` and a 45-min startup deadline in the sbatch; `KV=auto`
+mode that lets vLLM profile and records the budget it reports; `env.sh` prefers a copy of
+the env on project storage (NFS, ~2 ms/file) once it exists; `load_cells(summary_only=)`
+and `iter_cells` so `stats` no longer needs ~16 GB (it was OOM-killed twice: exit 137 on the
+login node, OUT_OF_MEMORY in job 14031183).

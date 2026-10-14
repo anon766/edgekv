@@ -17,12 +17,20 @@
 #SBATCH --constraint="H100|H200|A100|L40S"
 #SBATCH --cpus-per-task=8
 #SBATCH --mem=64G
-#SBATCH --time=01:00:00
+#SBATCH --time=02:00:00
 #SBATCH --requeue
 #SBATCH --output=results/raw/pace/slurm-%j.out
 set -uo pipefail
 cd "${SLURM_SUBMIT_DIR:-$(dirname "$0")/../../..}"
 source scripts/remote/pace/env.sh
+# Logs must reach server.log as they happen: with stdout redirected to a file Python
+# block-buffers, and a server killed at the startup deadline leaves a 0-byte log
+# (jobs 14031184/85, 2026-10-13: 20 min of nothing, then SIGKILL, no evidence).
+export PYTHONUNBUFFERED=1
+# 2026-10-13: scratch Lustre small-file reads were ~40 ms/file; `import transformers` alone
+# took 439 s and the server needed 19 min to come up. STARTUP_WAIT_S is the deadline;
+# scripts/remote/pace/env.sh prefers the project-storage copy of the env when it exists.
+STARTUP_WAIT_S=${STARTUP_WAIT_S:-2700}
 
 MODEL=${MODEL:-Qwen/Qwen2.5-7B-Instruct}
 NAME=${NAME:-smoke}
@@ -43,7 +51,8 @@ GiB=$((1024*1024*1024))
 GPU_MIB=$(nvidia-smi --query-gpu=memory.total --format=csv,noheader,nounits | head -1)
 LARGE=$(( (GPU_MIB * 9 / 10 - 18 * 1024) * 1024 * 1024 ))
 [ "$LARGE" -gt $((64 * GiB)) ] && LARGE=$((64 * GiB))
-KV=${KV:-$LARGE}
+KV=${KV:-$LARGE}                      # bytes, or "auto": let vLLM profile and report what is available
+[ "$KV" = auto ] && KV_WAS_AUTO=1
 DIR=results/raw/pace/runner/${NAME}_${SLURM_JOB_ID}
 mkdir -p "$DIR"
 echo "$SLURM_JOB_ID" > "$DIR/owner.job"
@@ -61,17 +70,19 @@ fi
     --enable-prefix-caching --enable-prompt-tokens-details --block-size 16 \
     --max-model-len "$MAXLEN" --max-num-seqs "$MAXSEQS" --gpu-memory-utilization 0.9 --seed 0 \
     --hf-overrides '{"rope_scaling":{"rope_type":"yarn","factor":4.0,"original_max_position_embeddings":32768}}' \
-    --kv-cache-memory-bytes "$KV" > "$DIR/server.log" 2>&1 &
+    $([ "$KV" = auto ] || echo --kv-cache-memory-bytes "$KV") > "$DIR/server.log" 2>&1 &
 SERVER_PID=$!
 t0=$(date +%s)
-for _ in $(seq 1 240); do
+for _ in $(seq 1 $(( STARTUP_WAIT_S / 5 ))); do
     curl -sf "http://127.0.0.1:$PORT/health" >/dev/null 2>&1 && break
     kill -0 $SERVER_PID 2>/dev/null || { echo "server died"; tail -40 "$DIR/server.log"; exit 1; }
     sleep 5
 done
-curl -sf "http://127.0.0.1:$PORT/health" >/dev/null 2>&1 || { echo "server did not come up"; exit 1; }
-echo "== server up after $(( $(date +%s) - t0 )) s"
-grep -E "GPU KV cache size|Maximum concurrency" "$DIR/server.log" | head -3
+curl -sf "http://127.0.0.1:$PORT/health" >/dev/null 2>&1 || { echo "server did not come up in $STARTUP_WAIT_S s"; tail -20 "$DIR/server.log"; kill $SERVER_PID; exit 1; }
+echo "== server up after $(( $(date +%s) - t0 )) s; python env $VLLM_ENV"
+grep -iE "GPU KV cache size|Available KV cache memory|Model loading took|Initial free memory" "$DIR/server.log" | head -4
+kv_tokens=$(grep -oE "GPU KV cache size: [0-9,]+ tokens" "$DIR/server.log" | head -1 | tr -d ',' | grep -oE "[0-9]+")
+if [ "$KV" = auto ]; then KV=$(( ${kv_tokens:-0} * 57344 )); echo "== profiled KV budget: $kv_tokens tokens = $KV bytes"; fi
 WALL_BUDGET=$(( WALL_BUDGET - ( $(date +%s) - t0 ) ))
 
 "$PY" -m edgekv.runner.campaign --run-dir "$DIR" --index "$INDEX" --base-url "http://127.0.0.1:$PORT" --model qwen \
@@ -81,9 +92,9 @@ WALL_BUDGET=$(( WALL_BUDGET - ( $(date +%s) - t0 ) ))
     --wall-budget-s "$WALL_BUDGET" > "$DIR/campaign.log" 2>&1
 rc=$?
 tail -15 "$DIR/campaign.log"
-kv_tokens=$(grep -oE "GPU KV cache size: [0-9,]+ tokens" "$DIR/server.log" | head -1 | tr -d ',' | grep -oE "[0-9]+")
 cat > "$DIR/run.json" <<J
-{"run": "$NAME", "kv_cache_memory_bytes": $KV, "kv_cache_size_tokens": ${kv_tokens:-null}, "block_size": 16,
+{"run": "$NAME", "kv_cache_memory_bytes": $KV, "kv_cache_size_tokens": ${kv_tokens:-null}, "kv_budget_source": "$([ -z "${KV_WAS_AUTO:-}" ] && echo flag || echo profiled)", "block_size": 16,
+ "gpu_memory_utilization": 0.9, "server_up_s": $(( $(date +%s) - t0 )),
  "model": "$MODEL", "max_model_len": $MAXLEN, "max_num_seqs": $MAXSEQS, "channels": $CHANNELS, "cycles": $CYCLES, "K": $K,
  "gpu": "$(nvidia-smi --query-gpu=name --format=csv,noheader | head -1)", "slurm_job": "$SLURM_JOB_ID",
  "node": "$(hostname)", "vllm": "$($PY -c 'import vllm;print(vllm.__version__)' 2>/dev/null)", "campaign_rc": $rc,
