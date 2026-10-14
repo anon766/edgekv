@@ -131,3 +131,25 @@ def test_unknown_component_key_is_rejected(tmp_path):
     y.write_text("name: bad\ncycle_s: 1\ncomponents:\n  - {name: a, tier: edge_dram, bytes: 1}\n")
     with pytest.raises(KeyError):
         load_footprint(str(y))
+
+
+def test_vllm_budget_is_recorded_only_from_profiled_runs(tmp_path):
+    import json
+    from edgekv.analysis.footprint import record_vllm_budget, vllm_budget_from_run
+    run = tmp_path / "run"
+    run.mkdir()
+    (run / "server.log").write_text("x\nINFO [gpu_worker.py] Available KV cache memory: 20.00 GiB\n"
+                                    "INFO Model loading took 14.32 GiB memory and 75.8 seconds\n"
+                                    "INFO [kv_cache_utils.py] GPU KV cache size: 374,000 tokens, Maximum concurrency 2.9x\n")
+    (run / "run.json").write_text(json.dumps({"kv_budget_source": "flag", "gpu": "NVIDIA L40S"}))
+    with pytest.raises(ValueError):
+        vllm_budget_from_run(run)
+    (run / "run.json").write_text(json.dumps({"kv_budget_source": "profiled", "gpu": "NVIDIA L40S",
+                                              "gpu_memory_utilization": 0.9, "max_model_len": 131072}))
+    e = vllm_budget_from_run(run)
+    assert e["device"] == "l40s_48g" and e["kv_cache_size_tokens"] == 374000
+    assert e["available_kv_bytes"] == 374000 * 57344 and e["available_kv_gib_logged"] == 20.0
+    p = record_vllm_budget(e, tmp_path / "vllm_kv_budget.yaml")
+    import yaml
+    doc = yaml.safe_load(p.read_text())
+    assert doc["devices"]["l40s_48g"]["measured"] is True and doc["devices"]["l40s_48g"]["slurm_job"] is None

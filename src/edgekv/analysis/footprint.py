@@ -169,10 +169,60 @@ def footprint_from_battery_stats(stats: dict, *, name: str, rich: bool = False,
             "components": comps}
 
 
+GPU_DEVICE_KEYS = {"NVIDIA L40S": "l40s_48g", "NVIDIA A100-SXM4-80GB": "a100_80g", "NVIDIA A100 80GB PCIe": "a100_80g",
+                   "NVIDIA H100 80GB HBM3": "h100_80g", "NVIDIA H200": "h200_141g"}
+VLLM_KV_BUDGET_FILE = pathlib.Path(__file__).resolve().parents[3] / "calibration" / "vllm_kv_budget.yaml"
+
+
+def vllm_budget_from_run(run_dir: str | pathlib.Path) -> dict:
+    """Read what vLLM reported as its KV budget in an executed run. Only a PROFILED run
+    (`KV=auto`: no --kv-cache-memory-bytes) measures what is available; a run that passed the
+    flag merely confirms the flag, and is refused here so the table never holds an assumption
+    dressed as a measurement."""
+    import re
+    run_dir = pathlib.Path(run_dir)
+    runj = json.loads((run_dir / "run.json").read_text())
+    if runj.get("kv_budget_source") != "profiled":
+        raise ValueError(f"{run_dir}: kv_budget_source={runj.get('kv_budget_source')!r}; only a profiled run "
+                         f"(KV=auto) measures the available KV budget")
+    log = (run_dir / "server.log").read_text(errors="replace")
+    m = re.search(r"GPU KV cache size: ([0-9,]+) tokens", log)
+    if not m:
+        raise ValueError(f"{run_dir}/server.log has no 'GPU KV cache size' line")
+    tokens = int(m.group(1).replace(",", ""))
+    kvb = 57_344
+    avail = re.search(r"Available KV cache memory: ([0-9.]+) GiB", log)
+    free = re.search(r"Initial free memory ([0-9.]+) GiB", log)
+    load = re.search(r"Model loading took ([0-9.]+) GiB", log)
+    gpu = runj.get("gpu", "")
+    return {"device": GPU_DEVICE_KEYS.get(gpu, gpu.lower().replace(" ", "_")),
+            "gpu": gpu, "available_kv_bytes": tokens * kvb, "kv_cache_size_tokens": tokens,
+            "available_kv_gib_logged": float(avail.group(1)) if avail else None,
+            "initial_free_gib": float(free.group(1)) if free else None,
+            "model_weights_gib": float(load.group(1)) if load else None,
+            "gpu_memory_utilization": runj.get("gpu_memory_utilization"), "max_model_len": runj.get("max_model_len"),
+            "max_num_seqs": runj.get("max_num_seqs"), "model": runj.get("model"), "vllm": runj.get("vllm"),
+            "block_size": runj.get("block_size"), "kv_bytes_per_token": kvb,
+            "source_run": str(run_dir), "slurm_job": runj.get("slurm_job"), "measured": True,
+            "method": "vLLM profiling at start-up (no --kv-cache-memory-bytes); tokens x 57,344 B/token"}
+
+
+def record_vllm_budget(entry: dict, path: pathlib.Path = VLLM_KV_BUDGET_FILE) -> pathlib.Path:
+    doc = yaml.safe_load(path.read_text()) if path.exists() else None
+    doc = doc or {"_note": ("KV budget vLLM itself reports per GPU class, from profiled runs; written by "
+                            "edgekv.analysis.footprint from-server-log. Never hand-edit (CLAUDE.md rule 7)."),
+                  "devices": {}}
+    doc["devices"][entry["device"]] = {k: v for k, v in entry.items() if k != "device"}
+    path.write_text(yaml.safe_dump(doc, sort_keys=False))
+    return path
+
+
 def main() -> None:
     import argparse
     ap = argparse.ArgumentParser(description=__doc__)
     sub = ap.add_subparsers(dest="cmd", required=True)
+    v = sub.add_parser("from-server-log", help="record the KV budget a profiled run's vLLM reported")
+    v.add_argument("--run", required=True)
     g = sub.add_parser("from-battery-stats", help="write calibration/footprints/<name>.yaml from stats JSON")
     g.add_argument("--stats", required=True)
     g.add_argument("--name", required=True)
@@ -187,6 +237,11 @@ def main() -> None:
     s.add_argument("--sessions", type=int, default=48)
     s.add_argument("--t", type=float, default=100 * 3300.0)
     a = ap.parse_args()
+    if a.cmd == "from-server-log":
+        e = vllm_budget_from_run(a.run)
+        p = record_vllm_budget(e)
+        print(f"{e['device']}: {e['available_kv_bytes']/1e9:.2f} GB ({e['kv_cache_size_tokens']:,} tokens) -> {p}")
+        return
     if a.cmd == "from-battery-stats":
         stats = json.loads(pathlib.Path(a.stats).read_text())
         doc = footprint_from_battery_stats(stats, name=a.name, rich=a.rich,
