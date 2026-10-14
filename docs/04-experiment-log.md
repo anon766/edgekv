@@ -1078,3 +1078,11 @@ two cycles: the MATR cells run at **p50 38.0 / p90 40.8 / p99 42.7 °C** under 4
 (measured over 154,411 cycles). Limit raised to 43 °C (above p99); capacity-drop and
 IR-jump rules fire on 0.02 % of cycle pairs and stay. M1 (14032335) was cancelled before it
 started and is resubmitted with the fixes.
+
+**Addendum (M2a re-run with content-keyed replay):** still 35/38 exact. The three misses are
+the three *other* channels' first requests: all four first requests were submitted within 1.1 s
+and produced their first token in the same step at 1.997 s (the grammar compile stalled the
+batch); channel 3's 304-token system prompt was computed first and credited to the other three,
+while the timing model, which admits at first-token time, sees four simultaneous admissions and
+no computed blocks to hit. A within-batch ordering ambiguity of the timing model under
+simultaneous starts, not a hashing error; it will recur only at round boundaries in M1.
