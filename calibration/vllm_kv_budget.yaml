@@ -1,0 +1,22 @@
+_note: KV budget vLLM itself reports per GPU class, from profiled runs; written by
+  edgekv.analysis.footprint from-server-log. Never hand-edit (CLAUDE.md rule 7).
+devices:
+  l40s_48g:
+    gpu: NVIDIA L40S
+    available_kv_bytes: 27077378048
+    kv_cache_size_tokens: 472192
+    available_kv_gib_logged: 25.22
+    initial_free_gib: null
+    model_weights_gib: 14.32
+    gpu_memory_utilization: 0.9
+    max_model_len: 131072
+    max_num_seqs: 8
+    model: Qwen/Qwen2.5-7B-Instruct
+    vllm: 0.29.0
+    block_size: 16
+    kv_bytes_per_token: 57344
+    source_run: results/raw/pace/runner/smoke4_14032055
+    slurm_job: '14032055'
+    measured: true
+    method: vLLM profiling at start-up (no --kv-cache-memory-bytes); tokens x 57,344
+      B/token

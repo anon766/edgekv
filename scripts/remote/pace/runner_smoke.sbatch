@@ -70,6 +70,7 @@ fi
     --enable-prefix-caching --enable-prompt-tokens-details --block-size 16 \
     --max-model-len "$MAXLEN" --max-num-seqs "$MAXSEQS" --gpu-memory-utilization 0.9 --seed 0 \
     --hf-overrides '{"rope_scaling":{"rope_type":"yarn","factor":4.0,"original_max_position_embeddings":32768}}' \
+    --structured-outputs-config '{"disable_any_whitespace": true}' \
     $([ "$KV" = auto ] || echo --kv-cache-memory-bytes "$KV") > "$DIR/server.log" 2>&1 &
 SERVER_PID=$!
 t0=$(date +%s)

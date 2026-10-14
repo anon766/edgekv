@@ -1038,3 +1038,43 @@ Also corrected today in the write-ups (inventory pass, `docs/17` §1.5): the v1 
 "~40 %" → **34 %** (`link_utilisation_a100_80g_v2.csv`); offload bytes "3.2 TB" / "3.3 TB" →
 3.1–3.5 TB by regime (3.1 TB in `coding`); AgentX median chain 1,387 blocks (whole trace)
 vs 1,552 (finding-01's 40-session sample) now say which is which.
+
+## 2026-10-13 — claude — E4 M0 smoke 14032055: COMPLETED; gates, findings, two agent bugs fixed before M1
+
+```
+config:       runner_smoke.sbatch @ 22b59d1+ (project-storage env), smoke4: 4 channels x 12 cycles, K=300, KV=auto
+ran on:       gpu-l40s atl1-1-01-002-4-0, 7 min 29 s wall (server up 226 s; campaign 121 s wall = 17.3 h physical)
+output:       results/raw/pace/runner/smoke4_14032055/ (38 requests, compare.json), calibration/vllm_kv_budget.yaml
+```
+
+**Measured (SM):** vLLM 0.29 profiles **25.22 GiB = 472,192 tokens = 27.08 GB** of KV on an L40S at
+0.9 utilisation after 14.32 GiB of weights (spec-sheet subtraction said 32 GB; the kv_bench
+calibration at 0.6 utilisation said 10.25 GB). Recorder and `/metrics` agree **exactly** (44,945
+prompt tokens, 38,864 cached, 0 preemptions). Every row carries token ids, cached tokens and
+TTFT; the per-session prefix property holds on 33/33 pairs (strict form 31/33). Contexts grow
+~165 tokens per cycle (426 → 2,236 tokens over 12 cycles); 86.5 % of prompt tokens were served
+from cache. Hit TTFT on this GPU: 38–54 ms for 2k-token prompts with ~200 uncached tokens.
+
+**Pre-registered gates on this run:** M0 recorder **fail** (parsed 36/38 = 94.7 % < 99 %;
+everything else passed); M1 counters **pass** (after fixing a 0.0-is-falsy bug in the script);
+M2a cache model **fail** (within one block on 35/38 = 92 %: `apc_sim` namespaces sessions and
+missed the 304-token system prompt three channels shared — the server hit it; the E2 "no
+cross-session sharing" convention is wrong for this workload); M2b Engine server_only
+**pass** (hit rate 86.47 % vs 86.47 %, 38/38 within one block, chain = prompt + output);
+M2c TTFT **fail** as written (3 % within ±10 %: the "fastest row" floor already contains its
+own prefill, and at 40 ms a 10 % window is HTTP noise — the gate needs the planned
+full-hit floor bench and longer prompts, both of which M1 provides). Contended first-round rows
+measured 20–27× the prediction: grammar compilation for the JSON schema on the first requests
+(no warm-up rows were issued) plus four simultaneous starts.
+
+**Two agent bugs (would have wrecked M1):** (1) on 2 of the 4 first requests Qwen2.5-7B under
+the xgrammar schema emitted a complete decision then **tabs until max_tokens** (finish =
+length, unparseable); the agent then wrote a literal `"reason":"unparsed"` fallback into the
+transcript and the model **imitated it for the next 10 cycles**, answering "continue" through
+37 °C excursions. Fixed: `--structured-outputs-config '{"disable_any_whitespace": true}'` on
+the server, a lenient/repairing parser, and a canonical re-serialised decision in the
+transcript (never a marker string). (2) The 36 °C anomaly rule flagged 2 of 4 channels within
+two cycles: the MATR cells run at **p50 38.0 / p90 40.8 / p99 42.7 °C** under 4C charging
+(measured over 154,411 cycles). Limit raised to 43 °C (above p99); capacity-drop and
+IR-jump rules fire on 0.02 % of cycle pairs and stay. M1 (14032335) was cancelled before it
+started and is resubmitted with the fixes.

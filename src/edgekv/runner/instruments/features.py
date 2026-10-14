@@ -23,7 +23,9 @@ import numpy as np
 from edgekv.runner.datasets.battery import CycleRecord
 
 # Anomaly rules a lab would actually configure. Sources in the docstrings of each rule.
-T_MAX_LIMIT_C = 36.0        # chamber is 30 C; Attia reports anomalies via temperature; a 6 C excursion is a flag
+T_MAX_LIMIT_C = 43.0        # chamber is 30 C, but the MATR cells run hot under 4C charging: per-cycle Tmax over
+                            # all 185 cells is p50 38.0 / p90 40.8 / p99 42.7 / max 44.7 C (measured 2026-10-13);
+                            # 36 C fired on 72 % of cycles in the smoke run. 43 C = above p99: a genuine excursion
 QD_DROP_FRAC = 0.03         # single-cycle capacity drop > 3 % of previous cycle
 IR_JUMP_FRAC = 0.10         # internal resistance jump > 10 % cycle-to-cycle
 QD_EOL_FRAC = 0.80          # end of life: 80 % of nominal (1.1 Ah) -- Severson/Attia definition

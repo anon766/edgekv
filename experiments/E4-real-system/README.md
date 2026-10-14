@@ -68,3 +68,11 @@ edge hardware until M7; the GPSS condition until it is run.
   on an 80 GB card after 14.3 GiB of weights and the activation workspace, so M1 records the
   budget vLLM actually reports and the comparison uses that. The M1 acceptance thresholds above
   are unchanged.
+- **2026-10-13** Smoke 14032055 **completed** (38 requests, 4 channels, 121 s wall = 17.3 h physical).
+  Gates: recorder fail on parse rate only (94.7 %); counters pass; cache model fail (92 % within one
+  block: `apc_sim` has no cross-session sharing and the channels share a 304-token system prompt);
+  Engine server_only **pass** (86.47 % = 86.47 %, 38/38 within one block); TTFT fail as written
+  (floor definition + 40 ms scale). Profiled L40S budget 27.08 GB recorded. Two agent bugs found
+  and fixed (whitespace-run structured outputs imitated as "unparsed"; 36 °C rule fires on 72 % of
+  real cycles → 43 °C = p99). M1 14032335 cancelled unstarted; resubmitted with the fixes (see below).
+  Details: `docs/04-experiment-log.md`.

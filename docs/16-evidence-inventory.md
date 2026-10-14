@@ -76,3 +76,4 @@ Duration-at-fixed-rate stated as both established and not; upstream utilisation 
 | Run | What it measured | Status | Artifact |
 |---|---|---|---|
 | smoke 14031185 (2026-10-13) | vLLM 0.29 on L40S: model 14.32 GiB, 24.1 GB KV = 421,088 tokens, start-up 19 min under degraded scratch | SM (start-up only; 0 requests) | `docs/04-experiment-log.md` 2026-10-13 |
+| smoke 14032055 (2026-10-13) | L40S profiled KV budget 27.08 GB (spec sheet said 32 GB); recorder = `/metrics` exactly; Engine server_only reproduces the server's hit rate (86.47 %) and per-request hits (38/38); `apc_sim` misses cross-session system-prompt sharing (92 % within a block); context grows ~165 tokens/cycle; hit TTFT 38–54 ms at 2k tokens | SM (4 channels × 12 cycles, K = 300) | `results/raw/pace/runner/smoke4_14032055/compare.json` |

@@ -99,8 +99,10 @@ def counters_vs_metrics(rows: list[dict], metrics: list[dict], bs: int) -> dict:
     for unit, scale in (("tokens", 1), ("blocks", bs)):
         out[f"queries_rel_err_{unit}"] = abs(dq * scale - rec_prompt) / rec_prompt if rec_prompt else None
         out[f"hits_rel_err_{unit}"] = abs(dh * scale - rec_cached) / rec_cached if rec_cached else None
-    best = min((out["queries_rel_err_tokens"] or 9), (out["queries_rel_err_blocks"] or 9))
-    besth = min((out["hits_rel_err_tokens"] or 9), (out["hits_rel_err_blocks"] or 9))
+    def _nz(v):
+        return 9.0 if v is None else v
+    best = min(_nz(out["queries_rel_err_tokens"]), _nz(out["queries_rel_err_blocks"]))
+    besth = min(_nz(out["hits_rel_err_tokens"]), _nz(out["hits_rel_err_blocks"]))
     out["note"] = ("the metrics deltas span the scrapes, not the recorder's rows exactly (requests before the first "
                    "scrape or after the last are missed); a small drift is scrape timing, not the recorder")
     out["pass"] = best <= THRESH["m1_counter_tol"] and besth <= THRESH["m1_counter_tol"]

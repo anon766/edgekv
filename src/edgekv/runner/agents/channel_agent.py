@@ -5,6 +5,8 @@ per cycle), so it accumulates the way a real agent's does; what it sees per cycl
 processed observation from instruments/features.py, never raw samples."""
 from __future__ import annotations
 
+import json
+
 from dataclasses import dataclass
 
 from edgekv.runner.agents.llm import ChatClient, ChatResult
@@ -50,6 +52,13 @@ class ChannelAgent:
         dec = ChannelDecision(action, str(p.get("reason", res.text[:240])), float(p.get("confidence", 0.0) or 0.0), res)
         # the transcript carries the normalised decision so the prefix is byte-stable and short
         self.transcript.append_user(user)
-        self.transcript.append_assistant(res.text if res.parsed else f'{{"action":"{action}","reason":"unparsed","confidence":0}}')
+        # The transcript carries a canonical JSON decision: the model's own (re-serialised, so a
+        # repaired or whitespace-padded answer does not teach it to pad), or a neutral one. Never
+        # a marker string: in smoke 14032055 the literal "unparsed" was imitated for 10 cycles.
+        if res.parsed:
+            canon = json.dumps({"action": action, "reason": dec.reason[:160], "confidence": round(dec.confidence, 2)})
+        else:
+            canon = json.dumps({"action": "continue", "reason": "no clear anomaly this cycle; keep cycling", "confidence": 0.5})
+        self.transcript.append_assistant(canon)
         self.round_idx += 1
         return dec

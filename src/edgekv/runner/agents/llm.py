@@ -22,6 +22,32 @@ from typing import Any
 import httpx
 
 
+def parse_json_lenient(text: str) -> dict | None:
+    """json.loads, then two repairs for what a grammar-constrained Qwen2.5 actually emits:
+    (1) the first JSON object followed by anything; (2) an object whose closing braces never
+    came because the model ran out of tokens emitting whitespace (smoke 14032055: a valid
+    body, then tabs until max_tokens, finish_reason=length). Returns None if neither works."""
+    try:
+        v = json.loads(text)
+        return v if isinstance(v, dict) else None
+    except json.JSONDecodeError:
+        pass
+    s = text.strip()
+    try:
+        v, _ = json.JSONDecoder().raw_decode(s)
+        return v if isinstance(v, dict) else None
+    except json.JSONDecodeError:
+        pass
+    if s.count('"') % 2 == 1:
+        s += '"'
+    s += "}" * max(0, s.count("{") - s.count("}"))
+    try:
+        v = json.loads(s)
+        return v if isinstance(v, dict) else None
+    except json.JSONDecodeError:
+        return None
+
+
 @dataclass
 class ChatResult:
     text: str
@@ -122,10 +148,7 @@ class ChatClient:
         text = "".join(text_parts)
         parsed = None
         if json_schema is not None and text:
-            try:
-                parsed = json.loads(text)
-            except json.JSONDecodeError:
-                parsed = None
+            parsed = parse_json_lenient(text)
         ptd = (usage.get("prompt_tokens_details") or {}) if usage else {}
         return ChatResult(
             text=text, parsed=parsed, prompt_token_ids=prompt_ids, output_token_ids=out_ids,

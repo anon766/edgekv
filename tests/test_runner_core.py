@@ -86,3 +86,14 @@ def test_manifest_round_trip_and_calibration_freeze(tmp_path):
     assert m2.status == "running"
     m.finish(tmp_path)
     assert RunManifest.load(tmp_path).status == "completed"
+
+
+def test_lenient_json_parse_repairs_whitespace_truncation():
+    from edgekv.runner.agents.llm import parse_json_lenient
+    assert parse_json_lenient('{"action":"flag","reason":"t","confidence":0.9}') == {"action": "flag", "reason": "t", "confidence": 0.9}
+    # smoke 14032055: body complete, closing brace never emitted, tabs until max_tokens
+    assert parse_json_lenient('{"action":"flag","reason":"temperature_excursion:36.7C"' + "\t" * 40)["action"] == "flag"
+    assert parse_json_lenient('{"action":"stop","reason":"x","confidence":0.4}\n\n junk')["action"] == "stop"
+    assert parse_json_lenient('{"action":"stop","reason":"cut off mid str') == {"action": "stop", "reason": "cut off mid str"}
+    assert parse_json_lenient("not json at all") is None
+    assert parse_json_lenient("[1,2]") is None
