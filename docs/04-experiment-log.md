@@ -1388,3 +1388,10 @@ server, warm); at 8 GiB the replay reproduces the cycle-77 eviction and its TTFT
 the recording's from minute 80 — the closed-loop campaign at that budget shows the same
 onset. The difference between the two loops at 8 channels is therefore small; it will matter
 at 48, where the closed loop's answers took seconds.
+
+## 2026-10-14 — claude — A100 TTFT-vs-cached-context calibrated (job 14041135)
+
+In-process bench on the A100 80GB PCIe, 224 uncached tokens: 19.4 ms with no context → 46.9 ms at
+16k → 60.4 ms at 24k → 74.4 ms at 32k cached tokens; **1.67 ms per 1,000 cached tokens** (L40S:
+1.41). `calibration/pace_gpu_a100.yaml` `ttft_context.server_gpu`. The serving-path probes
+(14044505/07) will supply the floor the gate needs; this slope is what `recompute_time()` lacks.

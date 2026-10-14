@@ -6,9 +6,9 @@ meta:
   machine: pace_gpu
   measured_by: avandevoorde3
   measured_on: '2026-10-14'
-  slurm_job: '14035926'
-  node: atl1-1-01-002-10-0.pace.gatech.edu
-  git_sha: fb98d39
+  slurm_job: '14041135'
+  node: atl1-1-01-002-28-0.pace.gatech.edu
+  git_sha: 3dec3d9
   runs:
     hbm_bench:
       measured_on: '2026-10-14'
@@ -39,6 +39,9 @@ meta:
       gpu: NVIDIA A100 80GB PCIe
       node: atl1-1-01-002-10-0.pace.gatech.edu
       slurm_job: '14035926'
+    ttft_context_bench:
+      measured_on: '2026-10-14'
+      gpu: NVIDIA A100-SXM4-80GB
 tiers:
   server_dram:
     read_bw: 26760000000.0
@@ -238,3 +241,53 @@ prefill:
       tok_per_s: 3240.6
       resid_powerlaw_pct: -31.4
       resid_quadratic_pct: -0.728
+ttft_context:
+  server_gpu:
+    model: Qwen/Qwen2.5-7B-Instruct
+    gpu: NVIDIA A100-SXM4-80GB
+    measured_on: '2026-10-14'
+    slurm_job: '14041135'
+    uncached_tokens: 224
+    reps: 5
+    fit_linear:
+      a: 0.019561
+      b_per_token: 1.6687e-06
+      max_abs_resid_pct: 2.0682
+    ms_per_1k_context_tokens: 1.669
+    method: LLM.generate(max_tokens=1) on L cached random tokens + `uncached_tokens` fresh ones, prefix
+      caching on, median of reps; the context is populated by one prior generate
+    raw_points:
+    - context_tokens: 1024
+      median_s: 0.021718
+      min_s: 0.021557
+      no_context_median_s: 0.019936
+    - context_tokens: 2048
+      median_s: 0.022677
+      min_s: 0.022621
+      no_context_median_s: 0.019369
+    - context_tokens: 4096
+      median_s: 0.026453
+      min_s: 0.026037
+      no_context_median_s: 0.019301
+    - context_tokens: 8192
+      median_s: 0.033007
+      min_s: 0.03269
+      no_context_median_s: 0.019653
+    - context_tokens: 16384
+      median_s: 0.046911
+      min_s: 0.046428
+      no_context_median_s: 0.019352
+    - context_tokens: 24576
+      median_s: 0.060412
+      min_s: 0.060214
+      no_context_median_s: 0.0195
+    - context_tokens: 32768
+      median_s: 0.074408
+      min_s: 0.073902
+      no_context_median_s: 0.019317
+    hf_overrides:
+      rope_scaling:
+        rope_type: yarn
+        factor: 1.01
+        original_max_position_embeddings: 32768
+        rope_theta: 1000000
