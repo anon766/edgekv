@@ -165,3 +165,30 @@ def test_open_loop_replay_reproduces_the_recorded_requests(index, tmp_path):
     c = subprocess.run([sys.executable, "-m", "edgekv.analysis.runner_compare", "--run", str(tmp_path / "replay"),
                         "--allow-calibration-drift"], capture_output=True, text=True, timeout=300)
     assert c.returncode == 0, c.stderr[-1500:]
+
+
+def test_step_cadence_adds_a_charge_step_observation_per_cycle(index, tmp_path):
+    from tests.fake_vllm import FakeVLLM
+    from edgekv.runner.campaign import Campaign, CampaignConfig
+    from edgekv.runner.to_schema import read_rows
+    import asyncio
+    srv = FakeVLLM(latency_s=0.005).start()
+    try:
+        cfg = CampaignConfig(run_dir=str(tmp_path / "run"), index_json=str(index), base_url=srv.base_url,
+                             model="fake", n_channels=2, n_cycles=4, K=20000.0, seed=1, cadence="step",
+                             checkpoint_cycles=(10,), daq_hold_phys_s=5.0, metrics_every_s=0.5,
+                             kv_cache_memory_bytes=1 << 30, max_num_seqs=4)
+        out = asyncio.run(Campaign(cfg).run())
+    finally:
+        srv.stop()
+    rows = [r for r in read_rows(tmp_path / "run") if r["role"] == "channel"]
+    phases = [r["phase"] for r in rows]
+    assert phases.count("charge") == phases.count("cycle") == 2 * 4, phases
+    tools = {t["name"] for r in rows for t in r["tool_calls"]}
+    assert tools == {"read_cycle", "read_charge_step"}
+    # per channel the charge event precedes the cycle event of the same cycle, and the charge gap is shorter
+    for ch in (0, 1):
+        rs = sorted((r for r in rows if r["channel"] == ch), key=lambda r: r["submit_timestamp"])
+        assert [r["phase"] for r in rs[:4]] == ["charge", "cycle", "charge", "cycle"]
+        assert rs[0]["tool_calls"][0]["phys_duration_s"] < rs[1]["tool_calls"][0]["phys_duration_s"]
+    assert out["requests"] >= 16

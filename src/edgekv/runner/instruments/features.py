@@ -90,10 +90,33 @@ def anomalies(cycles: list[CycleRecord], k: int) -> list[str]:
     return out
 
 
-def observation(cycles: list[CycleRecord], k: int, ref_cycle: int = 10, mode: str = "summary") -> Observation:
+def charge_step_observation(cycles: list[CycleRecord], k: int) -> Observation:
+    """cadence=step: what the host can report when the fast-charge step of cycle k has ended
+    (80 % SOC checkpoint): charge time and the IR pulse taken there. Capacity, temperature
+    maxima and the discharge-curve features belong to the end of the cycle. The MATR per-cycle
+    record has no within-step temperature trace, so none is claimed."""
+    c = cycles[k]
+    d = {"cycle": c.cycle, "phase": "charge_step_complete",
+         "charge_time_min": round(c.charge_time_min, 2) if np.isfinite(c.charge_time_min) else None,
+         "ir_mohm": round(1000 * c.ir, 3) if np.isfinite(c.ir) else None}
+    an = []
+    if k > 0:
+        p = cycles[k - 1]
+        if np.isfinite(c.ir) and np.isfinite(p.ir) and p.ir > 0 and (c.ir - p.ir) / p.ir > IR_JUMP_FRAC:
+            an.append(f"ir_jump:{100 * (c.ir - p.ir) / p.ir:.1f}%")
+    d["anomalies"] = an
+    obs = Observation(data=d, bytes_raw=int(c.raw_bytes * (c.charge_time_min / c.duration_min)) if (np.isfinite(c.charge_time_min) and c.duration_min > 0) else 0, bytes_processed=0)
+    obs.bytes_processed = len(obs.json().encode())
+    return obs
+
+
+def observation(cycles: list[CycleRecord], k: int, ref_cycle: int = 10, mode: str = "summary", phase: str = "cycle") -> Observation:
     """Observation for cycle index k. `mode`:
        summary  - per-cycle scalars + dQ features (ordinary condition, ~150 tokens)
-       rich     - adds a 20-point dQ/dV sketch and the temperature trace sketch (~400 tokens)"""
+       rich     - adds a 20-point dQ/dV sketch and the temperature trace sketch (~400 tokens)
+       phase="charge" returns the charge-step observation instead (cadence=step)."""
+    if phase == "charge":
+        return charge_step_observation(cycles, k)
     c = cycles[k]
     d = {
         "cycle": c.cycle,

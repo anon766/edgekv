@@ -96,7 +96,8 @@ class Campaign:
         if not replay:
             replay = all_cells
         self.cells = replay
-        self.cycler = ArbinCycler(replay, self.clock, cfg.n_channels, cfg.n_cycles, cfg.daq_hold_phys_s, cfg.seed)
+        self.cycler = ArbinCycler(replay, self.clock, cfg.n_channels, cfg.n_cycles, cfg.daq_hold_phys_s, cfg.seed,
+                                  split_charge=(cfg.cadence == "step"))
         self.planner = ThompsonPlanner(sorted(protocol_table(replay)), seed=cfg.seed)
         self.client = ChatClient(cfg.base_url, cfg.model, max_inflight=cfg.max_inflight)
         self.recorder = RequestRecorder(self.dir, self.clock, cfg.kv_cache_memory_bytes, cfg.max_num_seqs)
@@ -131,19 +132,20 @@ class Campaign:
             ev = await self.cycler.read_cycle(channel)
             if ev is None:
                 run.outcome = run.outcome or "finished"; break
-            run.cycles.append(ev.record)
-            obs = observation(cell.cycles, ev.cycle_idx, 10, self.cfg.observation_mode)
-            tool = ToolCallRecord("read_cycle", self.cycler.device_id, ev.phys_start_s, ev.phys_end_s - ev.phys_start_s,
+            if ev.phase == "cycle":
+                run.cycles.append(ev.record)
+            obs = observation(cell.cycles, ev.cycle_idx, 10, self.cfg.observation_mode, phase=ev.phase)
+            tool = ToolCallRecord("read_cycle" if ev.phase == "cycle" else "read_charge_step", self.cycler.device_id, ev.phys_start_s, ev.phys_end_s - ev.phys_start_s,
                                   ev.wall_end - ev.wall_start, "ok")
             pend = self.recorder.start(f"channel-{channel}-{info['cell']}", "channel", run.agent.transcript.render(
                 f"Cycle observation (channel {channel}): {obs.json()}\nDecision:"), [tool],
-                {"channel": channel, "cell": info["cell"], "protocol": info["protocol"], "cycle": ev.record.cycle,
+                {"channel": channel, "cell": info["cell"], "protocol": info["protocol"], "cycle": ev.record.cycle, "phase": ev.phase,
                  "bytes_raw": obs.bytes_raw, "bytes_processed": obs.bytes_processed, "daq_wait_wall_s": ev.daq_wait_wall_s})
             dec = await run.agent.decide(obs.json(), request_id=f"ch{channel}-cyc{ev.record.cycle}-{int(time.time()*1000)%100000000}")
             await self.recorder.finish(pend, dec.result)
-            run.decisions.append({"cycle": ev.record.cycle, "action": dec.action, "reason": dec.reason,
+            run.decisions.append({"cycle": ev.record.cycle, "phase": ev.phase, "action": dec.action, "reason": dec.reason,
                                   "confidence": dec.confidence, "anomalies": obs.data.get("anomalies", [])})
-            if ev.record.cycle in self.cfg.checkpoint_cycles and channel == 0:
+            if ev.phase == "cycle" and ev.record.cycle in self.cfg.checkpoint_cycles and channel == 0:
                 asyncio.create_task(self._checkpoint(f"cycle {ev.record.cycle}"))
             if dec.action == "flag" and not obs.data.get("anomalies"):
                 # Human review gate (labgen's manual_confirm semantics): a flag with no configured
@@ -201,7 +203,7 @@ class Campaign:
                 await self.recorder.finish(pend, plan.result)
                 assigned = plan.protocols
                 self.cycler = ArbinCycler({**self.cells}, self.clock, self.cfg.n_channels, self.cfg.n_cycles,
-                                          self.cfg.daq_hold_phys_s, self.cfg.seed + rnd + 1)
+                                          self.cfg.daq_hold_phys_s, self.cfg.seed + rnd + 1, split_charge=(self.cfg.cadence == "step"))
                 self.cycler._taken = set(c for r in self.runs.values() for c in [r.cycles and None] if c)  # keep pool fresh per round
         finally:
             stop_metrics.set()
@@ -239,6 +241,8 @@ def main() -> None:
     ap.add_argument("--K", type=float, default=48.0)
     ap.add_argument("--seed", type=int, default=0)
     ap.add_argument("--observation-mode", default="summary", choices=["summary", "rich"])
+    ap.add_argument("--cadence", default="cycle", choices=["cycle", "step"],
+                    help="step: a second observation after the fast-charge step (the protocol's 80 %% SOC checkpoint)")
     ap.add_argument("--campaign-mode", default="appended", choices=["appended", "resorted"])
     ap.add_argument("--kv-cache-memory-bytes", type=int, default=None)
     ap.add_argument("--max-num-seqs", type=int, default=None)
@@ -250,7 +254,7 @@ def main() -> None:
     a = ap.parse_args()
     cfg = CampaignConfig(run_dir=a.run_dir, index_json=a.index, base_url=a.base_url, model=a.model,
                          n_channels=a.channels, n_cycles=a.cycles, rounds=a.rounds, K=a.K, seed=a.seed,
-                         observation_mode=a.observation_mode, campaign_mode=a.campaign_mode,
+                         observation_mode=a.observation_mode, campaign_mode=a.campaign_mode, cadence=a.cadence,
                          kv_cache_memory_bytes=a.kv_cache_memory_bytes, max_num_seqs=a.max_num_seqs,
                          max_inflight=a.max_inflight,
                          predictor_batches=tuple(x for x in a.predictor_batches.split(",") if x),

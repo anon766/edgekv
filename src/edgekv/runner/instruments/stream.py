@@ -25,6 +25,7 @@ class CycleEvent:
     wall_start: float
     wall_end: float
     daq_wait_wall_s: float = 0.0  # time spent waiting for the shared acquisition host
+    phase: str = "cycle"          # "cycle" (after discharge) or "charge" (after the fast-charge step; cadence=step)
 
 
 @dataclass
@@ -34,8 +35,10 @@ class CycleStream:
     channel: int
     start_cycle_idx: int = 0
     stop_after_idx: int | None = None    # last cycle index to emit (inclusive)
+    split_charge: bool = False           # cadence=step: emit a "charge" event at the end of the charge step too
     _idx: int = field(init=False)
     _phys_cursor: float = field(init=False)
+    _charge_done: bool = field(init=False, default=False)
 
     def __post_init__(self) -> None:
         self._idx = self.start_cycle_idx
@@ -54,7 +57,20 @@ class CycleStream:
         rec = self.cell.cycles[self._idx]
         phys_start = self._phys_cursor
         wall_start = self.clock.wall()
-        await self.clock.sleep_physical(max(rec.duration_min, 0.0) * 60.0)
+        charge_s = rec.charge_time_min * 60.0 if (self.split_charge and rec.charge_time_min == rec.charge_time_min
+                                                  and 0 < rec.charge_time_min < rec.duration_min) else 0.0
+        if charge_s and not self._charge_done:
+            # the 80 % SOC checkpoint of the protocol: the charge step (9-13 min) has ended, the IR
+            # pulse has been taken; the observation host reports without the acquisition hold
+            await self.clock.sleep_physical(charge_s)
+            self._charge_done = True
+            phys_end = self.clock.phys()
+            ev = CycleEvent(self.channel, self.cell.cell_id, self._idx, rec, phys_start, phys_end,
+                            wall_start, self.clock.wall(), 0.0, phase="charge")
+            self._phys_cursor = phys_end
+            return ev
+        await self.clock.sleep_physical(max(rec.duration_min * 60.0 - (charge_s if self._charge_done else 0.0), 0.0))
+        self._charge_done = False
         wait = 0.0
         if daq_lock is not None and daq_hold_phys_s > 0:
             t = self.clock.wall()

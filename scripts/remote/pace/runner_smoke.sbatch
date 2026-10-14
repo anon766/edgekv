@@ -40,6 +40,7 @@ K=${K:-600}
 ROUNDS=${ROUNDS:-1}
 OBS=${OBS:-summary}
 CMODE=${CMODE:-appended}
+CADENCE=${CADENCE:-cycle}             # cycle | step (two observations per cycle)
 MAXSEQS=${MAXSEQS:-8}
 MAXLEN=${MAXLEN:-131072}
 INDEX=${INDEX:-/storage/scratch1/7/avandevoorde3/edgekv_data/battery/npz/index.json}
@@ -92,7 +93,7 @@ WALL_BUDGET=$(( WALL_BUDGET - ( $(date +%s) - t0 ) ))
 
 "$PY" -m edgekv.runner.campaign --run-dir "$DIR" --index "$INDEX" --base-url "http://127.0.0.1:$PORT" --model qwen \
     --channels "$CHANNELS" --cycles "$CYCLES" --rounds "$ROUNDS" --K "$K" --seed "${SEED:-0}" \
-    --observation-mode "$OBS" --campaign-mode "$CMODE" --kv-cache-memory-bytes "$KV" --max-num-seqs "$MAXSEQS" \
+    --observation-mode "$OBS" --campaign-mode "$CMODE" --cadence "$CADENCE" --kv-cache-memory-bytes "$KV" --max-num-seqs "$MAXSEQS" \
     --predictor-batches "$PREDICTOR_BATCHES" --replay-batches "$REPLAY_BATCHES" \
     --wall-budget-s "$WALL_BUDGET" > "$DIR/campaign.log" 2>&1
 rc=$?

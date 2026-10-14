@@ -68,6 +68,7 @@ class ArbinCycler:
     daq_hold_phys_s: float = 20.0     # per-cycle acquisition/transfer hold on the shared host (assumption, labelled)
     seed: int = 0
     device_id: str = "cycler_1"
+    split_charge: bool = False        # cadence=step: a second observation after the charge step
     channels: dict[int, ChannelState] = field(init=False)
     _taken: set[str] = field(init=False, default_factory=set)
     _daq: asyncio.Lock = field(init=False, default_factory=asyncio.Lock)
@@ -109,7 +110,7 @@ class ArbinCycler:
         cell = self.cells[cell_id]
         last = min(self.max_cycles, cell.n_cycles) - 1
         st.cell_id, st.protocol, st.requested_protocol, st.substituted = cell_id, protocol, requested, substituted
-        st.stream = CycleStream(cell, self.clock, channel, 0, last)
+        st.stream = CycleStream(cell, self.clock, channel, 0, last, split_charge=self.split_charge)
         st.status, st.stop_reason, st.cycles_done = "running", None, 0
         st.started_phys_s = self.clock.phys()
         self.log.append({"action": "start_protocol", "channel": channel, "requested": requested,
@@ -128,9 +129,10 @@ class ArbinCycler:
         if ev is None:
             st.status = "finished"
             return None
-        st.cycles_done += 1
-        if st.stream.remaining() == 0:
-            st.status = "finished"
+        if ev.phase == "cycle":
+            st.cycles_done += 1
+            if st.stream.remaining() == 0:
+                st.status = "finished"
         return ev
 
     def stop(self, channel: int, reason: str, flagged: bool = False) -> dict:
