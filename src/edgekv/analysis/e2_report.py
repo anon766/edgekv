@@ -122,7 +122,8 @@ CELL = ["topology", "device", "link", "regime", "policy", "sessions"]
 # last -- which is how the arrival-window rows silently displaced the amortised
 # stall-offload cells until 2026-10-12.
 OPT = ["cost_model", "edge_prefill_slowdown", "kv_bytes_scale", "arrival_window_s", "edge_nvme_bytes",
-       "server_hbm_bytes", "server_dram_bytes"]
+       "server_hbm_bytes", "server_dram_bytes",
+       "data_footprint", "device_kv_budget_from"]
 DEFAULT_SERVER_HBM, DEFAULT_SERVER_DRAM = 64e9, 512e9
 DEFAULT_EDGE_NVME = 1e12   # the literal every row before 2026-10-12 was produced under
 
@@ -170,7 +171,8 @@ def load_rows(paths) -> pd.DataFrame:
                  ("arrival_window_s", 7200.0), ("edge_nvme_bytes", DEFAULT_EDGE_NVME),
                  ("server_hbm_bytes", DEFAULT_SERVER_HBM), ("server_dram_bytes", DEFAULT_SERVER_DRAM),
                  ("evict_wait_seconds", 0.0), ("link_queue_wait_seconds", 0.0),
-                 ("ttft_p99", np.nan), ("link_backlog_max_s", 0.0), ("oracle_stalls", False)):
+                 ("ttft_p99", np.nan), ("link_backlog_max_s", 0.0), ("oracle_stalls", False),
+                 ("data_footprint", "none"), ("device_kv_budget_from", "spec")):
         if k not in df:
             df[k] = v
         df[k] = df[k].fillna(v) if k != "ttft_p99" else df[k]
