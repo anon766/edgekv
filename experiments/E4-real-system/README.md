@@ -135,3 +135,7 @@ Each closed-loop run is paired with an open-loop replay of the M1b trace at the 
 (F6). Analysis: `runner_compare` per run, `contention_executed.py` for the hit-rate-vs-cycle
 curves, both against the thresholds above. The TTFT gate uses the GPU's own calibration and,
 once calibrated, the context-length term; until then TTFT rows are reported, not gated.
+- **2026-10-14** M3 submitted: bat48_a100 14041112, bat48_kv40g 14041113, bat48_k48 14041115, bat48_kv8g 14041116, bat8_kv8g 14041117,
+  bat8_k12 14041118, bat48_seqs48 14041119, bat8_rich 14041120, bat8_step 14041281; open-loop replays of the M1b trace at 8 GiB
+  (14041159) and the L40S budget (14041160); TTFT-vs-context calibration on the A100 (14041135) and L40S (14041136).
+  Runner jobs now import a source snapshot taken at job start.
