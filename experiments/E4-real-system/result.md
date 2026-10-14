@@ -148,7 +148,7 @@ actions over its REST API (job 14033242), 0.5–2 s overhead per action.
 - **Not established**: anything about the named baselines; contended behaviour (8 channels
   never contended the A100); link effects; the 48-channel point.
 
-## 7. Limitations
+## 7. Limitations and threats to validity
 
 Seed 0, one GPU per run, truncated M1; the campaign's "stop" and "flag" logic is our design,
 not Attia's; static replay restricts protocols to recorded cells; summary observations only;
@@ -164,3 +164,14 @@ sbatch --time=04:00:00 --partition=gpu-a100 --constraint=A100 --export=ALL,NAME=
 .venv/bin/python -m edgekv.analysis.runner_compare --run results/raw/pace/runner/<name>_<job>
 .venv/bin/python -m edgekv.analysis.runner_report  --run results/raw/pace/runner/<name>_<job>
 ```
+
+## 9. Verdict and next step
+
+**Verdict (draft):** the executed workload is credible and measurable — recorder, counters
+and both cache models agree with the engine; the lab agent's context accumulates; the
+tool-call timescale is 10²–10³× the baselines' evaluation regime. The pre-registered
+completeness gate failed once for an agent-design reason (ungrounded flags), now gated.
+
+**Next step:** M1b (job 14035925) with the review gate; A100 prefill calibration (job
+14035926) to make M2c evaluable; then M3 (48 channels on the L40S budget, where v3 predicts
+contention from cycle ≈ 55) — the first executed contended point.
