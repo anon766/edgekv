@@ -1,0 +1,60 @@
+{
+ "run": "bat8_k48_14033798",
+ "gpu": "NVIDIA A100 80GB PCIe",
+ "K": 48.0,
+ "channels": 8,
+ "requests": 200,
+ "channel_requests": 199,
+ "campaign_requests": 1,
+ "cycles_per_channel": {
+  "channel-6-MATR_batch_20180412_c39": 43,
+  "channel-3-MATR_batch_20190124_c18": 13,
+  "channel-2-MATR_batch_20180412_c22": 13,
+  "channel-4-MATR_batch_20190124_c35": 23,
+  "channel-7-MATR_batch_20190124_c38": 41,
+  "channel-1-MATR_batch_20190124_c32": 21,
+  "channel-5-MATR_batch_20180412_c29": 13,
+  "channel-0-MATR_batch_20190124_c33": 32
+ },
+ "phys_elapsed_h": 32.6339303334554,
+ "wall_elapsed_min": 39.3821053981781,
+ "prompt_tokens_first_median": 426.0,
+ "prompt_tokens_last_median": 4626.5,
+ "prompt_tokens_max": 9701,
+ "growth_tokens_per_cycle": {
+  "median": 199.9318181818182,
+  "min": 174.33333333333334,
+  "max": 220.78571428571428
+ },
+ "kv_bytes_per_channel_at_last_cycle_median": 265302016.0,
+ "output_tokens_median": 26,
+ "bytes_raw_per_cycle_median": 36432,
+ "bytes_processed_per_cycle_median": 352,
+ "tokens_added_per_cycle_median": 199.9318181818182,
+ "tool_phys_s": {
+  "p10": 2616.1109825134276,
+  "p50": 2752.911907196045,
+  "p90": 2966.529299926758,
+  "max": 3026.874870300293
+ },
+ "tool_wall_s": {
+  "p50": 57.008262157440186,
+  "p90": 61.468825864791874
+ },
+ "llm_latency_ms": {
+  "p50": 308.1167936325073,
+  "p95": 353.7191271781921
+ },
+ "ttft_ms": {
+  "p50": 33.255934715270996,
+  "p95": 49.11298751831054,
+  "max": 1645.3254222869873
+ },
+ "server_hit_rate": 0.9432346863097749,
+ "compression_guard": {
+  "K_x_ttft_p95_s": 2.357423400878906,
+  "median_tool_phys_s": 2752.911907196045,
+  "ratio": 0.0008563381177278715
+ },
+ "wall_start": 1791964169.9000525
+}
