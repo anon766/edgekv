@@ -1017,3 +1017,24 @@ mode that lets vLLM profile and records the budget it reports; `env.sh` prefers 
 the env on project storage (NFS, ~2 ms/file) once it exists; `load_cells(summary_only=)`
 and `iter_cells` so `stats` no longer needs ~16 GB (it was OOM-killed twice: exit 137 on the
 login node, OUT_OF_MEMORY in job 14031183).
+
+## 2026-10-13 — claude — back-filled entries for the E2b sensitivity runs of 2026-10-12 (jobs that had no log entry)
+
+All `scripts/remote/pace/e2b_sweep.sbatch`, embers, cost model v2, seed 0, A100 + AGX (+ RTX
+3090 where noted), one output file per job in `results/e2b/`. Written up in
+`experiments/E2-tier-sweep/result.md` §5b.7–§5b.10 and the README's run table; the figures
+are `fig10`–`fig12`. These are **seed-0 sensitivity read-outs**, not 3-seed verdicts.
+
+| jobs | what | rows | finding |
+|---|---|---|---|
+| 13968239–40 | arrival window ×4 / ×16 (28,800 / 115,200 s) at fixed regime, 120 sessions, measured link + `lan_1g` | 180 each | §5b.7: the lab regimes' hit-rate loss is unchanged at a 16× wider arrival window, so it is tool-call *duration*, not request rate (seed 0) |
+| 13984821–23 | `--edge-nvme-bytes` 128 GB / 256 GB / 1 TB, 40 + 120 sessions | — | §5b.8 / fig10: whether offload touches the link is working-set ÷ local storage; the 1 TB literal equalled the 40-session working set (1.08 TB) |
+| 13986440–45 | few edge sessions (1/2/5/10/20) × server spill space (64+512 / 8+64 / 2+8 GB) × NVMe (1 TB / 128 GB), 5 regimes, 4 policies | 600 each | §5b.9 / fig11: uncontended below ~20 sessions (LRU 95–96 %); stall-offload loses even with one session; a busier cloud changes nothing for drop/local spill |
+| 13988400–02 | link faster than measured: `campus_x{2..128}` + `campus_rtt1ms`, 40 + 120 sessions, 6 policies | 420 + 240 + 180 | §5b.10 / fig12: RTT irrelevant; offload break-even at 8–16× the measured link; stall-offload 32–128× |
+| 13988509 | low-end links from `docs/14`: cellular 30/5, Starlink 100/15, business 300/30, VSAT 20/20 Mb/s | 480 | §5b.10 / fig12: link-crossing policies lose 10⁴–10⁵× on these |
+
+Also corrected today in the write-ups (inventory pass, `docs/17` §1.5): the v1 span line
+("~52 h", "~1.7 TB") → 154 h / ~8 TB upstream at 120 sessions; upstream utilisation 36 % /
+"~40 %" → **34 %** (`link_utilisation_a100_80g_v2.csv`); offload bytes "3.2 TB" / "3.3 TB" →
+3.1–3.5 TB by regime (3.1 TB in `coding`); AgentX median chain 1,387 blocks (whole trace)
+vs 1,552 (finding-01's 40-session sample) now say which is which.

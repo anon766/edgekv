@@ -92,7 +92,11 @@ is **policy evaluation** and ran after the freeze.
 2. `radix._make_room` discarded the time `demote()` returned: **write-back was free**,
    and nothing tracked when the link was busy, so an unbounded number of transfers
    shared it at full rate. `LRU-leaf+demote` moved **6.3–10.4 TB** per 120-session run
-   across a link whose capacity over the ~52 h simulated span is ~1.7 TB.
+   across a link whose total upstream capacity over the 154 h simulated span (120
+   sessions, `coding`; 53–55 h at 40 sessions) is ~8 TB at the measured 121 Mb/s — and
+   the v1 arithmetic priced each byte 8× too cheaply. (Corrected 2026-10-13: an earlier
+   version of this line said "~52 h" and "~1.7 TB", the 40-session span under the
+   8×-cheap units.)
 3. RTT was charged per 3.67 MB block on fetch (pessimistic), and per-block promotion
    called `_make_room` after each block, which ping-ponged the chain being served
    between tiers (4.6 M demotions and 2.2 M promotions in a 40-session cell where the
@@ -316,7 +320,7 @@ Offload ÷ LRU-leaf mean TTFT, 120 sessions:
 At 40 sessions the same policy beats LRU-leaf in 55 of 60 cells (little churn, the link
 keeps up). The boundary is therefore in (sessions × link × regime) space, and the
 regime enters through *request rate*: `lab_slow` spreads the same bytes over a longer
-span (upstream utilisation 1 % vs 36 % in `coding`, `link_utilisation_a100_80g_v2.csv`),
+span (upstream utilisation 1 % vs 34 % in `coding`, `link_utilisation_a100_80g_v2.csv`),
 so the queue never builds. That is the opposite direction from what P2 predicted for
 offload, and it is the F-3 request-rate confound made visible.
 
@@ -333,7 +337,7 @@ A100, 120 sessions, `coding`, `LRU+demote` mean TTFT; LRU-leaf is 4.3–4.6 s:
 Priced transfer by transfer, offload wins at ≥ 75 Mb/s. The collapse is entirely the
 queue: 3.1–3.5 TB per run (`link_bytes_by_link_v2.csv`; identical across links) pushed
 through a 15 MB/s upstream while 120 sessions are active, peak backlog 1.3 days.
-Average upstream utilisation over the 154 h span is only 36 %, so this is a burst
+Average upstream utilisation over the 154 h span is only 34 %, so this is a burst
 phenomenon; its magnitude depends on the modelling choice that an eviction cannot
 complete until its write-back has left. The *ordering* offload < drop holds at
 10 Mb/s under every model and everywhere below 1 Gb/s under the queue model.
@@ -510,7 +514,7 @@ transfer, and serialisation dominates. Everything below is about bandwidth.
 It crosses 1.0 between ×8 and ×16 of the measured link (roughly 0.6–1.2 Gb/s down,
 1–2 Gb/s up), lab regimes first (`lab_mid` 0.88×, `lab_slow` 0.53× at ×8) and `coding`
 last (1.65× at ×32), and converges to the local-spill value (0.20×) at ×128. Link bytes
-are 3.3 TB per run at every speed: the policy does not adapt, the pipe does. At 40
+are 3.1–3.5 TB per run (regime-dependent, 3.1 TB in `coding`) at every speed: the policy does not adapt, the pipe does. At 40
 sessions on the A100 it never touches the link at any speed (0.20–0.26×); on the Jetson
 AGX it loses below the measured link (7.5× cellular → 0.8× business line) and wins from
 the measured link up.
@@ -572,7 +576,8 @@ link. Seed 0; the ×8–×16 crossover is a one-seed estimate.
   rate) space, not in tool-call duration alone (§5b.3); P2 as written is not
   supported for the offload mechanism — longer stalls *help* offload by thinning
   the request rate.
-- **At fixed request rate** (§5b.7) the baseline's hit-rate loss in `lab_mid` /
+- **At fixed request rate** (§5b.7; seed 0, A100 + AGX, two links — a sensitivity
+  read-out, not a 3-seed verdict) the baseline's hit-rate loss in `lab_mid` /
   `lab_slow` is unchanged by a 16× wider arrival window, so Inefficiency A is a
   tool-call-duration effect in its own right; the offload failure at the measured
   link also persists at every window.

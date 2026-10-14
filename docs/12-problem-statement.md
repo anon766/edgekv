@@ -180,8 +180,8 @@ link_utilisation_a100_80g_v2.csv]` (A100, 120 sessions, `coding`, mean TTFT of
 
 So: **priced transfer by transfer, offload-by-default wins at ≥ 75 Mb/s — exactly what
 a per-request amortisation argument predicts.** What it misses is that the policy asks
-the link for 3.2 TB per run, almost all of it during the hours when 120 sessions are
-active (average upstream utilisation over the 154 h simulated span is ~40 %; the peak
+the link for 3.1–3.5 TB per run (3.1 TB in the coding regime), almost all of it during the hours when 120 sessions are
+active (average upstream utilisation over the 154 h simulated span is 34 %; the peak
 backlog is tens of hours). The moment the link is a finite shared resource, every
 eviction queues behind the write-backs before it. **Why:** a 121 Mb/s upstream carries
 15 MB/s; one evicted 64-token block is 3.67 MB; the policy evicts ~0.9 M blocks across

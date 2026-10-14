@@ -10,7 +10,7 @@ AgentX chain lengths, 40 sessions / 4,751 requests, 64-token blocks, at the
 
 | percentile | blocks | KV size |
 |---|---|---|
-| p50 | 1,552 | **5.70 GB** |
+| p50 | 1,552 (whole trace: 1,387 = 88,768 tokens) | **5.70 GB** |
 | p90 | 3,332 | 12.23 GB |
 | p100 | 3,992 | 14.65 GB |
 

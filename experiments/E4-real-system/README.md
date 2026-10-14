@@ -62,3 +62,9 @@ edge hardware until M7; the GPSS condition until it is run.
   footprints, sessions 1–120, `results/e2c/`); analysis `edgekv.analysis.contention_threshold`
   → `fig13_contention_threshold_v3.png` + `contention_threshold_v3.csv`. The threshold
   prediction will be written here **before** M3 is submitted (plan §8.3).
+- **2026-10-13** M1 submitted as job 14032335 with `--dependency=afterok:14032055` (runs only if the
+  smoke completes cleanly): 8 channels × 100 cycles, K = 48, A100/H100/H200, `KV=auto`. The plan's
+  "KV 64 GiB" was a spec-sheet number (80 GB − weights); vLLM at 0.9 utilisation leaves ≈ 50–54 GiB
+  on an 80 GB card after 14.3 GiB of weights and the activation workspace, so M1 records the
+  budget vLLM actually reports and the comparison uses that. The M1 acceptance thresholds above
+  are unchanged.

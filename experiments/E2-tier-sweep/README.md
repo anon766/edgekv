@@ -204,7 +204,8 @@ B/token (one 64-token block = 3.67 MB):
 | `jetson_agx_64g` | 40 GB | 10,899 |
 | `a100_80g` | 64 GB | 17,438 |
 
-AgentX's median chain is 1,387 blocks, so on the two small devices many requests
+AgentX's median chain is 1,387 blocks over the whole trace (88,768 tokens ÷ 64; the 40-session
+sample in finding-01 has p50 1,552), so on the two small devices many requests
 cannot fit even into an empty cache (`finding-01-infeasibility.md`).
 
 **Links** (`calibration/link_profiles.yaml`; down = server → edge, the KV-fetch
