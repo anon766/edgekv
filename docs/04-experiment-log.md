@@ -1250,3 +1250,21 @@ K·p95(TTFT)/median gap = 0.0015. The pre-registered prediction (uncontended at 
 
 **A100 calibration (job 14035926, 11.8 min):** prefill fit on the A100 80GB PCIe, HBM↔DRAM and
 KV geometry in `calibration/pace_gpu_a100.yaml`; `runner_compare --calibration pace_gpu_a100`.
+
+## 2026-10-14 — claude — M3 submitted; M4 proxy self-tested and three link arms submitted; M5 forks cloned
+
+
+
+**M4 link proxy** (`runner/linkproxy.py`): one shared store-and-forward queue per direction, token-bucket
+rate + one-way delay, pipelined behind an 8 MB buffer, base latency compensated. Self-test on the login
+node at the measured campus profile: 74.71 / 119.4 Mb/s achieved vs 74.66 / 121.2 nominal (+0.07 % /
+−1.5 %), RTT 14.61 vs 14.45 ms (+0.16 ms) — pass. Scaled ×12 (0.90 / 1.44 Gb/s): rates within 0.8 %,
+RTT +1.3 ms over the 1.2 ms nominal (the asyncio floor; E2 found RTT irrelevant, labelled anyway). ×24
+(1.8 / 2.9 Gb/s) still within 1.6 % on rate. First version serialised the delay per chunk and reached
+only chunk/owd (5 Mb/s at 4 KiB, 5 ms) — fixed before any run.
+
+**LMCache** 0.5.5 installs cleanly on the torch 2.13 / cu13 env (`edgekv-vllm-lmcache`, 55 s); the
+`LMCacheConnectorV1` adapter imports. No fallback needed.
+
+**M5 forks** (outside the repo, `/storage/project/r-ag117-0/avandevoorde3/forks`): TokenCake @ `1901ebf31`
+(2026-09-28; now a current-vLLM fork pinned to torch 2.11, not the v0.22 the paper used; API: `vllm_xargs.tokencake.lifecycle_id`, `POST /v1/tokencake/events` stall_started/finished, `--kv-offloading-size` + `--additional-config '{"tokencake":{}}'`), vllm-continuum @ `316a587` (2026-03-19; `--scheduling-policy continuum`). Envs are being built with `VLLM_USE_PRECOMPILED=1 uv pip install -e .` (first attempt failed on an unsupported uv flag, relaunched). `replay.py --engine tokencake` posts the lifecycle and stall events with the recorded tool durations ÷ K_eff.
