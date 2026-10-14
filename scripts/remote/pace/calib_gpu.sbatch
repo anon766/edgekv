@@ -1,4 +1,5 @@
 #!/usr/bin/env bash
+# ONLY=ttft runs just the TTFT-vs-context bench (2026-10-14).
 # E1 GPU calibration on PACE Phoenix: hbm_bench -> kv_bench -> prefill_bench, one GPU.
 # Writes calibration/pace_gpu.yaml (merged per section) and a restartable progress
 # file, so a preemption on `embers` loses at most one prefill size.
@@ -30,12 +31,16 @@ echo "== $(date -Is) job $SLURM_JOB_ID on $(hostname) partition $SLURM_JOB_PARTI
 nvidia-smi --query-gpu=name,memory.total,driver_version --format=csv
 $PY -c "import vllm, torch; print('vllm', vllm.__version__, 'torch', torch.__version__, 'cuda', torch.version.cuda)"
 
+ONLY=${ONLY:-}
+if [ "$ONLY" = ttft ]; then $PY -m edgekv.calib.ttft_context_bench --model "$MODEL" --out "$OUT"; exit $?; fi
 echo "== hbm_bench"
 $PY -m edgekv.calib.hbm_bench --mb 1024 --reps 7 --out "$OUT" || rc=1
 
 echo "== kv_bench"
 $PY -m edgekv.calib.kv_bench --model "$MODEL" --out "$OUT" || rc=1
 
+echo "== ttft_context_bench"
+$PY -m edgekv.calib.ttft_context_bench --model "$MODEL" --out "$OUT" || rc=1
 echo "== prefill_bench"
 $PY -m edgekv.calib.prefill_bench --model "$MODEL" --reps 5 --progress "$PROG" --out "$OUT" || rc=1
 
