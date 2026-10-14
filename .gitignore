@@ -31,3 +31,6 @@ build/
 .idea/
 .DS_Store
 *.swp
+
+# written to the cwd by the Continuum fork's recorder (M5 runs); per-run copies live in results/raw
+continuum_exp/
