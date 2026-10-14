@@ -113,3 +113,46 @@ def test_runner_compare_runs_on_a_recorded_run(index, tmp_path, monkeypatch):
     assert c["m0_recorder"]["pass"] is True, c["m0_recorder"]
     assert c["m2a_cache_model"]["available"] and c["m2b_engine"]["available"]
     assert 0 <= c["m2b_engine"]["engine_hit_rate"] <= 1
+
+
+def test_open_loop_replay_reproduces_the_recorded_requests(index, tmp_path):
+    """replay.py must re-post every recorded prompt (token ids) at the recorded arrival times and
+    write rows runner_compare can read; against a fresh fake server with the same cache size the
+    cached-token counts must match the closed-loop run's."""
+    import json
+    import subprocess
+    import sys
+    from tests.fake_vllm import FakeVLLM
+    from edgekv.runner.campaign import Campaign, CampaignConfig
+    from edgekv.runner.to_schema import read_rows
+    import asyncio
+    srv = FakeVLLM(num_blocks=2048, latency_s=0.005).start()
+    try:
+        cfg = CampaignConfig(run_dir=str(tmp_path / "run"), index_json=str(index), base_url=srv.base_url,
+                             model="fake", n_channels=3, n_cycles=6, K=20000.0, seed=1,
+                             checkpoint_cycles=(10,), daq_hold_phys_s=5.0, metrics_every_s=0.3,
+                             kv_cache_memory_bytes=2048 * 16 * 57344, max_num_seqs=4)
+        asyncio.run(Campaign(cfg).run())
+    finally:
+        srv.stop()
+    rec = read_rows(tmp_path / "run")
+    srv2 = FakeVLLM(num_blocks=2048, latency_s=0.005).start()
+    try:
+        r = subprocess.run([sys.executable, "-m", "edgekv.runner.replay", "--trace", str(tmp_path / "run"),
+                            "--run-dir", str(tmp_path / "replay"), "--base-url", srv2.base_url, "--model", "fake",
+                            "--scale", "0.0", "--max-inflight", "1", "--kv-cache-memory-bytes", str(2048 * 16 * 57344),
+                            "--metrics-every-s", "0.3"], capture_output=True, text=True, timeout=300)
+    finally:
+        srv2.stop()
+    assert r.returncode == 0, r.stderr[-2000:]
+    rep = read_rows(tmp_path / "replay")
+    assert len(rep) == len(rec) and all(x["status"] == "ok" for x in rep)
+    by_rec = {(x["session_id"], x["round_idx"]): x for x in rec}
+    # the replay regenerates outputs, so a session's next prompt can miss the previous output's
+    # last block(s) where the recording hit them: within two blocks is the reproduction criterion
+    close = sum(1 for x in rep if abs(x["server_cached_prompt_tokens"] - by_rec[(x["session_id"], x["round_idx"])]["server_cached_prompt_tokens"]) <= 32)
+    assert close >= 0.9 * len(rep), (close, len(rep))
+    assert json.loads((tmp_path / "replay" / "replay_summary.json").read_text())["errors"] == 0
+    c = subprocess.run([sys.executable, "-m", "edgekv.analysis.runner_compare", "--run", str(tmp_path / "replay"),
+                        "--allow-calibration-drift"], capture_output=True, text=True, timeout=300)
+    assert c.returncode == 0, c.stderr[-1500:]

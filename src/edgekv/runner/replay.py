@@ -1,0 +1,205 @@
+"""Open-loop replay of a recorded run: the same token-id prompts at the recorded (compressed)
+arrival times, independent of what the server answers (docs/17 §8.1, M3 "replay vs closed-loop").
+
+    python -m edgekv.runner.replay --trace results/raw/pace/runner/bat8_k48_14035925 \
+        --run-dir results/raw/pace/runner/replay_bat8_kv8g_<job> --base-url http://127.0.0.1:PORT --model qwen \
+        --kv-cache-memory-bytes <bytes> [--scale 1.0] [--max-tokens-from recorded|fixed:32]
+
+Each recorded request is re-posted to /v1/completions with `prompt` = its prompt token ids,
+`max_tokens` = its recorded output length (ignore_eos so the decode length is reproduced),
+at wall time t0 + scale * (submit - first submit). The rows written to requests.jsonl carry
+the same fields `runner_compare` reads (prompt ids, block hashes, server cached tokens,
+timestamps, prefix_len/input_len computed against the previous replayed prompt+output of the
+session), so the comparison and the report run unchanged on a replay directory. The
+closed-loop run's tool calls are copied through (they are what the arrival times encode).
+
+Difference to the closed-loop run: here a slow answer does not delay the next request of
+that session; in the campaign it does. That difference is the F6 measurement.
+"""
+from __future__ import annotations
+
+import argparse
+import asyncio
+import gzip
+import json
+import pathlib
+import time
+from typing import Any
+
+import httpx
+
+from edgekv.runner.manifest import RunManifest
+from edgekv.runner.recorder import MetricsScraper
+from edgekv.runner.to_schema import read_rows
+from edgekv.traces.hashing import block_hashes, common_prefix_tokens
+
+
+async def _complete(client: httpx.AsyncClient, base: str, model: str, ids: list[int], max_tokens: int, rid: str) -> dict:
+    body = {"model": model, "prompt": ids, "max_tokens": max(1, max_tokens), "temperature": 0.0, "seed": 0,
+            "ignore_eos": True, "stream": True, "stream_options": {"include_usage": True}, "return_token_ids": True}
+    out_ids: list[int] = []
+    usage: dict = {}
+    first = None
+    finish = None
+    err = None
+    submit = time.time()
+    try:
+        async with client.stream("POST", f"{base}/v1/completions", json=body, headers={"X-Request-Id": rid}) as r:
+            if r.status_code != 200:
+                err = f"http {r.status_code}: {(await r.aread())[:300]!r}"
+            else:
+                async for line in r.aiter_lines():
+                    if not line.startswith("data:"):
+                        continue
+                    payload = line[5:].strip()
+                    if payload == "[DONE]":
+                        break
+                    try:
+                        ev = json.loads(payload)
+                    except json.JSONDecodeError:
+                        continue
+                    if ev.get("usage"):
+                        usage = ev["usage"]
+                    for ch in ev.get("choices", []):
+                        if first is None and (ch.get("text") or ch.get("token_ids")):
+                            first = time.time()
+                        if ch.get("token_ids"):
+                            out_ids.extend(ch["token_ids"])
+                        if ch.get("finish_reason"):
+                            finish = ch["finish_reason"]
+    except (httpx.HTTPError, OSError) as e:
+        err = repr(e)
+    done = time.time()
+    ptd = (usage.get("prompt_tokens_details") or {}) if usage else {}
+    return {"submit": submit, "first": first, "done": done, "out_ids": out_ids, "usage": usage, "finish": finish,
+            "error": err, "cached": ptd.get("cached_tokens"), "prompt_tokens": usage.get("prompt_tokens"),
+            "completion_tokens": usage.get("completion_tokens")}
+
+
+async def replay(a) -> dict:
+    trace = pathlib.Path(a.trace)
+    rows = [r for r in read_rows(trace) if r.get("status") == "ok" and not r.get("warmup") and r.get("prompt_token_ids")]
+    rows.sort(key=lambda r: r["submit_timestamp"])
+    out = pathlib.Path(a.run_dir)
+    out.mkdir(parents=True, exist_ok=True)
+    src_manifest = RunManifest.load(trace)
+    m = RunManifest(run=out.name, engine=a.engine, model=a.model, kv_cache_memory_bytes=a.kv_cache_memory_bytes,
+                    max_num_seqs=a.max_num_seqs, dataset=src_manifest.dataset,
+                    campaign={**src_manifest.campaign, "replay_of": str(trace), "replay_scale": a.scale,
+                              "replay_max_tokens": a.max_tokens_from, "open_loop": True})
+    m.write(out)
+    client = httpx.AsyncClient(timeout=httpx.Timeout(1800.0, connect=30.0))
+    scraper = MetricsScraper(a.base_url, out, every_s=a.metrics_every_s)
+    stop = asyncio.Event()
+    mtask = asyncio.create_task(scraper.run(stop))
+    f = (out / "requests.jsonl").open("w")
+    last_ids: dict[str, list[int]] = {}
+    t0_rec = rows[0]["submit_timestamp"]
+    t0 = time.time() + 2.0
+    sem = asyncio.Semaphore(a.max_inflight) if a.max_inflight else None
+    n_done = 0
+    errors = 0
+    lock = asyncio.Lock()
+
+    async def one(i: int, r: dict) -> None:
+        nonlocal n_done, errors
+        due = t0 + a.scale * (r["submit_timestamp"] - t0_rec)
+        await asyncio.sleep(max(0.0, due - time.time()))
+        ids = list(r["prompt_token_ids"])
+        mt = int(r.get("output_len_actual") or 1) if a.max_tokens_from == "recorded" else int(a.max_tokens_from.split(":")[1])
+        if sem:
+            await sem.acquire()
+        try:
+            res = await _complete(client, a.base_url, a.model, ids, mt, f"replay-{i}")
+        finally:
+            if sem:
+                sem.release()
+        async with lock:
+            prev = last_ids.get(r["session_id"], [])
+            prefix = common_prefix_tokens(prev, ids, 16) if prev else 0
+            row = {
+                "session_id": r["session_id"], "round_idx": r["round_idx"], "request_id": f"replay-{i}", "role": r.get("role"),
+                "submit_timestamp": res["submit"], "post_timestamp": res["submit"], "first_token_timestamp": res["first"],
+                "complete_timestamp": res["done"],
+                "first_token_ms": ((res["first"] - res["submit"]) * 1000.0) if res["first"] else None,
+                "total_duration_ms": (res["done"] - res["submit"]) * 1000.0,
+                "phys_arrival_s": r.get("phys_arrival_s"), "prompt_len": len(ids), "prefix_len": prefix, "input_len": len(ids) - prefix,
+                "output_len_target": mt, "output_len_actual": len(res["out_ids"]) or res["completion_tokens"],
+                "finish_reason": res["finish"], "status": "ok" if not res["error"] else "error", "error": res["error"],
+                "server_prompt_tokens": res["prompt_tokens"] or len(ids), "server_completion_tokens": res["completion_tokens"],
+                "server_cached_prompt_tokens": res["cached"],
+                "server_uncached_prompt_tokens": (len(ids) - res["cached"]) if res["cached"] is not None else None,
+                "prompt_sha": r.get("prompt_sha"), "prompt_token_ids": ids, "output_token_ids": res["out_ids"],
+                "block_hashes_16": block_hashes(ids, 16), "tool_calls": r.get("tool_calls", []),
+                "kv_cache_memory_bytes": a.kv_cache_memory_bytes, "max_num_seqs": a.max_num_seqs, "warmup": False,
+                "parsed_ok": True, "channel": r.get("channel"), "cell": r.get("cell"), "cycle": r.get("cycle"),
+                "recorded_submit_timestamp": r["submit_timestamp"], "recorded_first_token_ms": r.get("first_token_ms"),
+                "recorded_output_len": r.get("output_len_actual"), "recorded_cached": r.get("server_cached_prompt_tokens"),
+                "replay_due_timestamp": due, "replay_lag_s": res["submit"] - due,
+            }
+            f.write(json.dumps(row) + "\n"); f.flush()
+            if not res["error"]:
+                last_ids[r["session_id"]] = ids + list(res["out_ids"])
+            else:
+                errors += 1
+            n_done += 1
+            if n_done % 50 == 0:
+                print(f"{n_done}/{len(rows)} replayed, {errors} errors, lag {res['submit'] - due:+.2f} s", flush=True)
+
+    budget_task = None
+    if a.wall_budget_s:
+        async def _budget():
+            await asyncio.sleep(a.wall_budget_s)
+            print("wall budget reached; cancelling remaining requests", flush=True)
+            for t in tasks:
+                t.cancel()
+        budget_task = asyncio.create_task(_budget())
+    tasks = [asyncio.create_task(one(i, r)) for i, r in enumerate(rows)]
+    results = await asyncio.gather(*tasks, return_exceptions=True)
+    if budget_task:
+        budget_task.cancel()
+    stop.set()
+    await mtask
+    f.close()
+    with (out / "requests.jsonl").open("rb") as fi, gzip.open(out / "requests.jsonl.gz", "wb") as fo:
+        fo.writelines(fi)
+    (out / "requests.jsonl").unlink()
+    cancelled = sum(1 for x in results if isinstance(x, asyncio.CancelledError))
+    m.campaign.update({"requests_recorded": n_done, "errors": errors, "cancelled": cancelled})
+    m.finish(out, "completed" if not cancelled else "stopped_wall_budget")
+    await client.aclose()
+    # how far the replay's cached-token counts sit from the recording's: the regenerated outputs
+    # can differ from the recorded ones, so the next prompt of a session may miss their blocks
+    deltas = []
+    for line in gzip.open(out / "requests.jsonl.gz", "rt"):
+        x = json.loads(line)
+        if x.get("server_cached_prompt_tokens") is not None and x.get("recorded_cached") is not None:
+            deltas.append(x["server_cached_prompt_tokens"] - x["recorded_cached"])
+    summary = {"replayed": n_done, "errors": errors, "cancelled": cancelled, "source_requests": len(rows), "scale": a.scale,
+               "cached_minus_recorded_tokens": {"n": len(deltas), "within_2_blocks_frac": (sum(1 for d in deltas if abs(d) <= 32) / len(deltas)) if deltas else None,
+                                                "mean": (sum(deltas) / len(deltas)) if deltas else None}}
+    (out / "replay_summary.json").write_text(json.dumps(summary, indent=1))
+    print(json.dumps(summary, indent=1))
+    return summary
+
+
+def main() -> None:
+    ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    ap.add_argument("--trace", required=True, help="recorded run directory (closed-loop)")
+    ap.add_argument("--run-dir", required=True)
+    ap.add_argument("--base-url", default="http://127.0.0.1:8000")
+    ap.add_argument("--model", default="qwen")
+    ap.add_argument("--engine", default="vllm")
+    ap.add_argument("--scale", type=float, default=1.0, help="multiply the recorded inter-arrival times")
+    ap.add_argument("--max-tokens-from", default="recorded", help="recorded | fixed:<n>")
+    ap.add_argument("--max-inflight", type=int, default=None)
+    ap.add_argument("--kv-cache-memory-bytes", type=int, default=None)
+    ap.add_argument("--max-num-seqs", type=int, default=None)
+    ap.add_argument("--metrics-every-s", type=float, default=10.0)
+    ap.add_argument("--wall-budget-s", type=float, default=None)
+    a = ap.parse_args()
+    asyncio.run(replay(a))
+
+
+if __name__ == "__main__":
+    main()

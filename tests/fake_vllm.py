@@ -91,13 +91,22 @@ class FakeVLLM:
                 body = json.loads(self.rfile.read(n) or b"{}")
                 if self.path == "/tokenize":
                     return self._json(200, {"tokens": _ids(render_messages(body["messages"])), "count": 0})
-                if self.path != "/v1/chat/completions":
+                if self.path == "/v1/completions" and isinstance(body.get("prompt"), list):
+                    # token-id prompt (the open-loop replay): echo max_tokens synthetic tokens
+                    prompt_ids = list(body["prompt"])
+                    n_out = int(body.get("max_tokens", 1))
+                    out_ids = [900_000 + (sum(prompt_ids) + i) % 1000 for i in range(n_out)]
+                    text = " ".join(f"t{i}" for i in range(n_out))
+                    completion = True
+                elif self.path != "/v1/chat/completions":
                     return self._json(404, {"error": "no"})
-                messages = body["messages"]
-                prompt_ids = _ids(render_messages(messages))
-                schema_name = ((body.get("response_format") or {}).get("json_schema") or {}).get("name", "")
-                text = _decide(messages, schema_name)
-                out_ids = _ids(text)
+                else:
+                    completion = False
+                    messages = body["messages"]
+                    prompt_ids = _ids(render_messages(messages))
+                    schema_name = ((body.get("response_format") or {}).get("json_schema") or {}).get("name", "")
+                    text = _decide(messages, schema_name)
+                    out_ids = _ids(text)
                 with srv.lock:
                     cached = srv.lookup_and_insert(prompt_ids, out_ids)
                     srv.queries += len(prompt_ids) // srv.bs
@@ -109,13 +118,19 @@ class FakeVLLM:
 
                 def send(obj):
                     self.wfile.write(b"data: " + json.dumps(obj).encode() + b"\n\n"); self.wfile.flush()
-                send({"id": rid, "object": "chat.completion.chunk", "prompt_token_ids": prompt_ids,
-                      "choices": [{"index": 0, "delta": {"role": "assistant", "content": ""}, "finish_reason": None}]})
-                for i, (w, tid) in enumerate(zip(text.split(), out_ids)):
-                    send({"id": rid, "object": "chat.completion.chunk",
-                          "choices": [{"index": 0, "delta": {"content": (" " if i else "") + w}, "token_ids": [tid],
-                                       "finish_reason": None}]})
-                send({"id": rid, "object": "chat.completion.chunk", "choices": [{"index": 0, "delta": {}, "finish_reason": "stop"}]})
+                if completion:
+                    for i, (w, tid) in enumerate(zip(text.split(), out_ids)):
+                        send({"id": rid, "object": "text_completion",
+                              "choices": [{"index": 0, "text": (" " if i else "") + w, "token_ids": [tid], "finish_reason": None}]})
+                    send({"id": rid, "object": "text_completion", "choices": [{"index": 0, "text": "", "finish_reason": "length"}]})
+                else:
+                    send({"id": rid, "object": "chat.completion.chunk", "prompt_token_ids": prompt_ids,
+                          "choices": [{"index": 0, "delta": {"role": "assistant", "content": ""}, "finish_reason": None}]})
+                    for i, (w, tid) in enumerate(zip(text.split(), out_ids)):
+                        send({"id": rid, "object": "chat.completion.chunk",
+                              "choices": [{"index": 0, "delta": {"content": (" " if i else "") + w}, "token_ids": [tid],
+                                           "finish_reason": None}]})
+                    send({"id": rid, "object": "chat.completion.chunk", "choices": [{"index": 0, "delta": {}, "finish_reason": "stop"}]})
                 send({"id": rid, "object": "chat.completion.chunk", "choices": [],
                       "usage": {"prompt_tokens": len(prompt_ids), "completion_tokens": len(out_ids),
                                 "total_tokens": len(prompt_ids) + len(out_ids),
