@@ -21,7 +21,7 @@ mkdir -p "$DIR"
 STUB=$(( 40000 + SLURM_JOB_ID % 10000 )); HOSTPORT=$(( STUB + 1 ))
 export PYTHONUNBUFFERED=1 PYTHONPATH=$PWD/src:${PYTHONPATH:-}
 echo "== $(date -Is) job $SLURM_JOB_ID on $(hostname); env $ENV; stub :$STUB host :$HOSTPORT"
-$MM/bin/micromamba run -p "$ENV" python -c "import rclpy, unilabos, sys; print('rclpy', rclpy.__file__); print('unilabos', unilabos.__file__); print(sys.version)"
+$MM/bin/micromamba run -p "$ENV" python -c "import rclpy, unilabos, sys; from unilabos.registry.registry import build_registry; print('rclpy', rclpy.__file__); print('unilabos', unilabos.__file__); print(sys.version)" || { echo "host env import failed"; exit 1; }
 .venv/bin/python -m edgekv.runner.unilab_spike stub --port "$STUB" > "$DIR/stub.log" 2>&1 &
 STUB_PID=$!
 # unilab asks "first use? (Y/n)" on stdin when the working dir has no local_config.py and dies
