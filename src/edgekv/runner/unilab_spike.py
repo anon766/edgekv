@@ -49,7 +49,7 @@ SPIKE_ACTIONS = [
     ("workbench_1", "prepare_materials", {"sample_uuids": [], "count": 2}),
     ("workbench_1", "move_to_heating_station", {"sample_uuids": [], "material_number": 1}),
     ("workbench_1", "start_heating", {"sample_uuids": [], "station_id": 1, "material_number": 1}),
-    ("workbench_1", "move_to_output", {"sample_uuids": [], "material_number": 1}),
+    ("workbench_1", "move_to_output", {"sample_uuids": [], "station_id": 1, "material_number": 1}),   # 14032843: station_id is required
 ]
 
 

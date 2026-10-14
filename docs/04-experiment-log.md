@@ -1115,3 +1115,33 @@ On the GPU edge the footprint cannot move the LRU line (it lives in DRAM/NVMe, n
 budget vLLM actually reports is the lever — the L40S jobs test it (27.08 GB profiled vs 32 GB
 spec). Analysis: `edgekv.analysis.contention_threshold` (the loader's de-duplication key had
 to learn the v3 axes first: it had silently collapsed the footprint variants).
+
+## 2026-10-14 — claude — M0b UniLabOS host spike 14032843: the host RUNS OFFLINE on PACE; actions execute
+
+```
+config:       scripts/remote/pace/unilab_spike.sbatch @ ad4932f; RoboStack Humble + UniLabOS 0.11.3 env on project
+              storage; `unilab -g unilabos/test/experiments/virtual_bench.json --ak x --sk x --addr http://127.0.0.1:<stub>/api/v1
+              --app_bridges none --skip_env_check --disable_browser --backend ros`; stub answers 404 to every cloud call
+ran on:       cpu-small atl1-1-02-006-26-2, 11.5 min
+output:       results/raw/pace/unilab_spike_14032843/{host.log,stub.log,spike.json}
+```
+
+**Result.** The vendored host starts without the Bohrium cloud: it makes exactly **one** cloud
+call at start-up (`GET /api/v1/edge/material/download`, logged as "请求启动配置失败: 404") and
+carries on; ROS 2 device nodes for `workbench_1` and the PRCXI liquid handler come up and the
+host node reports initialised **22 s after launch**; `/api/v1/job/add` and `/job/{id}/status`
+behave as documented (status 2 while executing, poll ≈ 2 ms). Plain-argument workbench actions
+execute on the virtual device: `move_to_heating_station` 4.6 s, `start_heating` 62.4 s (the
+virtual heater's 60 s), `move_to_output` 2.5 s — all three ended ABORTED for *logical* reasons
+of my own making: the first action (`prepare_materials`) was posted 2 s before the host node
+finished initialising ("Host node not initialized for job"; a jobId whose status stays 0
+forever), so material 1 never existed, and `move_to_output` needs `station_id`. Three bugs on
+the way, all ours: interactive first-run prompt under Slurm, `pylabrobot` missing from the
+env, posting before readiness.
+
+**Decision for the plan (§4):** the cycler's `submit`/`status` actions *can* route through the
+real host; the per-action overhead is the ROS action round trip plus 0.5 s polling, small
+against cycle times. The PoC keeps the emulated executor as default and the host adapter as
+an opt-in (`--unilab-host`) once the readiness wait is folded into it. Licence note: the
+virtual devices ran under DP Technology's academic-only terms (nothing copied into `src/`).
+Rerun with readiness wait + `station_id`: job 14033213.
