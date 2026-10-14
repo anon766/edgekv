@@ -86,3 +86,30 @@ def test_campaign_end_to_end_records_a_cache_exercising_trace(index, tmp_path):
     with pytest.raises(ValueError):
         events_from_sessions([type(sessions[0])("x", 0.0, [sessions[0].requests[0].__class__(
             "x", 0, 0.0, [1], 16, 1)])])        # no llm latency recorded -> refuse
+
+
+def test_runner_compare_runs_on_a_recorded_run(index, tmp_path, monkeypatch):
+    """M2's comparison script must run end-to-end on a recorded directory and report the
+    pre-registered gates; against the fake server the recorder gates must pass."""
+    import json
+    import subprocess
+    import sys
+    from tests.fake_vllm import FakeVLLM
+    from edgekv.runner.campaign import Campaign, CampaignConfig
+    import asyncio
+    srv = FakeVLLM(num_blocks=2048, latency_s=0.01).start()
+    try:
+        cfg = CampaignConfig(run_dir=str(tmp_path / "run"), index_json=str(index), base_url=srv.base_url,
+                             model="fake", n_channels=3, n_cycles=8, K=20000.0, seed=1,
+                             checkpoint_cycles=(10,), daq_hold_phys_s=5.0, metrics_every_s=0.3,
+                             kv_cache_memory_bytes=2048 * 16 * 57344, max_num_seqs=4)
+        asyncio.run(Campaign(cfg).run())
+    finally:
+        srv.stop()
+    r = subprocess.run([sys.executable, "-m", "edgekv.analysis.runner_compare", "--run", str(tmp_path / "run"),
+                        "--allow-calibration-drift"], capture_output=True, text=True)
+    assert r.returncode == 0, r.stderr[-2000:]
+    c = json.loads((tmp_path / "run" / "compare.json").read_text())
+    assert c["m0_recorder"]["pass"] is True, c["m0_recorder"]
+    assert c["m2a_cache_model"]["available"] and c["m2b_engine"]["available"]
+    assert 0 <= c["m2b_engine"]["engine_hit_rate"] <= 1
