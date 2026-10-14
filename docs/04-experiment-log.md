@@ -1253,8 +1253,15 @@ KV geometry in `calibration/pace_gpu_a100.yaml`; `runner_compare --calibration p
 
 ## 2026-10-14 — claude — M3 submitted; M4 proxy self-tested and three link arms submitted; M5 forks cloned
 
-
-
+```
+M3 (closed loop, runner_smoke.sbatch, source snapshot at job start): bat48_a100 14041112, bat48_kv40g 14041113,
+    bat48_k48 14041115, bat48_kv8g 14041116, bat8_kv8g 14041117, bat8_k12 14041118, bat48_seqs48 14041119,
+    bat8_rich 14041120, bat8_step 14041281 (two observations per cycle; cadence implemented today)
+M3 open-loop replays of the M1b trace (runner_replay.sbatch): replay_bat8_kv8g 14041159, replay_bat8_l40s 14041160
+TTFT-vs-cached-context calibration (ttft_context_bench): A100 14041135, L40S 14041136
+M4 (runner_link.sbatch, M1b trace, KV 4 GiB, replay scale 4 = K_eff 12, proxy x12): none 14041431,
+    local_cpu 14041432, remote 14041433
+```
 **M4 link proxy** (`runner/linkproxy.py`): one shared store-and-forward queue per direction, token-bucket
 rate + one-way delay, pipelined behind an 8 MB buffer, base latency compensated. Self-test on the login
 node at the measured campus profile: 74.71 / 119.4 Mb/s achieved vs 74.66 / 121.2 nominal (+0.07 % /
