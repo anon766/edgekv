@@ -69,7 +69,8 @@ DEVICES = {
 # subtraction ignores activation workspace, CUDA graphs and the allocator; the gap is a
 # measurement, not an assumption. Devices absent here cannot run with
 # --device-kv-budget-from vllm (no silent fallback to the spec number).
-VLLM_KV_BUDGET_FILE = pathlib.Path(__file__).resolve().parents[3] / "calibration" / "vllm_kv_budget.yaml"
+from ..paths import CALIB_DIR  # noqa: E402
+VLLM_KV_BUDGET_FILE = CALIB_DIR / "vllm_kv_budget.yaml"
 
 
 def vllm_kv_budget(device: str) -> float:

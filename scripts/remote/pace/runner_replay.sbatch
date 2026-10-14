@@ -52,6 +52,7 @@ echo "$SLURM_JOB_ID" > "$DIR/owner.job"
 # Run from a snapshot of the source tree taken when the job STARTS, so edits made while the
 # job is queued or running cannot change what it imports (job 14031185 crashed on exactly that).
 cp -r src "$DIR/src_snapshot" && export PYTHONPATH="$PWD/$DIR/src_snapshot:${PYTHONPATH:-}"
+export EDGEKV_ROOT="$PWD"      # the snapshot resolves calibration/ etc. against the repo, not the run directory
 echo "== source snapshot: $(git rev-parse --short HEAD)$(git diff --quiet || echo '+dirty') in $DIR/src_snapshot"
 echo "== $(date -Is) job $SLURM_JOB_ID on $(hostname) $SLURM_JOB_PARTITION; name=$NAME trace=$TRACE scale=$SCALE kv=$KV"
 nvidia-smi --query-gpu=name,memory.total --format=csv

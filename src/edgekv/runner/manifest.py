@@ -19,8 +19,7 @@ import time
 from dataclasses import dataclass, field
 from typing import Any
 
-REPO = pathlib.Path(__file__).resolve().parents[3]
-CALIB_DIR = REPO / "calibration"
+from ..paths import CALIB_DIR, REPO  # noqa: E402  (EDGEKV_ROOT-aware)
 
 
 def git_sha() -> str:

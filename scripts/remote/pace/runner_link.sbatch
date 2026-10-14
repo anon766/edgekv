@@ -50,6 +50,7 @@ PORT=$(( 20000 + SLURM_JOB_ID % 20000 )); LMPORT=$(( PORT + 1 )); PPORT=$(( PORT
 DIR=results/raw/pace/runner/${NAME}_${SLURM_JOB_ID}
 mkdir -p "$DIR"; echo "$SLURM_JOB_ID" > "$DIR/owner.job"
 cp -r src "$DIR/src_snapshot" && export PYTHONPATH="$PWD/$DIR/src_snapshot:${PYTHONPATH:-}"
+export EDGEKV_ROOT="$PWD"      # the snapshot resolves calibration/ etc. against the repo, not the run directory
 echo "== $(date -Is) job $SLURM_JOB_ID on $(hostname) $SLURM_JOB_PARTITION; arm=$ARM trace=$TRACE link=$LINK scale=$SCALE pscale=$PSCALE kv=$KV env=$VLLM_ENV"
 nvidia-smi --query-gpu=name,memory.total --format=csv,noheader
 lim=$(squeue -h -j "$SLURM_JOB_ID" -o %l); secs=$(echo "$lim" | awk -F'[-:]' '{ if (NF==4) print $1*86400+$2*3600+$3*60+$4; else if (NF==3) print $1*3600+$2*60+$3; else print $1*60+$2 }')

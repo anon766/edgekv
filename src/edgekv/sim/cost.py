@@ -13,7 +13,7 @@ import yaml
 
 from .tiers import Link, Tier, TierStack, TOPOLOGIES
 
-CALIB_DIR = pathlib.Path(__file__).resolve().parents[3] / "calibration"
+from ..paths import CALIB_DIR  # noqa: E402  (EDGEKV_ROOT-aware)
 
 
 def _sha256(p: pathlib.Path) -> str:

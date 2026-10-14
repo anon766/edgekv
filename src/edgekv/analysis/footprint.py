@@ -42,7 +42,8 @@ from typing import Callable
 
 import yaml
 
-FOOTPRINT_DIR = pathlib.Path(__file__).resolve().parents[3] / "calibration" / "footprints"
+from ..paths import CALIB_DIR  # noqa: E402
+FOOTPRINT_DIR = CALIB_DIR / "footprints"
 
 
 @dataclass(frozen=True)
@@ -177,7 +178,7 @@ def footprint_from_battery_stats(stats: dict, *, name: str, rich: bool = False,
 
 GPU_DEVICE_KEYS = {"NVIDIA L40S": "l40s_48g", "NVIDIA A100-SXM4-80GB": "a100_80g", "NVIDIA A100 80GB PCIe": "a100_80g",
                    "NVIDIA H100 80GB HBM3": "h100_80g", "NVIDIA H200": "h200_141g"}
-VLLM_KV_BUDGET_FILE = pathlib.Path(__file__).resolve().parents[3] / "calibration" / "vllm_kv_budget.yaml"
+VLLM_KV_BUDGET_FILE = CALIB_DIR / "vllm_kv_budget.yaml"
 
 
 def vllm_budget_from_run(run_dir: str | pathlib.Path) -> dict:
