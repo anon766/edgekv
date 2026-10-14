@@ -36,6 +36,9 @@ FP_STYLE = {"none": ("-", "o", "no data footprint (v2: all memory is KV)"),
 DEV_COLOR = {"a100_80g": C["blue"], "jetson_agx_64g": C["aqua"], "rtx3090_24g": C["orange"],
              "jetson_orin_8g": C["violet"], "l40s_48g": C["magenta"]}
 HIT_FLOOR = 0.95
+PLATEAU_DROP = 0.03      # "contended" = hit rate 3 points under the 1-3-session plateau (the trace's own
+                         # first-request misses put the plateau at ~95.5 %, so an absolute 95 % line flickers)
+TTFT_RISE = 1.5          # ... or mean TTFT 1.5x the plateau's
 
 
 def prepare(df: pd.DataFrame) -> pd.DataFrame:
@@ -70,9 +73,22 @@ def thresholds(cv: pd.DataFrame) -> pd.DataFrame:
         ev = grp[grp.evictions > 0].sessions
         lo = grp[grp.hit_rate < HIT_FLOOR].sessions
         bl = grp[grp.blocked > 0].sessions
+        plateau = grp[grp.sessions <= 3]
+        p_hit = float(plateau.hit_rate.median()) if len(plateau) else float("nan")
+        p_ttft = float(plateau.ttft_mean.median()) if len(plateau) else float("nan")
+        # sustained: the first session count from which every larger swept count stays under the line
+        def sustained(mask):
+            idx = [int(s_) for s_, m in zip(grp.sessions, mask) if m]
+            for s_ in idx:
+                if all(m for s2, m in zip(grp.sessions, mask) if s2 >= s_):
+                    return s_
+            return None
         rows.append(dict(zip(key, k), **{
             "sessions_swept": ",".join(str(int(s)) for s in grp.sessions),
+            "plateau_hit_rate": p_hit, "plateau_ttft_mean": p_ttft,
             "first_eviction_sessions": int(ev.min()) if len(ev) else None,
+            "contended_sessions": sustained(grp.hit_rate < p_hit - PLATEAU_DROP) if p_hit == p_hit else None,
+            "ttft_rise_sessions": sustained(grp.ttft_mean > TTFT_RISE * p_ttft) if p_ttft == p_ttft else None,
             "below95_sessions": int(lo.min()) if len(lo) else None,
             "first_infeasible_sessions": int(bl.min()) if len(bl) else None,
             "hit_rate_at_max_sessions": float(grp.hit_rate.iloc[-1]),
@@ -84,7 +100,9 @@ def thresholds(cv: pd.DataFrame) -> pd.DataFrame:
 
 
 def fig13(cv: pd.DataFrame, th: pd.DataFrame, out: pathlib.Path, tag: str, link: str) -> None:
-    topos = [t for t in ("edge_gpu", "edge_cpu") if t in set(cv.topology)]
+    # edge_cpu rows are kept in the CSVs but not drawn: that topology reuses the GPU device table
+    # as DRAM capacity and the GPU prefill fit, so its curves duplicate edge_gpu's (seen 2026-10-13).
+    topos = [t for t in ("edge_gpu",) if t in set(cv.topology)]
     if not topos:
         return
     devs = [x for x in DEV_COLOR if x in set(cv.device)]
@@ -106,7 +124,7 @@ def fig13(cv: pd.DataFrame, th: pd.DataFrame, out: pathlib.Path, tag: str, link:
                 ax.plot([x[s] for s in sess], 100 * r.values, ls, marker=mk, ms=4, lw=1.7,
                         color=DEV_COLOR[dev], label=DEVICE_LABEL.get(dev, dev) if fp == fps[0] else None)
         ax.axhline(100 * HIT_FLOOR, color=C["ink2"], lw=1, ls=":")
-        ax.text(0.2, 100 * HIT_FLOOR + 0.8, f"{100*HIT_FLOOR:.0f} % = 'uncontended' line", fontsize=7, color=C["ink2"])
+        ax.text(0.2, 100 * HIT_FLOOR + 0.8, f"{100*HIT_FLOOR:.0f} %; the 1–3-session plateau is the trace's own first-request misses", fontsize=6.8, color=C["ink2"])
         ax.set_title(f"{'GPU' if topo == 'edge_gpu' else 'CPU'} edge: plain LRU hit rate vs sessions", loc="left")
         ax.set_ylabel("hit rate (% of needed KV blocks found on the device)")
         ax.set_ylim(0, 101)
@@ -134,7 +152,7 @@ def fig13(cv: pd.DataFrame, th: pd.DataFrame, out: pathlib.Path, tag: str, link:
             vals, errs = [], []
             for dev in devs:
                 tt = t[(t.device == dev) & (t.footprint == fp)]
-                v = tt.below95_sessions.dropna()
+                v = tt.contended_sessions.dropna()
                 vals.append(float(v.median()) if len(v) else np.nan)
                 e = tt.first_eviction_sessions.dropna()
                 errs.append(float(e.median()) if len(e) else np.nan)
@@ -143,7 +161,7 @@ def fig13(cv: pd.DataFrame, th: pd.DataFrame, out: pathlib.Path, tag: str, link:
                    alpha=0.35 + 0.3 * j, edgecolor=C["ink"], lw=0.6, label=lab)
             ax.scatter(xs + (j - (len(fps) - 1) / 2) * width, errs, marker=mk, color=C["ink"], s=22, zorder=3)
         ax.set_xticks(xs, [DEVICE_LABEL.get(d, d).split(" (")[0] for d in devs], fontsize=7.5)
-        ax.set_ylabel("sessions at which contention starts\n(bar: hit rate < 95 %; marker: first eviction)")
+        ax.set_ylabel("sessions at which contention starts\n(bar: hit rate 3 pt under the 1–3-session plateau, sustained;\nmarker: first eviction)")
         ax.set_title("Minimum sessions for contention, by footprint", loc="left")
         ax.legend(title="bars/markers per footprint", fontsize=6.5, title_fontsize=7, loc="upper right")
         for ax in axes[i][:2]:
@@ -182,8 +200,8 @@ def main() -> None:
     cv.to_csv(out / f"contention_curves_{a.tag}.csv", index=False)
     th.to_csv(out / f"contention_threshold_{a.tag}.csv", index=False)
     fig13(cv, th, out, a.tag, a.link)
-    cols = ["topology", "device", "regime", "footprint", "first_eviction_sessions", "below95_sessions",
-            "first_infeasible_sessions", "hit_rate_at_max_sessions"]
+    cols = ["topology", "device", "regime", "footprint", "first_eviction_sessions", "contended_sessions",
+            "ttft_rise_sessions", "below95_sessions", "first_infeasible_sessions", "hit_rate_at_max_sessions"]
     print(th[cols].to_string(index=False))
     print(f"\nwrote {out}/contention_threshold_{a.tag}.csv, contention_curves_{a.tag}.csv, fig13_contention_threshold_{a.tag}.png")
 
