@@ -1,0 +1,31 @@
+diff --git a/vllm/v1/core/estimate_with_func.py b/vllm/v1/core/estimate_with_func.py
+index af13868a31..c87cc83e28 100644
+--- a/vllm/v1/core/estimate_with_func.py
++++ b/vllm/v1/core/estimate_with_func.py
+@@ -166,7 +166,9 @@ class ToolCallEstimator:
+             assert request.last_func_call is None
+             self.job_to_history[request.job_id].append({"arrival_time": request.arrival_time})
+             return
+-        request.last_func_call = self.job_to_history[request.job_id][-1]["func_call"]
++        # edgekv shim (2026-10-14): a job's previous request may still be running (its history tail is
++        # the arrival entry) -- tolerate a missing func_call instead of KeyError.
++        request.last_func_call = self.job_to_history[request.job_id][-1].get("func_call")
+         logger.info(f"Request job id: {request.job_id}, last func call: {request.last_func_call}")
+ 
+         self.update_func_call_exec_time(request.job_id)
+@@ -197,6 +199,15 @@ class ToolCallEstimator:
+             except Exception as e:
+                 logger.warning(f"Error detokenizing/parsing output for request {request.request_id}: {e}")
+ 
++        # edgekv shim (2026-10-14): the parser only knows mini-swe-agent's ```bash blocks; a client that
++        # knows which tool follows (the runner records it) may pass it as vllm_xargs["func_call"],
++        # which plays the role the bash command name plays in the paper's SWE-bench setting.
++        if this_func_call is None:
++            try:
++                xa = getattr(request.sampling_params, "extra_args", None) or {}
++                this_func_call = xa.get("func_call") or None
++            except Exception:  # noqa: BLE001
++                this_func_call = None
+         request.this_func_call = this_func_call
+         self.job_to_history[request.job_id].append({
+             "departure_time": time.time(),

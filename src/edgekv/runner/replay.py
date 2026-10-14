@@ -152,6 +152,14 @@ async def replay(a) -> dict:
         mt = int(r.get("output_len_actual") or 1) if a.max_tokens_from == "recorded" else int(a.max_tokens_from.split(":")[1])
         extra = None
         rid = f"replay-{i}"
+        if a.engine in ("continuum", "continuum_lru"):
+            # the fork keys its per-job history and TTL on `job_id` (top-level request field) and on
+            # the tool a response calls; its parser knows only ```bash blocks, so the recorded tool
+            # name of the session's next request is passed as a hint (fork shim, continuum_shim.patch)
+            j = nxt.get((r["session_id"], i))
+            tcs = (rows[j].get("tool_calls") or []) if j is not None else []
+            extra = {"job_id": r["session_id"], "vllm_xargs": {"job_id": r["session_id"],
+                                                                 "func_call": (tcs[0].get("name") if tcs else "none")}}
         if a.engine == "tokencake":
             prev = lifecycle.get(r["session_id"])
             if prev:
