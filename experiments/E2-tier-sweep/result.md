@@ -607,6 +607,79 @@ lab agent — which is precisely why the executed trace exists.
 *Labels:* SR, seed 0, one arrival window; the footprint byte counts are MEAS (stream) +
 assumption (working set, retention); the L40S budget is SM.
 
+### 5b.12 CacheScout as a mechanism proxy: the learned survival score is recency by another name (`fig14_cachescout_proxy_v2.png`, `cachescout_proxy_v2.csv`, `cachescout_proxy_summary_v2.csv`, `results/e2b/sweep_e2b-cachescout-j*_seed0.jsonl`)
+
+CacheScout (2608.14624) has no public code. `src/edgekv/sim/policies/cachescout_proxy.py`
+is a **mechanism proxy, not CacheScout**: it learns the per-session and global tool-gap
+distribution online, scores resident KV by survival × recency × size (survival = probability
+the session returns within the current median gap, given how long it has been away), evicts
+the lowest-scoring of the 64 least-recently-used leaves, and, in the tiered variants, predicts
+each stalled session's return at *t* + learned median gap and issues the fetch of its demoted
+blocks just in time (learned, never oracle; the engine's `expected_duration` is ignored).
+Four variants, each compared **with the LRU variant that has the same tiers**, so the
+difference isolates the score and the prefetch: `survival-score` vs LRU-leaf;
+`+local` and `+local+learned-prefetch` vs LRU-leaf+demote-local; `+demote+learned-prefetch`
+vs LRU-leaf+demote. What the paper's mechanism cannot express on this trace is stated in the
+module docstring: there is one agent per session, so the learned "transition graph" collapses
+to one self-edge per session and the "next agent's anchor" prefetch becomes a prefetch of the
+session's own context.
+
+Runs: jobs 14041390 / 14041392 / 14041394 (40 sessions; A100, AGX, RTX 3090; `edge_gpu` +
+`server_only`; `constrained_10m`, campus, `cloud_wan`, `lan_1g`; five regimes; 100 cells each,
+all complete) and 14041391 / 14041393 / 14041395 (120 sessions, same slices; **preempted at
+2 h with 33 / 12 / 64 of 100 cells**; resubmitted 2026-10-15 as 14062472–74 with resume).
+Seed 0, cost model v2, defaults (1 TB edge NVMe, full server).
+
+**At 40 sessions (300 paired cells):**
+
+| variant (vs matched LRU) | device | hit-rate Δ, median [min, max] pt | mean-TTFT ratio, median [min, max] | cells faster / slower (±2 %) |
+|---|---|---|---|---|
+| score only (vs LRU-leaf) | A100 64 GB | −1.19 [−1.71, +1.02] | 1.068 [1.017, 1.292] | 0 / 16 of 20 |
+| | AGX 40 GB | −0.65 [−2.39, +3.05] | 1.035 [0.961, 1.225] | 4 / 16 |
+| | RTX 3090 8 GB | +0.04 [−0.10, +0.13] | 1.000 [0.999, 1.000] | 0 / 0 |
+| score + local spill (vs LRU+demote-local) | A100 | 0.00 | 1.053 [1.040, 1.140] | 0 / 20 |
+| | AGX | 0.00 | 1.025 [0.943, 1.166] | 4 / 12 |
+| | 3090 | 0.00 | 1.001 | 0 / 0 |
+| score + local spill + learned prefetch | all three | identical to the row above in 98 of 99 cells | | |
+| score + offload across the link + learned prefetch (vs LRU+demote) | A100 | 0.00 | 1.053 [1.037, 1.140] | 0 / 20 |
+| | AGX | 0.00 | 1.009 [0.945, 1.146] | 3 / 8 |
+| | 3090 | 0.00 | 1.001 | 0 / 0 |
+
+- **The score is recency, slightly worse.** With no lower tier the learned score keeps
+  0.6–1.2 pt *fewer* hits than LRU-leaf on the two large devices and is 3–7 % slower in
+  mean TTFT (16 of 20 cells slower on each); on the 8 GB device, where almost every
+  request is infeasible or evicted anyway, the two are indistinguishable. A gap
+  distribution learned per session carries no more information than "most recently
+  returned" when every session's next event is its own return after a gap drawn from the
+  same regime.
+- **With tiers, the hit rate is identical to the matched LRU variant** in every cell (Δ =
+  0.00): which block is demoted first does not change what is eventually served from the
+  lower tier. The 2–5 % TTFT penalty is the score choosing slightly worse victims.
+- **Learned prefetch is inert.** Adding it to local spill changes mean TTFT in 1 of 99
+  cells (and by 0.4 %). The prefetch is issued at (predicted return − unloaded fetch time);
+  with 40 sessions and a 1 TB NVMe the fetch is already short, and a median-gap prediction
+  is wrong for every gap in the tail. This matches §5b.5's oracle-prefetch result (< 4 %):
+  the fetch was never the cost.
+- **Across the link at 40 sessions the proxy never reaches the link** (0.00–0.02 TB vs
+  LRU+demote's 0.5 TB on campus / LAN), because it fills edge DRAM and NVMe first. Its
+  2–50× lower TTFT than LRU+demote on those links (seen in the raw rows, not in the table)
+  is the local-spill effect of §5b.8, not the score. At 120 sessions the partial rows show
+  the same 3.1 TB over the link and the same 10⁵–10⁶ s mean TTFT as LRU+demote (within
+  1 %): the survival score does not rescue offload once the working set exceeds local
+  storage.
+
+**Control gate (`server_only`, score only vs LRU-leaf, 15 cells):** hit-rate Δ median
+−0.23 pt [−2.39, +3.05], mean-TTFT ratio 1.03 [0.96, 1.29]. The paper's headline (+10–18 pt
+hit rate, −18–45 % TTFT) is **not reproduced**, and the gate is recorded as **not
+applicable rather than failed**: the headline comes from multi-agent handoffs (AutoGen,
+0.3 s inter-turn gaps) whose transition structure this single-agent-per-session trace does
+not contain. The proxy therefore stays labelled *approximation* in every figure and does not
+enter F-5 as a CacheScout result; what it does establish is the narrower claim that a
+survival-type score learned from gaps alone adds nothing to recency in the edge regimes.
+
+*Labels:* SR, seed 0, 40 sessions complete, 120 sessions partial (to be refreshed when
+14062472–74 land); approximation of an unreleased system.
+
 ## 6. What this means
 
 **Established (v1, robust to the cost-model bugs because they push the other way):**

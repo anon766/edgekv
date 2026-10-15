@@ -1421,3 +1421,36 @@ bat8_k12 vs M1b over the 46 common cycles: cached fraction per cycle identical t
 Not rerun: a 7-hour embers exposure for a check that is already answered. All five
 pre-registered first-eviction cycles are now executed: 42→43, 13→16, 79→77, 66→68, 92→none (24
 of 48 channels stopped before cycle 100). F3/F6 and `executed_runs_m3.csv` regenerated.
+
+## 2026-10-15 — claude — CacheScout mechanism proxy swept (E2 §5b.12): score ≈ recency, prefetch inert; 120-session slices preempted and resumed
+
+```
+config:   scripts/remote/pace/e2b_sweep.sbatch, TAG=cachescout, POLICIES=lru_drop+survival_drop+survival_local_pf+
+          survival_local_nopf+survival_demote_pf, TOPOS=edge_gpu+server_only, LINKS=constrained_10m+campus_wan_phoenix+
+          cloud_wan+lan_1g, 5 regimes, seed 0, cost model v2, defaults (1 TB NVMe, full server)
+code:     src/edgekv/sim/policies/cachescout_proxy.py (commit 8875237), analysis/cachescout_report.py
+jobs:     14041390 (40 s, A100) COMPLETED 17 min; 14041392 (40 s, AGX) COMPLETED 18 min; 14041394 (40 s, 3090) COMPLETED 10 min;
+          14041391 / 14041393 / 14041395 (120 s, A100 / AGX / 3090) PREEMPTED at 2:00 h with 33 / 12 / 64 of 100 cells
+          → resubmitted 2026-10-15 00:5x as 14062472 / 14062473 / 14062474 with --time=07:30:00 (resume skips written cells)
+output:   results/e2b/sweep_e2b-cachescout-j*_seed0.jsonl; figures/fig14_cachescout_proxy_v2.png, cachescout_proxy_v2.csv,
+          cachescout_proxy_summary_v2.csv
+```
+
+**result (40 sessions, 300 paired cells, each proxy vs the LRU variant with the same tiers):**
+score alone −1.19 / −0.65 / +0.04 pt hit rate (A100 / AGX / 3090 medians) and 1.07 / 1.04 /
+1.00× mean TTFT vs LRU-leaf; with local or cross-link tiers hit rate identical to the matched
+LRU variant in every cell and TTFT 1.00–1.05× (worse); learned JIT prefetch changes 1 of 99
+local-spill cells. 120-session partial rows: cross-link variant within 1 % of LRU+demote's
+collapse (3.1 TB, 9×10⁵ s on `constrained_10m`). Control gate in `server_only`: −0.23 pt,
+1.03× — the paper's +10–18 pt is not reproduced and cannot be on a one-agent-per-session
+trace; recorded as **control-N/A (approximation)** in `docs/02-sota-matrix.md`.
+
+**verdict:** the mechanism-level claim stands as a negative result: a survival score learned
+from gap statistics alone is recency with extra steps; nothing in the CacheScout design that
+*can* be expressed on this trace helps in the edge regimes. The claim about its real
+multi-agent prefetch remains untested (needs a multi-agent trace; `docs/15`).
+
+**mistakes/notes:** the 120-session slices were submitted with the sbatch default 3 h and
+preempted at 2 h; at 120 sessions the cross-link cells take minutes each, so 100 cells need
+~6 h on 23 workers. The forked agent that built the proxy exited before its jobs finished;
+the write-up was completed by the main session.
