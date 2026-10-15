@@ -479,11 +479,12 @@ def fig_slide_crossover_edge10x(out: pathlib.Path, slow: float = 10.0, n_lo: int
                 fontsize=10, va="top", color="#444444")
         ax.legend(loc="lower right", frameon=False)
         fig.text(0.01, 0.005, "Fetch = one RTT + KV bytes ÷ fetch-direction bandwidth (57,344 B/token, measured). Recompute = 10 × the L40S prefill fit measured in E1 "
-                 "(extrapolated above 131k). Markers: fetch time = recompute time.", fontsize=8, color="#666666")
-        fig.savefig(out / "slide_crossover_edge10x.png", dpi=200, bbox_inches="tight", facecolor="white")
-        fig.savefig(out / "slide_crossover_edge10x.svg", bbox_inches="tight", facecolor="white")
+                 "(extrapolated above 131k). Markers: fetch time = recompute time.".replace("10 ×", f"{slow:.0f} ×"), fontsize=8, color="#666666")
+        stem = f"slide_crossover_edge{slow:.0f}x"
+        fig.savefig(out / f"{stem}.png", dpi=200, bbox_inches="tight", facecolor="white")
+        fig.savefig(out / f"{stem}.svg", bbox_inches="tight", facecolor="white")
         plt.close(fig)
-    pd.DataFrame(rows).to_csv(out / "slide_crossover_edge10x.csv", index=False)
+    pd.DataFrame(rows).to_csv(out / f"{stem}.csv", index=False)
 
 
 # ------------------------------------------------------------------ T1b
@@ -835,6 +836,7 @@ def main():
     fig_t1c_crossover(out, lab_ctx)
     fig_t1d_per_gpu(out, lab_ctx)
     fig_slide_crossover_edge10x(out)
+    fig_slide_crossover_edge10x(out, slow=30.0)
     fig_t1b(df, out)
     for lk in T2A_LINKS:
         if (df.link == lk).any():

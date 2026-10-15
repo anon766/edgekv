@@ -1,1 +1,2 @@
 sessions,recompute_s,fetch_own_s,queue_s,evict_wait_s,ttft_mean_offload,ttft_mean_lru,device,link,regime
+120,9.843950617137804,0.7441719258585909,0.010292632604988111,0.0,10.598415175600964,,a100_80g,umass_dmz,lab_mid

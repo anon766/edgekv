@@ -1,1 +1,3 @@
 sessions,recompute_s,fetch_own_s,queue_s,evict_wait_s,ttft_mean_offload,ttft_mean_lru,device,link,regime
+120,9.843950617137804,72.65235745580766,440303.75683852745,0.0,440386.2531466003,,a100_80g,umass_campus,lab_mid
+120,12.478505523548995,53.44595884943966,359488.58189064014,0.0,359554.5063550128,,jetson_agx_64g,umass_campus,lab_mid
