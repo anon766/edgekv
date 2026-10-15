@@ -8,6 +8,7 @@ the numbers in its `.png`.
 | takeaway | figure | what it shows |
 |---|---|---|
 | 1. moving KV is not always cheaper than recomputing once a network is in the path | `T1a` | per-transfer physics: unloaded fetch time vs measured prefill time against context length, for host DRAM, 10 GbE, 1 Gb/s, 500 Mb/s, the measured campus link, cellular and VSAT |
+| | `T1a_survey` | the same physics with **only measured or surveyed speeds** (no assumed profiles): our campus-VPN and host-DRAM measurements, Xu et al. and Mutter & Shannigrahi campus-vs-DMZ measurements, Ookla medians, Starlink studies, UNOLS vessel trial, McMurdo; bands = published ranges |
 | | `T1b` | system outcome: offload / stall-offload / cost-aware mean TTFT ÷ LRU-leaf across the whole link axis at 120 sessions (A100 and AGX), with the no-link datacenter point |
 | 2. the link is shared by all sessions (even when private); combined transfers overwhelm it at low session counts | `T2a` | one request's waiting time for the stall-offload policy at the campus link as sessions go 1 → 120: own fetch vs queue behind other transfers; 68 % queueing at ONE session |
 | | `T2b` | the link as a resource: worst queue backlog (hours) and offered load ÷ window capacity vs sessions; stall-offload saturates from 1 session, plain offload from 10 sessions with 128 GB NVMe or 120 with 1 TB |

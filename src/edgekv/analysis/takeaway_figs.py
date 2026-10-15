@@ -167,6 +167,87 @@ def fig_t1a(out: pathlib.Path, lab_ctx_tokens: int | None):
     pd.DataFrame(rows).to_csv(out / "T1a_fetch_vs_recompute_by_path.csv", index=False)
 
 
+# ------------------------------------------------------------------ T1a, survey-only
+# Every path below is a MEASURED or SURVEYED figure with a source in docs/14-autolab-link-survey.md
+# (§1 table and Sources) or docs/17-runner-plan.md §6; none of the sweep's assumed profiles
+# (lan_1g, lan_10g, cloud_wan, constrained_*) appears. Bandwidth = fetch direction (server → edge
+# = download at the lab). A (lo, hi) pair draws the published range as a band.
+SURVEY_PATHS = [
+    # label, down Mb/s (or (lo, hi)), RTT s, source, colour, linestyle
+    ("host DRAM 27 GB/s, measured here (E1 hbm_bench)", 27.03e9 * 8 / 1e6, 1e-5, "ours", "ink2", "-"),
+    ("Science DMZ host, 6.7–9.4 Gb/s achieved (UMass→MGHPCC, Xu et al. SC17)", (6680.0, 9400.0), 3.48e-3, "literature, measured", "violet", "-"),
+    ("Science DMZ host ≈ 1 Gb/s achieved on a 10 Gb/s port (Mutter & Shannigrahi 2024)", 1000.0, 10e-3, "literature, measured", "blue", "-"),
+    ("US fixed broadband median ≈ 100 Mb/s down (Ookla 2025)", 100.0, 20e-3, "survey median", "aqua", "--"),
+    ("US mobile median 235 Mb/s down, 48 ms (Ookla 1H 2024)", 235.0, 48e-3, "survey median", "green", "--"),
+    ("campus host, untuned: 50–96 Mb/s (Mutter & Shannigrahi; UMass campus iperf)", (50.0, 95.6), 14.4e-3, "literature, measured", "yellow", "-"),
+    ("campus over GT VPN 74.7 Mb/s down, 14.4 ms, measured here (F-4)", 74.7, 14.4e-3, "ours", "orange", "-"),
+    ("Starlink 25–220 Mb/s down, < 50 ms (RIPE / arXiv measurements)", (25.0, 220.0), 50e-3, "literature, measured", "magenta", "-"),
+    ("research vessel VSAT 20 Mb/s, ~600 ms GEO (UNOLS 2023 trial)", 20.0, 600e-3, "literature, trial", "red", "-"),
+    ("McMurdo pre-Starlink 17 Mb/s shared by the station (Polar Journal)", 17.0, 600e-3, "literature", "red", ":"),
+    ("field cellular ≈ 5 Mb/s down, ~100 ms (UAV connectivity study)", 5.0, 100e-3, "literature, measured", "ink2", ":"),
+]
+
+
+def fig_t1a_survey(out: pathlib.Path, lab_ctx_tokens: int | None):
+    n = np.logspace(3, np.log10(131072), 120)
+    kv = n * KV_BPT
+    q_l40s, q_a100 = prefill_fit("pace_gpu"), prefill_fit("pace_gpu_a100")
+    rec_l40s, rec_a100 = prefill_s(n, q_l40s), prefill_s(n, q_a100)
+    fig, (ax, ax2) = plt.subplots(1, 2, figsize=(11.5, 5.0), gridspec_kw={"wspace": 0.26})
+    rows = []
+    for label, bw, rtt, src, col, ls in SURVEY_PATHS:
+        c = C[col]
+        if isinstance(bw, tuple):
+            lo, hi = bw
+            t_lo, t_hi = rtt + kv / (hi * 1e6 / 8), rtt + kv / (lo * 1e6 / 8)   # faster link → lower time
+            ax.fill_between(n, t_lo, t_hi, color=c, alpha=0.22, lw=0)
+            ax.plot(n, np.sqrt(t_lo * t_hi), color=c, lw=1.2, ls=ls, label=label)
+            ax2.fill_between(n, t_lo / rec_l40s, t_hi / rec_l40s, color=c, alpha=0.22, lw=0)
+            ax2.plot(n, np.sqrt(t_lo * t_hi) / rec_l40s, color=c, lw=1.2, ls=ls)
+            for ni, a, b, ri in zip(n, t_lo, t_hi, rec_l40s):
+                rows.append(dict(path=label, source=src, down_mbps_lo=lo, down_mbps_hi=hi, rtt_s=rtt, context_tokens=ni,
+                                 fetch_s_fast=a, fetch_s_slow=b, recompute_l40s_s=ri))
+        else:
+            t = rtt + kv / (bw * 1e6 / 8)
+            ax.plot(n, t, color=c, lw=1.6, ls=ls, label=label)
+            ax2.plot(n, t / rec_l40s, color=c, lw=1.6, ls=ls)
+            for ni, ti, ri in zip(n, t, rec_l40s):
+                rows.append(dict(path=label, source=src, down_mbps_lo=bw, down_mbps_hi=bw, rtt_s=rtt, context_tokens=ni,
+                                 fetch_s_fast=ti, fetch_s_slow=ti, recompute_l40s_s=ri))
+    ax.plot(n, rec_l40s, color=C["ink"], lw=2.6, label="recompute (prefill) on the L40S, measured fit (E1)")
+    ax.plot(n, rec_a100, color=C["ink"], lw=1.2, ls=":", label="recompute on the A100, measured fit")
+    ax.set_xscale("log"); ax.set_yscale("log")
+    ax.set_xlabel("context length (tokens); KV = 57,344 B/token, measured")
+    ax.set_ylabel("time to bring the context's KV back onto the GPU (s)")
+    ax.set_title("absolute: fetch over each surveyed path vs recompute", loc="left", fontsize=9)
+    ax2.axhline(1.0, color=C["ink"], lw=0.9)
+    ax2.axhspan(1.0, 1e5, color=C["grid"], alpha=0.5, lw=0)
+    ax2.text(1.1e3, 1.4, "above the line: recomputing is cheaper than fetching", fontsize=7.5, color=C["ink2"])
+    ax2.text(1.1e3, 0.6, "below: fetching is cheaper", fontsize=7.5, color=C["ink2"], va="top")
+    ax2.set_xscale("log"); ax2.set_yscale("log"); ax2.set_ylim(1e-3, 1e4)
+    ax2.set_xlabel("context length (tokens)")
+    ax2.set_ylabel("fetch time ÷ L40S recompute time")
+    ax2.set_title("ratio: which is cheaper, and by how much", loc="left", fontsize=9)
+    for a in (ax, ax2):
+        a.axvline(88768, color=C["muted"], lw=0.8, ls=":")
+        a.text(88768, a.get_ylim()[0] * 1.5 if a is ax else 1.5e-3, " AgentX median\n context 88.8k", fontsize=7, color=C["muted"])
+        if lab_ctx_tokens:
+            a.axvline(lab_ctx_tokens, color=C["muted"], lw=0.8, ls=":")
+            a.text(lab_ctx_tokens, a.get_ylim()[0] * 1.5 if a is ax else 1.5e-3, f" battery agent\n at cycle 100: {lab_ctx_tokens/1e3:.0f}k",
+                   fontsize=7, color=C["muted"], ha="right")
+    h, l = ax.get_legend_handles_labels()
+    fig.legend(h, l, fontsize=7, loc="upper center", bbox_to_anchor=(0.5, 0.0), ncol=2, frameon=False)
+    _frame(fig, "On every path a lab has been measured to sit on, moving a context's KV costs more than recomputing it, except inside the host",
+           "Unloaded time to move one context's KV (one RTT + bytes ÷ fetch-direction bandwidth) over paths whose speeds are measured or "
+           "surveyed, never assumed: our own campus-VPN and host-DRAM measurements, two published campus-vs-Science-DMZ measurements, "
+           "Ookla medians, Starlink measurement studies, the UNOLS vessel trial and McMurdo (docs/14-autolab-link-survey.md; "
+           "docs/17 §6). Bands = the published range. Against the measured L40S / A100 prefill fits. No queueing: one transfer with "
+           "the path to itself.", top=0.98)
+    fig.savefig(out / "T1a_survey_fetch_vs_recompute.png")
+    plt.close(fig)
+    pd.DataFrame(rows).to_csv(out / "T1a_survey_fetch_vs_recompute.csv", index=False)
+
+
 # ------------------------------------------------------------------ T1b
 def fig_t1b(df: pd.DataFrame, out: pathlib.Path, devices=("a100_80g", "jetson_agx_64g"), sessions=120):
     prof = profiles()
@@ -498,6 +579,7 @@ def main():
         lab_tool = w.get("tool_phys_s")
         lab_gap = lab_tool["p50"] if lab_tool else None
     fig_t1a(out, lab_ctx)
+    fig_t1a_survey(out, lab_ctx)
     fig_t1b(df, out)
     fig_t2a(df, out)
     fig_t2b(df, out, df_small)
