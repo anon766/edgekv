@@ -78,3 +78,6 @@ passed on a second machine.
 - No `module load cuda` needed for vLLM: the pip wheel is self-contained.
 - `gh` is not installed; `curl` the release URLs from the manifest instead.
 - System `cargo` (1.84) cannot build `session_runner`; use the rustup toolchain in scratch.
+- The 2026-09-16 `session_runner` was built with `gcc/12.3.0` loaded and links Spack's
+  libstdc++/libz under `/usr/local/pace-apps`, so it is Phoenix-only. Build with `module purge`
+  for a binary that runs on any RHEL 9 node (verified 2026-10-14); recipe in `docs/19-session-runner-on-ice.md`.
