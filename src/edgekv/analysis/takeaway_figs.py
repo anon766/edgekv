@@ -430,6 +430,62 @@ def fig_t1d_per_gpu(out: pathlib.Path, lab_ctx_tokens: int | None):
     pd.DataFrame(rows).to_csv(out / "T1d_crossover_per_gpu.csv", index=False)
 
 
+# ------------------------------------------------------------------ slide: 10x edge GPU, pared down
+def fig_slide_crossover_edge10x(out: pathlib.Path, slow: float = 10.0, n_lo: int = 50_000, n_hi: int = 500_000):
+    """Slide version of T1d_crossover_edge10x: white background, no shading, 50k-500k tokens, only the
+    paths an autolab would plausibly sit on that cross in the window, plus one DMZ reference line."""
+    n = np.logspace(np.log10(n_lo), np.log10(n_hi), 600)
+    kv = n * KV_BPT
+    rec = slow * prefill_s(n, prefill_fit("pace_gpu"))
+    paths = [  # label, down Mb/s or (lo, hi), rtt s, colour, linestyle
+        ("Science DMZ host, ≈ 1 Gb/s achieved (reference)", 1000.0, 10e-3, C["blue"], "-"),
+        ("US fixed broadband median, ≈ 100 Mb/s down (Ookla)", 100.0, 20e-3, C["aqua"], "--"),
+        ("untuned campus host, 50–96 Mb/s (two published measurements)", (50.0, 95.6), 14.4e-3, C["yellow"], "-"),
+        ("campus over the GT VPN, 74.7 Mb/s down (measured here)", 74.7, 14.4e-3, C["orange"], "-"),
+    ]
+    with plt.rc_context({"figure.facecolor": "white", "axes.facecolor": "white", "axes.edgecolor": "#bbbbbb",
+                         "grid.color": "#e8e8e8", "font.size": 11, "axes.labelsize": 12, "legend.fontsize": 10}):
+        fig, ax = plt.subplots(figsize=(10, 6.2))
+        ax.plot(n, rec, color="black", lw=3.2, label=f"recompute (prefill) on an edge GPU {slow:.0f}× slower than the L40S", zorder=5)
+        rows = []
+        for label, bw, rtt, col, ls in paths:
+            if isinstance(bw, tuple):
+                lo, hi = bw
+                t_fast, t_slow = rtt + kv / (hi * 1e6 / 8), rtt + kv / (lo * 1e6 / 8)
+                ax.fill_between(n, t_fast, t_slow, color=col, alpha=0.18, lw=0)
+                ax.plot(n, np.sqrt(t_fast * t_slow), color=col, lw=1.6, ls=ls, label=label)
+                xs = [x for x in _crossings(n, t_fast, rec) + _crossings(n, t_slow, rec)]
+                mid = _crossings(n, np.sqrt(t_fast * t_slow), rec)
+                for x, tag in [(x, "") for x in mid] + ([(xs[0], " (fast edge)")] if (xs and not mid) else []):
+                    ax.plot([x], [np.interp(x, n, rec)], marker="o", ms=10, mfc="white", mec=col, mew=2.2, zorder=6)
+                    ax.annotate(f"{x/1e3:.0f}k{tag}", (x, np.interp(x, n, rec)), textcoords="offset points", xytext=(-10, 26), fontsize=10, color=col, ha="right")
+                rows.append(dict(path=label, crossover_mid=mid[0] if mid else None, crossover_edges=xs))
+            else:
+                t = rtt + kv / (bw * 1e6 / 8)
+                ax.plot(n, t, color=col, lw=2.0, ls=ls, label=label)
+                xc = _crossings(n, t, rec)
+                for x in xc:
+                    ax.plot([x], [np.interp(x, n, rec)], marker="o", ms=10, mfc="white", mec=col, mew=2.2, zorder=6)
+                    ax.annotate(f"{x/1e3:.0f}k", (x, np.interp(x, n, rec)), textcoords="offset points", xytext=(8, -16), fontsize=10, color=col)
+                rows.append(dict(path=label, crossover_mid=xc[0] if xc else None, crossover_edges=xc))
+        ax.set_xscale("log"); ax.set_yscale("log"); ax.set_xlim(n_lo, n_hi)
+        ax.set_xticks([50e3, 100e3, 200e3, 500e3]); ax.set_xticklabels(["50k", "100k", "200k", "500k"])
+        ax.set_xticks([], minor=True)
+        ax.set_xlabel("context length (tokens)")
+        ax.set_ylabel("time to have the context's KV on the GPU (s)")
+        ax.grid(True, which="major", lw=0.6); ax.grid(False, which="minor")
+        ax.spines["top"].set_visible(False); ax.spines["right"].set_visible(False)
+        ax.text(0.02, 0.97, "below the black line: fetching the KV is cheaper\nabove it: recomputing is cheaper", transform=ax.transAxes,
+                fontsize=10, va="top", color="#444444")
+        ax.legend(loc="lower right", frameon=False)
+        fig.text(0.01, 0.005, "Fetch = one RTT + KV bytes ÷ fetch-direction bandwidth (57,344 B/token, measured). Recompute = 10 × the L40S prefill fit measured in E1 "
+                 "(extrapolated above 131k). Markers: fetch time = recompute time.", fontsize=8, color="#666666")
+        fig.savefig(out / "slide_crossover_edge10x.png", dpi=200, bbox_inches="tight", facecolor="white")
+        fig.savefig(out / "slide_crossover_edge10x.svg", bbox_inches="tight", facecolor="white")
+        plt.close(fig)
+    pd.DataFrame(rows).to_csv(out / "slide_crossover_edge10x.csv", index=False)
+
+
 # ------------------------------------------------------------------ T1b
 def fig_t1b(df: pd.DataFrame, out: pathlib.Path, devices=("a100_80g", "jetson_agx_64g"), sessions=120):
     prof = profiles()
@@ -778,6 +834,7 @@ def main():
     fig_t1a_survey(out, lab_ctx)
     fig_t1c_crossover(out, lab_ctx)
     fig_t1d_per_gpu(out, lab_ctx)
+    fig_slide_crossover_edge10x(out)
     fig_t1b(df, out)
     for lk in T2A_LINKS:
         if (df.link == lk).any():
