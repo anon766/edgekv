@@ -156,7 +156,10 @@ def load_rows(paths) -> pd.DataFrame:
     rows = []
     for p in paths:
         p = pathlib.Path(p)
-        files = sorted(p.glob("sweep_*seed*.jsonl")) if p.is_dir() else [p]
+        # The CacheScout mechanism-proxy files (sweep_*cachescout*) are a labelled approximation
+        # with their own report (analysis/cachescout_report.py, §5b.12); keep them out of the
+        # main E2 tables and figures so the proxy never appears beside the policies by accident.
+        files = sorted(f for f in p.glob("sweep_*seed*.jsonl") if "cachescout" not in f.name) if p.is_dir() else [p]
         for f in files:
             with f.open() as fh:
                 for line in fh:
