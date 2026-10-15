@@ -5,10 +5,10 @@ meta:
   measured: true
   machine: pace_gpu
   measured_by: avandevoorde3
-  measured_on: '2026-10-14'
-  slurm_job: '14041136'
-  node: atl1-1-01-002-2-0.pace.gatech.edu
-  git_sha: b49905a
+  measured_on: '2026-10-15'
+  slurm_job: '14044505'
+  node: atl1-1-01-002-4-0.pace.gatech.edu
+  git_sha: e95c507
   runs:
     hbm_bench:
       measured_on: '2026-09-16'
@@ -41,6 +41,9 @@ meta:
       slurm_job: null
     ttft_context_bench:
       measured_on: '2026-10-14'
+      gpu: NVIDIA L40S
+    ttft_floor_probe:
+      measured_on: '2026-10-15'
       gpu: NVIDIA L40S
 models:
   qwen2.5-7b:
@@ -291,3 +294,50 @@ ttft_context:
         factor: 1.01
         original_max_position_embeddings: 32768
         rope_theta: 1000000
+ttft_server:
+  server_gpu:
+    gpu: NVIDIA L40S
+    model: qwen
+    measured_on: '2026-10-15'
+    slurm_job: '14044505'
+    uncached_tokens: 224
+    reps: 7
+    fit_linear:
+      floor_s: 0.031519
+      b_per_token: 1.7797e-06
+      max_abs_resid_pct: 1.1
+    ms_per_1k_context_tokens: 1.78
+    no_context_median_s: 0.031498
+    method: through /v1/completions (stream, first chunk) on the running server; L random cached tokens
+      + uncached fresh tokens; median of reps
+    raw_points:
+    - context_tokens: 1024
+      uncached_tokens: 224
+      median_s: 0.033303
+      min_s: 0.033134
+      no_context_median_s: 0.031498
+      cached_tokens_seen: 1024
+    - context_tokens: 4096
+      uncached_tokens: 224
+      median_s: 0.039239
+      min_s: 0.038965
+      no_context_median_s: 0.031919
+      cached_tokens_seen: 4096
+    - context_tokens: 8192
+      uncached_tokens: 224
+      median_s: 0.045652
+      min_s: 0.045566
+      no_context_median_s: 0.031603
+      cached_tokens_seen: 8192
+    - context_tokens: 16384
+      uncached_tokens: 224
+      median_s: 0.060611
+      min_s: 0.060402
+      no_context_median_s: 0.031717
+      cached_tokens_seen: 16384
+    - context_tokens: 24576
+      uncached_tokens: 224
+      median_s: 0.075383
+      min_s: 0.075077
+      no_context_median_s: 0.031653
+      cached_tokens_seen: 24576
