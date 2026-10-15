@@ -189,3 +189,22 @@ profiles:
     rtt_s: 0.600
     availability: 1.0
     note: "research vessel on GEO VSAT: 20 / 20 Mb/s (2023 UNOLS trial), ~600 ms GEO latency"
+  # --- literature-measured campus vs Science-DMZ pair (added 2026-10-15 for the per-link
+  # T2a takeaway figures). Not measured by us; `measured: false` so nothing cites them as
+  # ours. Source: Xu et al., "Science DMZ ... UMass Amherst to MGHPCC" (SC17 / FGCS), the
+  # iperf (memory-to-memory) figures; their FDT disk-to-disk runs were 91.6 Mb/s and
+  # 6.68-9.19 Gb/s. Only the campus->MGHPCC direction was reported; symmetric is assumed.
+  - name: umass_campus
+    measured: false
+    bandwidth_bps: 9.56e+07
+    bandwidth_up_bps: 9.56e+07
+    rtt_s: 0.00542
+    availability: 1.0
+    note: "UMass campus host -> MGHPCC over the commodity Internet path: iperf 95.6 Mb/s (4 streams), RTT 5.42 ms (Xu et al. SC17); literature-measured, symmetric assumed"
+  - name: umass_dmz
+    measured: false
+    bandwidth_bps: 9.40e+09
+    bandwidth_up_bps: 9.40e+09
+    rtt_s: 0.00348
+    availability: 1.0
+    note: "UMass Science-DMZ DTN -> MGHPCC on the 10 Gb/s DMZ path: iperf 9.40 Gb/s, RTT 3.48 ms (Xu et al. SC17); literature-measured, symmetric assumed"

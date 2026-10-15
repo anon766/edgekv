@@ -489,6 +489,8 @@ T2A_LINKS = {   # profile -> (plain-English description with its source, filenam
     "starlink": ("Starlink, 100 Mb/s down / 15 Mb/s up, 40 ms (survey class E)", "starlink"),
     "cellular_field": ("a field cellular modem, 30 Mb/s down / 5 Mb/s up, 60 ms (survey class D)", "cellular"),
     "vessel_vsat": ("a research vessel's GEO VSAT, 20 / 20 Mb/s, 600 ms (UNOLS trial; survey class E)", "vsat"),
+    "umass_campus": ("the UMass campus host → MGHPCC Internet path, iperf 95.6 Mb/s, 5.4 ms (Xu et al. SC17; literature-measured, symmetric assumed)", "umass_campus"),
+    "umass_dmz": ("the UMass Science-DMZ → MGHPCC path, iperf 9.40 Gb/s, 3.5 ms (Xu et al. SC17; literature-measured, symmetric assumed)", "umass_dmz"),
 }
 
 
@@ -778,7 +780,8 @@ def main():
     fig_t1d_per_gpu(out, lab_ctx)
     fig_t1b(df, out)
     for lk in T2A_LINKS:
-        fig_t2a(df, out, link=lk)
+        if (df.link == lk).any():
+            fig_t2a(df, out, link=lk)
     fig_t2b(df, out, df_small)
     fig_t3a(out, lab_gap)
     fig_t3b(df, out, lab_tool)
