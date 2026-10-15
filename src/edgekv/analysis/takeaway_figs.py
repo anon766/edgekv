@@ -1,0 +1,510 @@
+"""Six figures, two per takeaway of the Phase-I write-up, drawn from the EXISTING E2/E2b
+sweep rows, the F3 gap analysis and the calibration files. Nothing is re-simulated.
+
+    python -m edgekv.analysis.takeaway_figs --out experiments/E2-tier-sweep/figures/takeaways
+
+Takeaway 1  moving KV is not always cheaper than recomputing it once a network is in the path
+    T1a  per-transfer physics: fetch time vs prefill time against context length, per link class
+    T1b  system outcome: offload policies' mean TTFT relative to LRU-leaf across the link axis
+Takeaway 2  the link is shared by every session, even if it is private; combined transfers
+            overwhelm it at low session counts
+    T2a  what one request waits for (recompute / own fetch / queue behind others / write-back)
+         as the session count grows at the measured campus link
+    T2b  the link as a resource: worst queue backlog and offered load vs capacity, by link class
+Takeaway 3  short retention timers expire before experiments finish; step counts do not
+            distinguish a quick instrument action from hours of synthesis
+    T3a  where the recompute falls relative to the SOTA timers, per regime (F3 gap buckets)
+    T3b  "one step" spans six orders of magnitude; the same trace, same request count, in each
+         regime: wall-clock span and KV byte-seconds held through stalls
+
+Every CSV beside a figure holds exactly the numbers plotted (CLAUDE.md rule 3).
+"""
+from __future__ import annotations
+
+import argparse
+import glob
+import json
+import pathlib
+
+import matplotlib
+matplotlib.use("Agg")
+import matplotlib.pyplot as plt  # noqa: E402
+import numpy as np  # noqa: E402
+import pandas as pd  # noqa: E402
+import yaml  # noqa: E402
+
+from edgekv.analysis.e2_report import C, DEVICE_LABEL, REGIME_LABEL, _frame  # noqa: E402
+from edgekv.paths import REPO  # noqa: E402
+
+CELL = ["topology", "device", "link", "regime", "policy", "sessions"]
+DEFAULTS = {"edge_nvme_bytes": 1e12, "server_hbm_bytes": 64e9, "server_dram_bytes": 512e9,
+            "arrival_window_s": 7200.0, "edge_prefill_slowdown": 1.0, "kv_bytes_scale": 1.0,
+            "data_footprint": None, "device_kv_budget_from": None}
+OFFLOAD = "LRU-leaf+demote"
+LRU = "LRU-leaf"
+KV_BPT = 57344  # measured, calibration/pace_gpu.yaml (Qwen2.5-7B-Instruct fp16)
+
+
+# ------------------------------------------------------------------ data
+def load_rows(root: pathlib.Path, **override) -> pd.DataFrame:
+    """All cost-model-v2, seed-0, default-configuration rows in results/e2b, last write wins
+    per cell. The CacheScout proxy files and the corrupt-append directory are excluded.
+    `override` replaces a default (e.g. edge_nvme_bytes=128e9 selects the small-NVMe sweep)."""
+    DEFAULTS_ = {**DEFAULTS, **override}
+    rows = []
+    for f in sorted(glob.glob(str(root / "*.jsonl"))):
+        if "cachescout" in f:
+            continue
+        for line in open(f):
+            try:
+                r = json.loads(line)
+            except json.JSONDecodeError:
+                continue
+            if r.get("cost_model") != "v2" or r.get("seed") != 0:
+                continue
+            ok = True
+            for k, v in DEFAULTS_.items():
+                got = r.get(k)
+                if v is None:
+                    ok &= got in (None, "none", "")
+                else:
+                    ok &= (got is None) or abs(float(got) - v) < 1e-6 * max(1.0, v)
+            if ok:
+                r["_file"] = pathlib.Path(f).name
+                rows.append(r)
+    df = pd.DataFrame(rows)
+    df = df.drop_duplicates(CELL, keep="last")
+    return df
+
+
+def profiles() -> dict:
+    doc = yaml.safe_load((REPO / "calibration" / "link_profiles.yaml").read_text())
+    out = {}
+    for p in doc["profiles"]:
+        out[p["name"]] = dict(down=float(p["bandwidth_bps"]),
+                             up=float(p.get("bandwidth_up_bps", p["bandwidth_bps"])),
+                             rtt=float(p["rtt_s"]), measured=bool(p.get("measured", False)))
+    return out
+
+
+def prefill_fit(name: str) -> dict:
+    d = yaml.safe_load((REPO / "calibration" / f"{name}.yaml").read_text())
+    q = d["prefill"]["server_gpu"]["fit_quadratic"]
+    return {k: float(q[k]) for k in ("c0", "c1", "c2")}
+
+
+def prefill_s(n: np.ndarray, q: dict) -> np.ndarray:
+    t = q["c0"] + q["c1"] * n + q["c2"] * n * n
+    return np.maximum(t, q["c1"] * n)
+
+
+def ratio_vs_lru(df: pd.DataFrame, policy: str, metric: str = "ttft_mean") -> pd.DataFrame:
+    base = df[df.policy == LRU].set_index(["topology", "device", "link", "regime", "sessions"])[metric]
+    pol = df[df.policy == policy].set_index(["topology", "device", "link", "regime", "sessions"])
+    out = pol.join(base.rename("base"), how="inner")
+    out["ratio"] = out[metric] / out["base"]
+    return out.reset_index()
+
+
+# ------------------------------------------------------------------ T1a
+def fig_t1a(out: pathlib.Path, lab_ctx_tokens: int | None):
+    prof = profiles()
+    n = np.logspace(3, np.log10(131072), 120)
+    kv = n * KV_BPT
+    q_l40s, q_a100 = prefill_fit("pace_gpu"), prefill_fit("pace_gpu_a100")
+    rec_l40s, rec_a100 = prefill_s(n, q_l40s), prefill_s(n, q_a100)
+    rec_slow = rec_l40s * 10.0
+    dram = 27.03e9  # measured HBM<->pinned DRAM, calibration/pace_gpu.yaml tiers.server_dram.read_bw
+    links = [("host DRAM, 27 GB/s (measured)", None, dram, 1e-5, C["ink2"], "-"),
+             ("10 GbE LAN (assumed)", "lan_10g", None, None, C["violet"], "-"),
+             ("1 Gb/s LAN (assumed)", "lan_1g", None, None, C["blue"], "-"),
+             ("500 Mb/s cloud WAN (assumed)", "cloud_wan", None, None, C["aqua"], "-"),
+             ("campus 75 Mb/s down (measured)", "campus_wan_phoenix", None, None, C["orange"], "-"),
+             ("cellular 30 Mb/s down (survey)", "cellular_field", None, None, C["red"], "--"),
+             ("vessel VSAT 20 Mb/s, 600 ms (survey)", "vessel_vsat", None, None, C["magenta"], "--")]
+    fig, (ax, ax2) = plt.subplots(1, 2, figsize=(11, 4.4), gridspec_kw={"wspace": 0.28})
+    rows = []
+    for label, pname, bw, rtt, col, ls in links:
+        if pname:
+            bw, rtt = prof[pname]["down"] / 8.0, prof[pname]["rtt"]
+        t = rtt + kv / bw
+        ax.plot(n, t, color=col, ls=ls, lw=1.6, label=label)
+        ax2.plot(n, t / rec_l40s, color=col, ls=ls, lw=1.6)
+        for ni, ti, ri in zip(n, t, rec_l40s):
+            rows.append(dict(link=label, context_tokens=ni, fetch_s=ti, recompute_l40s_s=ri))
+    ax.fill_between(n, rec_a100, rec_slow, color=C["yellow"], alpha=0.18, lw=0)
+    ax.plot(n, rec_l40s, color=C["yellow"], lw=2.4, label="recompute (prefill) on the L40S, measured fit")
+    ax.plot(n, rec_a100, color=C["yellow"], lw=1.0, ls=":", label="recompute on the A100, measured fit")
+    ax.plot(n, rec_slow, color=C["yellow"], lw=1.0, ls="--", label="recompute at 10× the L40S time (slow-edge assumption)")
+    ax.set_xscale("log"); ax.set_yscale("log")
+    ax.set_xlabel("context length (tokens); KV = 57,344 B/token")
+    ax.set_ylabel("time to bring the context's KV back onto the GPU (s)")
+    ax.set_title("absolute: fetch over each path vs recompute", loc="left", fontsize=9)
+    ax2.axhline(1.0, color=C["ink"], lw=0.8)
+    ax2.axhspan(1.0, 1e5, color=C["grid"], alpha=0.5, lw=0)
+    ax2.text(1.1e3, 1.4, "above the line: recomputing is cheaper than fetching", fontsize=7.5, color=C["ink2"])
+    ax2.text(1.1e3, 0.6, "below: fetching is cheaper", fontsize=7.5, color=C["ink2"], va="top")
+    ax2.set_xscale("log"); ax2.set_yscale("log"); ax2.set_ylim(1e-3, 1e4)
+    ax2.set_xlabel("context length (tokens)")
+    ax2.set_ylabel("fetch time ÷ L40S recompute time")
+    ax2.set_title("ratio: which is cheaper, and by how much", loc="left", fontsize=9)
+    for a in (ax, ax2):
+        a.axvline(88768, color=C["muted"], lw=0.8, ls=":")
+        a.text(88768, a.get_ylim()[0] * 1.5 if a is ax else 1.5e-3, " AgentX median\n context 88.8k", fontsize=7, color=C["muted"])
+        if lab_ctx_tokens:
+            a.axvline(lab_ctx_tokens, color=C["muted"], lw=0.8, ls=":")
+            a.text(lab_ctx_tokens, a.get_ylim()[0] * 1.5 if a is ax else 1.5e-3, f" battery agent\n at cycle 100: {lab_ctx_tokens/1e3:.0f}k", fontsize=7, color=C["muted"], ha="right")
+    h, l = ax.get_legend_handles_labels()
+    fig.legend(h, l, fontsize=7, loc="upper center", bbox_to_anchor=(0.5, 0.0), ncol=3, frameon=False)
+    _frame(fig, "Moving a context's KV is only cheaper than recomputing it when the path is fast enough",
+           "Unloaded time to move one context's KV (one RTT + bytes ÷ bandwidth, fetch direction) for each path, "
+           "against the time to recompute (prefill) the same tokens from the measured L40S quadratic fit "
+           "(calibration/pace_gpu.yaml; A100 fit dotted; 10× slower edge GPU dashed, an assumption). Links from "
+           "calibration/link_profiles.yaml; campus and host DRAM are measured, the rest are survey classes. No queueing: "
+           "this is the price every prior system reasons about, one transfer with the path to itself.", top=0.98)
+    fig.savefig(out / "T1a_fetch_vs_recompute_by_path.png")
+    plt.close(fig)
+    pd.DataFrame(rows).to_csv(out / "T1a_fetch_vs_recompute_by_path.csv", index=False)
+
+
+# ------------------------------------------------------------------ T1b
+def fig_t1b(df: pd.DataFrame, out: pathlib.Path, devices=("a100_80g", "jetson_agx_64g"), sessions=120):
+    prof = profiles()
+    pols = [(OFFLOAD, "offload: move evicted KV across the link, fetch back on use", C["orange"], "o"),
+            ("stall-offload(300s)", "stall-offload 300 s: ship a session's KV when its tool call will exceed 5 min", C["red"], "s"),
+            ("LRU-leaf+cost-aware", "cost-aware: cross the link only if fetching back beats recomputing", C["violet"], "^")]
+    fig, axes = plt.subplots(1, 2, figsize=(11, 4.4), sharey=True, gridspec_kw={"wspace": 0.08})
+    rows = []
+    for ax, device in zip(axes, devices):
+        for pol, desc, col, mk in pols:
+            r = ratio_vs_lru(df, pol)
+            r = r[(r.device == device) & (r.sessions == sessions)]
+            edge = r[(r.topology == "edge_gpu") & (r.link != "none")].copy()
+            edge["bw"] = edge.link.map(lambda l: prof[l]["down"] / 1e6)
+            g = edge.groupby(["link", "bw"]).ratio.agg(["median", "min", "max"]).reset_index().sort_values("bw")
+            ax.plot(g.bw, g["median"], color=col, marker=mk, ms=4, lw=1.4, label=desc if device == devices[0] else None)
+            ax.fill_between(g.bw, g["min"], g["max"], color=col, alpha=0.15, lw=0)
+            for _, rr in g.iterrows():
+                rows.append(dict(device=device, sessions=sessions, policy=pol, link=rr.link, down_mbps=rr.bw, ratio_median=rr["median"],
+                                 ratio_min=rr["min"], ratio_max=rr["max"], n_regimes=int((edge.link == rr.link).sum())))
+            so = r[r.topology == "server_only"]
+            if len(so):
+                x = 27.03e9 * 8 / 1e6
+                ax.errorbar([x], [so.ratio.median()], yerr=[[so.ratio.median() - so.ratio.min()], [so.ratio.max() - so.ratio.median()]],
+                            color=col, marker=mk, ms=6, mfc="white", capsize=2, lw=1)
+                rows.append(dict(device=device, sessions=sessions, policy=pol, link="server_only (host DRAM)", down_mbps=x,
+                                 ratio_median=so.ratio.median(), ratio_min=so.ratio.min(), ratio_max=so.ratio.max(), n_regimes=len(so)))
+        ax.axhline(1.0, color=C["ink"], lw=0.9)
+        ax.axvspan(1e4 * 5, 1e6, color=C["grid"], alpha=0.6, lw=0)
+        ax.text(27.03e9 * 8 / 1e6, 1.3, "datacenter:\nhost DRAM\n27 GB/s", ha="center", fontsize=7, color=C["ink2"])
+        ax.axvline(prof["campus_wan_phoenix"]["down"] / 1e6, color=C["muted"], lw=0.8, ls=":")
+        ax.text(prof["campus_wan_phoenix"]["down"] / 1e6, 2e-1, " measured\n campus", fontsize=7, color=C["muted"])
+        ax.set_xscale("log"); ax.set_yscale("log")
+        ax.set_title(f"{DEVICE_LABEL[device]}, {sessions} edge sessions", loc="left", fontsize=9)
+        ax.set_xlabel("edge ↔ server path bandwidth, fetch direction (Mb/s, log)")
+    axes[0].set_ylabel("mean TTFT ÷ LRU-leaf's (log)\n1 = same as recompute; above = worse")
+    axes[0].legend(fontsize=7, loc="upper right")
+    _frame(fig, "The same offload mechanisms win in the datacenter and lose by 10³–10⁵× across a measured campus link",
+           f"Simulated mean TTFT of each link-crossing policy divided by plain LRU-leaf (drop and recompute), {sessions} edge sessions "
+           "(the working set exceeds the 1 TB edge NVMe, so evicted KV crosses the link), edge topology, cost model v2, seed 0. "
+           "Line = median over the five tool-call regimes, band = their range. x = fetch-direction bandwidth of the profile (cellular "
+           "30 Mb/s … 10 GbE; campus measured, others survey classes). Open markers at the right: the same policies with no link at all "
+           "(server_only, host DRAM as the lower tier), where they were designed to run.", top=0.98)
+    fig.savefig(out / "T1b_offload_ratio_vs_link_axis.png")
+    plt.close(fig)
+    pd.DataFrame(rows).to_csv(out / "T1b_offload_ratio_vs_link_axis.csv", index=False)
+
+
+# ------------------------------------------------------------------ T2a
+STALL = "stall-offload(300s)"
+
+
+def fig_t2a(df: pd.DataFrame, out: pathlib.Path, link="campus_wan_phoenix", regime="lab_mid",
+            devices=("a100_80g", "jetson_agx_64g"), policy=STALL):
+    comps = [("recompute_s", "recompute the missed prefix (also paid by LRU-leaf)", C["yellow"]),
+             ("fetch_own_s", "this request's own fetch: RTT + bytes ÷ bandwidth, link to itself", C["blue"]),
+             ("queue_s", "waiting in the link's queue behind the other transfers in flight", C["orange"]),
+             ("evict_wait_s", "waiting for its own evictions' write-back to leave the host", C["red"])]
+    fig, axes = plt.subplots(2, len(devices), figsize=(11, 6.4), sharex="col",
+                             gridspec_kw={"hspace": 0.12, "wspace": 0.18, "height_ratios": [1.1, 1]})
+    rows = []
+    for j, dev in enumerate(devices):
+        sel = df[(df.topology == "edge_gpu") & (df.device == dev) & (df.link == link) & (df.regime == regime)]
+        off = sel[sel.policy == policy].sort_values("sessions")
+        lru = sel[sel.policy == LRU].set_index("sessions").ttft_mean
+        xs = np.arange(len(off))
+        per = pd.DataFrame({
+            "sessions": off.sessions.values,
+            "recompute_s": off.recompute_seconds.values / off.n_requests.values,
+            "fetch_own_s": (off.transfer_seconds.values - off.link_queue_wait_seconds.values) / off.n_requests.values,
+            "queue_s": off.link_queue_wait_seconds.values / off.n_requests.values,
+            "evict_wait_s": off.evict_wait_seconds.values / off.n_requests.values,
+            "ttft_mean_offload": off.ttft_mean.values,
+            "ttft_mean_lru": [lru.get(s, np.nan) for s in off.sessions.values],
+            "device": dev, "link": link, "regime": regime})
+        rows.append(per)
+        top, bot = axes[0, j], axes[1, j]
+        top.plot(xs, per.ttft_mean_offload, color=C["red"], marker="s", ms=4, lw=1.6,
+                 label="stall-offload 300 s: ship a session's KV to the server when its tool call will exceed 5 min")
+        top.plot(xs, per.ttft_mean_lru, color=C["ink2"], marker="o", ms=4, lw=1.6, label="LRU-leaf (drop + recompute)")
+        top.plot(xs, per.fetch_own_s + per.recompute_s, color=C["blue"], ls="--", lw=1.1,
+                 label="the same policy if every transfer had the link to itself (own fetch + recompute)")
+        top.set_yscale("log")
+        top.set_title(DEVICE_LABEL[dev], loc="left", fontsize=9)
+        total = per[[c for c, _, _ in comps]].sum(axis=1).replace(0, np.nan)
+        bottom = np.zeros(len(per))
+        for c, lab, col in comps:
+            share = 100 * per[c] / total
+            bot.bar(xs, share, bottom=bottom, color=col, width=0.7, label=lab)
+            bottom += share.fillna(0).values
+        bot.set_ylim(0, 100)
+        bot.set_xticks(xs); bot.set_xticklabels([str(int(s)) for s in per.sessions])
+        bot.set_xlabel("concurrent edge sessions (log-spaced points: 1, 2, 5, 10, 20, 40, 120)")
+        if j == 0:
+            top.set_ylabel("mean TTFT per request (s, log)")
+            bot.set_ylabel("share of the policy's mean TTFT (%)")
+    h1, l1 = axes[0, 0].get_legend_handles_labels()
+    h2, l2 = axes[1, 1].get_legend_handles_labels()
+    fig.legend(h1 + h2, l1 + l2, fontsize=7, loc="upper center", bbox_to_anchor=(0.5, 0.02), ncol=2, frameon=False)
+    _frame(fig, "Priced one transfer at a time the stall offload is minutes; on the shared link it queues for hours, from one session",
+           "Top: simulated mean time-to-first-token of the stall-offload policy (TokenCake's mechanism given the TRUE stall length) vs "
+           "plain LRU-leaf as the number of concurrent edge sessions grows, at the measured campus link (74.7 Mb/s down / 121 Mb/s up, "
+           f"14 ms), {REGIME_LABEL[regime].replace(chr(10), ' ')} regime, cost model v2, seed 0 (sessions 1–20 from the low-edge sweep, "
+           "40/120 from the main grid; 1 TB edge NVMe, full server). Dashed: what it would cost if each transfer had the link to itself. "
+           "Bottom: where the waiting goes. The link is private to this lab; the only competition is the lab's own transfers.", top=0.98)
+    fig.savefig(out / "T2a_request_wait_decomposition_vs_sessions.png")
+    plt.close(fig)
+    pd.concat(rows).to_csv(out / "T2a_request_wait_decomposition_vs_sessions.csv", index=False)
+
+
+# ------------------------------------------------------------------ T2b
+def fig_t2b(df: pd.DataFrame, out: pathlib.Path, df_small_nvme: pd.DataFrame | None = None,
+            device="a100_80g", regime="lab_mid"):
+    prof = profiles()
+    base = df[(df.topology == "edge_gpu") & (df.device == device) & (df.regime == regime) & (df.link != "none")]
+    sel = base[base.policy == STALL].copy()
+    sel["series"] = sel.link
+    extra = []
+    off1t = base[(base.policy == OFFLOAD) & (base.link == "campus_wan_phoenix")].copy()
+    off1t["series"] = "offload_nvme1000"
+    extra.append(off1t)
+    if df_small_nvme is not None and len(df_small_nvme):
+        o = df_small_nvme[(df_small_nvme.topology == "edge_gpu") & (df_small_nvme.device == device) & (df_small_nvme.regime == regime)
+                          & (df_small_nvme.policy == OFFLOAD) & (df_small_nvme.link == "campus_wan_phoenix")].copy()
+        o["series"] = "offload_nvme128"
+        extra.append(o)
+    sel = pd.concat([sel] + extra, ignore_index=True)
+    sel["up_mbps"] = sel.link.map(lambda l: prof[l]["up"] / 1e6)
+    sel["down_mbps"] = sel.link.map(lambda l: prof[l]["down"] / 1e6)
+    # offered load: bytes the policy pushed up the link during the run vs what the link carries
+    # in the 2-hour arrival window in which those sessions start (the burst every lab round has)
+    sel["offered_up_window"] = sel.link_up_bytes / (prof_bw(prof, sel.link, "up") * sel.arrival_window_s.fillna(7200.0))
+    sel["offered_down_window"] = sel.link_down_bytes / (prof_bw(prof, sel.link, "down") * sel.arrival_window_s.fillna(7200.0))
+    sel["busy_frac_up"] = sel.link_busy_up_s / sel.sim_span_s
+    one = sel[(sel.sessions == 1) & (sel.policy == STALL) & (sel.link == "campus_wan_phoenix")]
+    single_fetch_s = np.nan
+    if len(one):
+        o = one.iloc[0]   # one session: its own transfers' unloaded time per request (no other session to queue behind)
+        single_fetch_s = (o.transfer_seconds - o.link_queue_wait_seconds) / o.n_requests
+    style = {"campus_wan_phoenix": ("stall-offload 300 s, measured campus 75/121 Mb/s", C["red"], "-", "s"),
+             "lan_1g": ("stall-offload 300 s, 1 Gb/s LAN (assumed)", C["blue"], "-", "s"),
+             "offload_nvme128": ("offload (LRU+demote), campus, 128 GB edge NVMe", C["orange"], "-", "o"),
+             "offload_nvme1000": ("offload (LRU+demote), campus, 1 TB edge NVMe (default)", C["yellow"], "-", "o"),
+             "cellular_field": ("stall-offload, cellular 30/5 Mb/s (survey)", C["magenta"], "", "v"),
+             "broadband_business": ("stall-offload, business line 300/30 (survey)", C["violet"], "", "D"),
+             "cloud_wan": ("stall-offload, 500 Mb/s cloud WAN (assumed)", C["aqua"], "", "P"),
+             "campus_x128": ("stall-offload, campus ×128 = 9.6/15.5 Gb/s", C["green"], "", "X")}
+    fig, (ax, ax2) = plt.subplots(1, 2, figsize=(11, 4.6), gridspec_kw={"wspace": 0.25})
+    rows = []
+    for key, (lab, col, ls, mk) in style.items():
+        g = sel[sel.series == key].sort_values("sessions")
+        g = g[(g.link_backlog_max_s > 0) | (g.sessions >= 40)]
+        if not len(g):
+            continue
+        ax.plot(g.sessions, (g.link_backlog_max_s / 3600.0).clip(lower=1e-4), color=col, ls=ls or "none", marker=mk, ms=5, lw=1.4, label=lab)
+        ax2.plot(g.sessions, g.offered_up_window.clip(lower=1e-4), color=col, ls=ls or "none", marker=mk, ms=5, lw=1.4)
+        for _, r in g.iterrows():
+            rows.append(dict(series=key, link=r.link, policy=r.policy, edge_nvme_bytes=r.get("edge_nvme_bytes", 1e12) or 1e12,
+                             sessions=r.sessions, backlog_max_h=r.link_backlog_max_s / 3600, offered_up_over_window=r.offered_up_window,
+                             offered_down_over_window=r.offered_down_window, link_up_bytes=r.link_up_bytes, link_down_bytes=r.link_down_bytes,
+                             busy_frac_up_whole_run=r.busy_frac_up, sim_span_h=r.sim_span_s / 3600))
+    if np.isfinite(single_fetch_s):
+        ax.axhline(single_fetch_s / 3600, color=C["muted"], lw=0.9, ls=":")
+        ax.text(0.95, single_fetch_s / 3600 * 1.35, f"one request's own fetch with the campus link to itself: {single_fetch_s/60:.1f} min",
+                fontsize=7, color=C["ink2"])
+    ax.set_xscale("log"); ax.set_yscale("log"); ax.set_ylim(1e-3, 3e4)
+    ax.set_xlabel("concurrent edge sessions (log)")
+    ax.set_ylabel("worst queue backlog on the link during the run (hours, log)")
+    ax.set_title("how long one more transfer would have to wait", loc="left", fontsize=9)
+    h, l = ax.get_legend_handles_labels()
+    fig.legend(h, l, fontsize=7, loc="upper center", bbox_to_anchor=(0.5, 0.0), ncol=2, frameon=False)
+    ax2.axhline(1.0, color=C["ink"], lw=0.9)
+    ax2.text(0.95, 1.3, "above 1: the offload traffic alone exceeds what the link carries in the 2 h arrival window", fontsize=7, color=C["ink2"])
+    ax2.set_xscale("log"); ax2.set_yscale("log"); ax2.set_ylim(1e-3, 3e4)
+    ax2.set_xlabel("concurrent edge sessions (log)")
+    ax2.set_ylabel("bytes sent up the link ÷ (upload bandwidth × 2 h arrival window)")
+    ax2.set_title("offered load vs the link's capacity", loc="left", fontsize=9)
+    _frame(fig, "A private link is saturated by the lab's own transfers from one session; local storage only delays the point",
+           f"{DEVICE_LABEL[device]}, {REGIME_LABEL[regime].replace(chr(10), ' ')} regime, cost model v2, seed 0; sessions 1–20 from the low-edge "
+           "sweeps, 40/120 from the main grid and link sweeps. Left: the largest backlog the simulated per-direction FIFO reached, vs sessions. "
+           "Right: bytes sent up the link in the run divided by what the upload direction carries in the 2-hour window the sessions arrive in. "
+           "Stall-offload ships whole contexts across the link at every long stall and loads it from one session; plain offload (LRU+demote) "
+           "fills edge DRAM and NVMe first and reaches the link at 10 sessions with 128 GB of NVMe or 120 with 1 TB. Nobody else is on the link.",
+           top=0.98)
+    fig.savefig(out / "T2b_link_backlog_and_offered_load.png")
+    plt.close(fig)
+    pd.DataFrame(rows).to_csv(out / "T2b_link_backlog_and_offered_load.csv", index=False)
+
+
+def prof_bw(prof, links, direction):
+    return np.array([prof[l][direction] / 8.0 for l in links])
+
+
+# ------------------------------------------------------------------ T3a
+BUCKETS = ["<10s", "10-60s", "1-5min", "5-30min", "30-60min", ">1h"]
+BUCKET_LABEL = ["< 10 s", "10–60 s", "1–5 min", "5–30 min", "30–60 min", "> 1 h"]
+BUCKET_COLOR = [C["aqua"], C["blue"], C["violet"], C["yellow"], C["orange"], C["red"]]
+REG_ORDER = ["coding", "lab_fast", "lab_mid", "lab_slow", "lab_mixed"]
+
+
+def fig_t3a(out: pathlib.Path, lab_gap_s: float | None):
+    d = json.load(open(REPO / "experiments" / "F3-retimed-gaps" / "gaps_v3_thr188.json"))["results"]
+    fig, ax = plt.subplots(figsize=(11, 4.6))
+    ys = np.arange(len(REG_ORDER))[::-1]
+    rows = []
+    for y, reg in zip(ys, REG_ORDER):
+        left = 0.0
+        pct = {b["name"]: b["pct"] for b in d[reg]["buckets"]}
+        for b, lab, col in zip(BUCKETS, BUCKET_LABEL, BUCKET_COLOR):
+            ax.barh(y, pct[b], left=left, color=col, height=0.62, label=lab if reg == "coding" else None)
+            if pct[b] >= 6:
+                ax.text(left + pct[b] / 2, y, f"{pct[b]:.0f}%", ha="center", va="center", fontsize=7.5,
+                        color="white" if col in (C["violet"], C["red"], C["blue"]) else C["ink"])
+            left += pct[b]
+            rows.append(dict(regime=reg, bucket=b, pct_recompute=pct[b], requests=[x for x in d[reg]["buckets"] if x["name"] == b][0]["requests"]))
+        ax.text(101, y, f"{d[reg]['pct_past_5min_ttl']:.0f}% past a\n5-min timer", va="center", fontsize=7.5, color=C["ink2"])
+    ax.set_yticks(ys); ax.set_yticklabels([REGIME_LABEL[r].replace("\n", " ") for r in REG_ORDER], fontsize=8)
+    ax.set_xlim(0, 118); ax.set_xlabel("share of all recomputed prefix tokens, by how long the session had been away when it returned (%)")
+    ax.legend(title="gap before the request (the tool call it waited on)", fontsize=7.5, title_fontsize=7.5, loc="lower center",
+              bbox_to_anchor=(0.42, -0.30), ncol=6)
+    # timers of the prior systems, placed in the bucket they fall into (text, not positions)
+    note = ("Timers in the prior systems, for scale: Continuum pins KV only when the expected tool time is ≤ 2 s and "
+            "learns its TTL from tool calls averaging 0.9–1.9 s; CacheWise's tool latencies are 0.1–30 s; TokenCake's "
+            "stall thresholds are 60 s and 300 s; a 5-min TTL (E0) never fires on the coding trace. All sit in the first "
+            "three buckets.")
+    if lab_gap_s:
+        note += f" The executed battery campaign's measured gap is {lab_gap_s/60:.0f} min per cycle (E4 M1b), in the 30–60 min bucket."
+    ax.text(0.0, -0.40, "\n".join(_wrap(note, 160)), transform=ax.transAxes, fontsize=7.3, color=C["ink2"], va="top", clip_on=False)
+    _frame(fig, "At lab timescales most of the recompute happens after any seconds-to-minutes retention timer has expired",
+           "Where the recomputed prefix tokens fall by gap length, for the same AgentX trace (120 sessions, 17,622 requests, 20,000-block "
+           "cache) with tool-call gaps retimed onto each regime (experiments/F3-retimed-gaps, gaps_v3_thr188.json; human pauses above the "
+           "measured 188 s threshold left untouched). Lab regimes are literature-derived log-normals (p10–p90: 30 s–2 min, 2–20 min, "
+           "20 min–4 h; mixed 55/35/10 %). Right margin: the share a 5-minute timer would have already released.", top=1.0)
+    fig.savefig(out / "T3a_recompute_by_gap_bucket_vs_timers.png")
+    plt.close(fig)
+    pd.DataFrame(rows).to_csv(out / "T3a_recompute_by_gap_bucket_vs_timers.csv", index=False)
+
+
+def _wrap(s, n):
+    import textwrap
+    return textwrap.wrap(s, n)
+
+
+# ------------------------------------------------------------------ T3b
+def fig_t3b(df: pd.DataFrame, out: pathlib.Path, lab_tool: dict | None):
+    tl = yaml.safe_load((REPO / "calibration" / "tool_latency.yaml").read_text())["per_round_tool_seconds"]
+    f3 = json.load(open(REPO / "experiments" / "F3-retimed-gaps" / "gaps_v3_thr188.json"))["results"]
+    # one "step" = one tool round between two LLM requests. Ranges on a log axis.
+    steps = [("AutoGen inter-turn gap (CacheScout's evaluation)", 0.3, 0.3, "literature", C["muted"]),
+             ("tool-call means in Continuum's traces (SWE-bench, BFCL)", 0.9, 1.9, "literature", C["muted"]),
+             ("tool latencies in TokenCake's evaluation", 0.1, 30, "literature", C["muted"]),
+             ("TraceLab coding agents, measured per-round tool time (p50 → p99 → p99.9)", tl["p50"], tl["p99.9"], "measured", C["ink2"]),
+             ("lab fast: liquid handling, plate transfer (p10–p90)", 30, 120, "literature-derived", C["aqua"]),
+             ("lab medium: characterisation, imaging, chromatography (p10–p90)", 120, 1200, "literature-derived", C["violet"]),
+             ("lab slow: synthesis step, reaction, overnight run (p10–p90)", 1200, 14400, "literature-derived", C["red"])]
+    if lab_tool:
+        steps.append(("battery cycler, one cycle, EXECUTED campaign (E4 M1b, p10–p90)", lab_tool["p10"], lab_tool["p90"], "measured", C["orange"]))
+    fig, (ax, ax2) = plt.subplots(2, 1, figsize=(11, 7.2), gridspec_kw={"hspace": 0.5, "height_ratios": [1.15, 1]})
+    rows = []
+    for i, (lab, lo, hi, kind, col) in enumerate(steps):
+        y = len(steps) - i
+        if lo == hi:
+            ax.plot([lo], [y], marker="o", color=col, ms=6)
+        else:
+            ax.plot([lo, hi], [y, y], color=col, lw=6, solid_capstyle="butt", alpha=0.9)
+        if "TraceLab" in lab:
+            for p, v in (("p50", tl["p50"]), ("p90", tl["p90"]), ("p99", tl["p99"]), ("p99.9", tl["p99.9"])):
+                ax.plot([v], [y], marker="|", color=C["ink"], ms=12, mew=1.4)
+                ax.text(v, y + 0.32, p, ha="center", fontsize=6.5, color=C["ink2"])
+        ax.text(hi * 1.25 if lo != hi else lo * 1.4, y, f"{lab}  [{kind}]", va="center", fontsize=7.5, color=C["ink"])
+        rows.append(dict(panel="one_step_duration", item=lab, low_s=lo, high_s=hi, kind=kind))
+    for v, t in ((2, "Continuum pin\nthreshold 2 s"), (60, "TokenCake\n60 s"), (300, "5-min TTL /\nTokenCake 300 s")):
+        ax.axvline(v, color=C["muted"], lw=0.8, ls=":")
+        ax.text(v, len(steps) + 0.9, t, ha="center", fontsize=6.5, color=C["ink2"])
+    ax.set_xscale("log"); ax.set_xlim(0.05, 3e5); ax.set_yticks([]); ax.set_ylim(0.3, len(steps) + 1.6)
+    ax.set_xlabel("duration of ONE step between two LLM requests (s, log): 0.1 s … 4 h; vertical dotted lines = the prior systems' timers")
+    ax.set_title("a step counter sees every one of these as “1”", loc="left", fontsize=9)
+    # bottom: same trace, same request count, per regime: span and KV byte-seconds held through stalls
+    sel = df[(df.topology == "server_only") & (df.device == "a100_80g") & (df.sessions == 120) & (df.policy == LRU)]
+    sel = sel.set_index("regime")
+    xs = np.arange(len(REG_ORDER)); w = 0.26
+    reqs = [f3[r]["session_stats"]["n_sessions"] and f3[r] and 17622 for r in REG_ORDER]
+    span = [f3[r]["session_stats"]["wallclock_h"] for r in REG_ORDER]
+    held = [sum(sel.loc[r, f"stall_held_bs_{b}"] for b in ("lt10s", "10s_5m", "5m_1h", "gt1h")) / 1e9 / 3600 if r in sel.index else np.nan for r in REG_ORDER]
+    demand = [sum(sel.loc[r, f"stall_demand_bs_{b}"] for b in ("lt10s", "10s_5m", "5m_1h", "gt1h")) / 1e9 / 3600 if r in sel.index else np.nan for r in REG_ORDER]
+    nreq = [int(sel.loc[r, "n_requests"]) if r in sel.index else np.nan for r in REG_ORDER]
+    b1 = ax2.bar(xs - w, [n / 1e3 for n in nreq], w, color=C["ink2"], label="LLM requests in the trace (thousands) — identical by construction")
+    b2 = ax2.bar(xs, span, w, color=C["blue"], label="wall-clock span of the campaign (hours)")
+    b3 = ax2.bar(xs + w, demand, w, color=C["orange"], label="KV byte-hours sessions needed kept through their stalls (GB·h)")
+    ax2.set_yscale("log")
+    for b in (b1, b2, b3):
+        for rect in b:
+            h = rect.get_height()
+            if np.isfinite(h) and h > 0:
+                ax2.text(rect.get_x() + rect.get_width() / 2, h * 1.12, f"{h:,.0f}", ha="center", fontsize=6.8, color=C["ink2"])
+    ax2.set_xticks(xs); ax2.set_xticklabels([REGIME_LABEL[r] for r in REG_ORDER], fontsize=8)
+    ax2.set_ylabel("log scale (units per bar colour)")
+    ax2.set_title("the same trace in each regime: the step count does not move, the time and the memory-time do", loc="left", fontsize=9)
+    ax2.legend(fontsize=7, loc="upper left", ncol=1)
+    for r, n, s, hd, dm in zip(REG_ORDER, nreq, span, held, demand):
+        rows.append(dict(panel="same_trace_per_regime", item=r, n_requests=n, wallclock_h=s, stall_demand_GBh=dm, stall_held_GBh_lru=hd))
+    _frame(fig, "Step counts do not distinguish a 0.3-second tool call from a four-hour synthesis; only time does",
+           "Top: how long one step (one tool round between two LLM requests) lasts, per source: the prior systems' evaluation workloads "
+           "(their papers), TraceLab's measured per-round tool time (calibration/tool_latency.yaml), the three lab regimes used in E2 "
+           "(literature-derived log-normals, src/edgekv/traces/retime.py), and the executed battery campaign's measured cycle gap. Bottom: the "
+           "AgentX trace replayed in each regime, 120 sessions, A100 64 GB KV, server_only, LRU-leaf, cost model v2 — requests per run, "
+           "wall-clock span (F3), and the KV byte-hours sessions needed held through their stalls (engine stall_demand counters).", top=0.99)
+    fig.savefig(out / "T3b_one_step_duration_and_same_trace_per_regime.png")
+    plt.close(fig)
+    pd.DataFrame(rows).to_csv(out / "T3b_one_step_duration_and_same_trace_per_regime.csv", index=False)
+
+
+# ------------------------------------------------------------------ main
+def main():
+    ap = argparse.ArgumentParser()
+    ap.add_argument("--rows", default=str(REPO / "results" / "e2b"))
+    ap.add_argument("--out", default=str(REPO / "experiments" / "E2-tier-sweep" / "figures" / "takeaways"))
+    ap.add_argument("--m1b-workload", default=str(REPO / "experiments" / "E4-real-system" / "figures" / "workload_m1b_14035925.json"))
+    a = ap.parse_args()
+    out = pathlib.Path(a.out); out.mkdir(parents=True, exist_ok=True)
+    df = load_rows(pathlib.Path(a.rows))
+    df_small = load_rows(pathlib.Path(a.rows), edge_nvme_bytes=128e9)
+    print(f"rows: {len(df)} cells; files: {sorted(df._file.unique())}; small-NVMe rows: {len(df_small)}")
+    lab_ctx = lab_gap = lab_tool = None
+    p = pathlib.Path(a.m1b_workload)
+    if p.exists():
+        w = json.load(open(p))
+        lab_ctx = int(w.get("prompt_tokens_last_median") or 0) or None
+        lab_tool = w.get("tool_phys_s")
+        lab_gap = lab_tool["p50"] if lab_tool else None
+    fig_t1a(out, lab_ctx)
+    fig_t1b(df, out)
+    fig_t2a(df, out)
+    fig_t2b(df, out, df_small)
+    fig_t3a(out, lab_gap)
+    fig_t3b(df, out, lab_tool)
+    print("wrote", sorted(q.name for q in out.iterdir()))
+
+
+if __name__ == "__main__":
+    main()
