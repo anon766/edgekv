@@ -1469,3 +1469,20 @@ Contended ratios by in-flight count on the 40 GiB run: 1.1, 2.3, 2.5, 2.1, 2.7, 
 13.0 (1 → 14 in flight). **verdict:** M2c still fails, now by over-prediction (the serving-path floor charges a
 per-request cost the pipelined campaign requests do not all pay); the contended column quantifies the pre-registered
 queueing gap. Table added to `experiments/E4-real-system/result.md` under M2c. L40S probe 14044505 still PENDING.
+
+## 2026-10-15 — claude — L40S serving-path TTFT floor (job 14044505) and the M2c re-statement on all L40S runs
+
+```
+job:      14044505 (ttft_probe.sbatch, L40S, 3 min 42 s) → calibration/pace_gpu.yaml ttft_server: floor_ms 31.52, 1.780 ms/1k ctx
+rerun:    runner_compare --calibration pace_gpu --allow-calibration-drift --out <run>/compare_l40sfloor.json on 11 runs
+```
+
+**result:** closed-loop 48-channel runs 58 / 65 / 68 % within ±10 % (medians 0.92 / 0.94 / 0.93); 8-channel variants
+68 / 31 / 34 % (1.01 / 1.07 / 1.15); open-loop replays 5 / 0.3 % (0.78 / 0.79); smokes 55 / 41 %. Contended ratio by
+in-flight count is the same curve on all three 48-channel runs: 1.4, 1.6, 1.9, 3.0, 4.7, 7.4, 9.6, 12.1 at 1, 2, 4, 6, 8,
+10, 12, 14 — ≈ 0.9 per extra request, matching the A100 40 GiB run.
+
+**verdict:** M2c still fails as pre-registered (≥ 80 % within ±10 %) on every run, but the residual is a per-request
+constant, not a shape error; the queueing slope is now a measured number. Both tables are in
+`experiments/E4-real-system/result.md` under M2c. **Next model change:** give `recompute_time()` the context term and
+the Engine a per-in-flight-request queueing term calibrated from these runs, then re-state once more.
