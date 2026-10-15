@@ -97,6 +97,9 @@ class TieredCache:
         # The most recent chain each session inserted. Lets a stall-aware policy find
         # a session's blocks in O(chain) instead of scanning every resident node.
         self.last_chain: dict = {}
+        # per-request attribution of the fetch wait (set by promote_many)
+        self.req_wait_self = self.req_wait_other = self.req_wait_avail = 0.0
+        self._last_split = (0.0, 0.0, 0.0)
 
         # Replay step index, set by the engine each request. Wall-clock `t` is what
         # policies see in their hooks, but an OFFLINE oracle needs position in the
@@ -175,13 +178,16 @@ class TieredCache:
 
     # --- movement -------------------------------------------------------
     def _account_move(self, src: str, dst: str, nbytes: float, t: float,
-                      not_before: float = 0.0) -> tuple[float, float]:
+                      not_before: float = 0.0, owner=None) -> tuple[float, float]:
         """Charge a move of `nbytes` issued at `t`. Returns (latency, completion)."""
+        self._last_split = (0.0, 0.0, 0.0)
         if self.legacy_moves:
             dt = self.stack.move_time(nbytes, src, dst)
             end = t + dt
         else:
-            dt, end = self.stack.move(nbytes, src, dst, t, not_before)
+            dt, end = self.stack.move(nbytes, src, dst, t, not_before, owner=owner)
+            if self.stack.crosses_link(src, dst):
+                self._last_split = self.stack.last_wait_split()
         self.bytes_moved[(src, dst)] += nbytes
         self.move_seconds += dt
         if self.stack.crosses_link(src, dst):
@@ -196,7 +202,7 @@ class TieredCache:
         if nd.tier == dst:
             return 0.0
         src = nd.tier
-        dt, end = self._account_move(src, dst, self.block_bytes, t, nd.avail)
+        dt, end = self._account_move(src, dst, self.block_bytes, t, nd.avail, owner=frozenset(nd.sess) or None)
         self.bytes_in[src] -= self.block_bytes
         self.bytes_in[dst] += self.block_bytes
         nd.tier = dst
@@ -206,7 +212,7 @@ class TieredCache:
         self._make_room(dst, t)
         return dt
 
-    def promote_many(self, blocks, dst: str, t: float, issue_t: float | None = None) -> tuple[float, float]:
+    def promote_many(self, blocks, dst: str, t: float, issue_t: float | None = None, owner=None) -> tuple[float, float]:
         """Bring a set of resident blocks into `dst` as ONE pipelined transfer per
         source tier: RTT once, bytes serialised on the link queue, and no fetch starts
         before the data has finished arriving at its source tier.
@@ -224,14 +230,25 @@ class TieredCache:
             if nd is not None and nd.tier != dst:
                 by_src.setdefault(nd.tier, []).append(nd)
         total, wait = 0.0, 0.0
+        self.req_wait_self = self.req_wait_other = self.req_wait_avail = 0.0
         for src, nds in by_src.items():
             nbytes = len(nds) * self.block_bytes
             not_before = max(nd.avail for nd in nds)
             unloaded = self.stack.move_time(nbytes, src, dst)
-            dt, end = self._account_move(src, dst, nbytes, issue_t, not_before)
+            dt, end = self._account_move(src, dst, nbytes, issue_t, not_before, owner=owner)
             lat = max(0.0, end - t)
             total += lat
-            wait += max(0.0, lat - unloaded) if issue_t == t else max(0.0, lat - min(lat, unloaded))
+            w = max(0.0, lat - unloaded) if issue_t == t else max(0.0, lat - min(lat, unloaded))
+            wait += w
+            # attribute this source's wait in the proportions the queue saw (exact when the
+            # fetch was issued at t; a prefetch issued earlier only waits for the remainder)
+            ws, wo, wa = self._last_split
+            raw = ws + wo + wa
+            if raw > 0 and w > 0:
+                f = w / raw
+                self.req_wait_self += ws * f
+                self.req_wait_other += wo * f
+                self.req_wait_avail += wa * f
             for nd in nds:
                 self.bytes_in[src] -= self.block_bytes
                 self.bytes_in[dst] += self.block_bytes
@@ -250,7 +267,7 @@ class TieredCache:
         src = nd.tier
         if self.tier_names.index(dst) <= self.tier_names.index(src):
             raise ValueError(f"demote must move down: {src} -> {dst}")
-        dt, end = self._account_move(src, dst, self.block_bytes, t, nd.avail)
+        dt, end = self._account_move(src, dst, self.block_bytes, t, nd.avail, owner=frozenset(nd.sess) or None)
         self.bytes_in[src] -= self.block_bytes
         self.bytes_in[dst] += self.block_bytes
         nd.tier = dst

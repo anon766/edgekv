@@ -19,6 +19,8 @@ measurable.
 """
 from __future__ import annotations
 
+import collections
+
 from dataclasses import dataclass, field
 
 Side = str  # "edge" | "server"
@@ -107,22 +109,60 @@ class LinkQueue:
         self.busy_s = {"up": 0.0, "down": 0.0}
         self.bytes = {"up": 0.0, "down": 0.0}
         self.max_backlog_s = {"up": 0.0, "down": 0.0}
+        # Busy segments (start, end, owner) still relevant to future waits, per direction,
+        # so a transfer's wait can be attributed to WHOSE earlier transfers were ahead of
+        # it (2026-10-15: "is a lone session queueing behind itself?"). Pruned on reserve.
+        self.segments = {"up": collections.deque(), "down": collections.deque()}
+        # Attribution of the most recent reserve(): seconds of its wait spent behind the
+        # same owner's transfers, behind other owners' transfers, and waiting for its own
+        # data to land (`not_before`, i.e. an upload that had not finished).
+        self.last_wait_self = 0.0
+        self.last_wait_other = 0.0
+        self.last_wait_avail = 0.0
 
     def backlog(self, direction: str, t: float) -> float:
         return max(0.0, self.free_at[direction] - t)
 
     def reserve(self, nbytes: float, direction: str, t: float,
-                not_before: float = 0.0) -> tuple[float, float]:
+                not_before: float = 0.0, owner=None) -> tuple[float, float]:
         """Queue a transfer. Returns (start, end) in wall-clock seconds, where `end`
-        includes one RTT. Advances the per-direction free time."""
-        start = max(t, not_before, self.free_at[direction])
+        includes one RTT. Advances the per-direction free time. `owner` (a session id,
+        or a set of them) is used only to attribute the wait; see last_wait_*."""
+        segs = self.segments[direction]
+        while segs and segs[0][1] <= t:
+            segs.popleft()
+        free = self.free_at[direction]
+        start = max(t, not_before, free)
+        # wait behind traffic already on the link: the busy segments overlapping [t, free)
+        self_s = other_s = 0.0
+        if free > t:
+            for s0, s1, o in segs:
+                ov = min(s1, free) - max(s0, t)
+                if ov <= 0:
+                    continue
+                if _same_owner(o, owner):
+                    self_s += ov
+                else:
+                    other_s += ov
+        self.last_wait_self, self.last_wait_other = self_s, other_s
+        self.last_wait_avail = max(0.0, not_before - max(t, free))
         ser = self.link.serialisation_time(nbytes, direction)
         self.free_at[direction] = start + ser
         self.busy_s[direction] += ser
         self.bytes[direction] += nbytes
         self.max_backlog_s[direction] = max(self.max_backlog_s[direction],
                                             self.free_at[direction] - t)
+        segs.append((start, start + ser, owner))
         return start, start + ser + self.link.rtt_s
+
+
+def _same_owner(a, b) -> bool:
+    """Owners are session ids or sets of them (a shared block)."""
+    if a is None or b is None:
+        return False
+    sa = a if isinstance(a, (set, frozenset)) else {a}
+    sb = b if isinstance(b, (set, frozenset)) else {b}
+    return not sa.isdisjoint(sb)
 
 
 @dataclass
@@ -207,7 +247,7 @@ class TierStack:
         return t
 
     def move(self, nbytes: float, src: str, dst: str, t: float,
-             not_before: float = 0.0) -> tuple[float, float]:
+             not_before: float = 0.0, owner=None) -> tuple[float, float]:
         """Actually perform a move at wall-clock `t`. Returns (latency, completion).
 
         `latency` is what the mover waits (completion - t); `completion` is when the
@@ -222,9 +262,15 @@ class TierStack:
         if self.link is None:
             raise ValueError(f"{src}->{dst} crosses hosts but stack has no link")
         local = self.local_move_time(nbytes, src, dst)
-        _start, end = self.queue.reserve(nbytes, self.direction(src, dst), t, not_before)
+        _start, end = self.queue.reserve(nbytes, self.direction(src, dst), t, not_before, owner=owner)
         end += local
         return end - t, end
+
+    def last_wait_split(self) -> tuple[float, float, float]:
+        """(self, other, avail) attribution of the most recent link-crossing move's wait;
+        zeros if the stack has no link."""
+        q = self.queue
+        return (q.last_wait_self, q.last_wait_other, q.last_wait_avail) if q is not None else (0.0, 0.0, 0.0)
 
     def link_backlog(self, direction: str, t: float) -> float:
         """Seconds of already-queued traffic ahead of a transfer issued now."""

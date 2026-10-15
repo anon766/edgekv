@@ -83,6 +83,11 @@ class RunResult:
     recompute_seconds: float = 0.0
     evict_wait_seconds: float = 0.0
     link_queue_wait_seconds: float = 0.0
+    # split of link_queue_wait_seconds: behind the same session's earlier transfers, behind
+    # other sessions' transfers, waiting for its own data to finish landing (2026-10-15)
+    link_queue_wait_self_s: float = 0.0
+    link_queue_wait_other_s: float = 0.0
+    link_queue_wait_avail_s: float = 0.0
     demote_seconds: float = 0.0
     link_demote_seconds: float = 0.0
     link_backlog_max_s: float = 0.0
@@ -125,6 +130,9 @@ class RunResult:
             "transfer_seconds": self.transfer_seconds,
             "evict_wait_seconds": self.evict_wait_seconds,
             "link_queue_wait_seconds": self.link_queue_wait_seconds,
+            "link_queue_wait_self_s": self.link_queue_wait_self_s,
+            "link_queue_wait_other_s": self.link_queue_wait_other_s,
+            "link_queue_wait_avail_s": self.link_queue_wait_avail_s,
             "demote_seconds": self.demote_seconds,
             "link_demote_seconds": self.link_demote_seconds,
             "link_backlog_max_s": self.link_backlog_max_s,
@@ -296,11 +304,14 @@ class Engine:
                             issue_t = min(t, self.policy.prefetch_issue_time(c, si, t))
                         c.pinned = set(chain)
                         try:
-                            dt, wait = c.promote_many(need, self.fast, t, issue_t=issue_t)
+                            dt, wait = c.promote_many(need, self.fast, t, issue_t=issue_t, owner=si)
                         finally:
                             c.pinned = set()
                         transfer_s += dt
                         r.link_queue_wait_seconds += wait
+                        r.link_queue_wait_self_s += c.req_wait_self
+                        r.link_queue_wait_other_s += c.req_wait_other
+                        r.link_queue_wait_avail_s += c.req_wait_avail
                         r.promoted_bytes += len(need) * c.block_bytes
 
             # (b) pay to recompute the missing suffix
