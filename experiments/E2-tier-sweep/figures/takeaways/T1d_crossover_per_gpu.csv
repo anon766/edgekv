@@ -1,56 +1,56 @@
-gpu,path,crossover_fast_edge,crossover_slow_edge,ratio_at_131k
-l40s,"host DRAM 27 GB/s, measured here (E1 hbm_bench)",,,0.009669617279642934
-l40s,"Science DMZ host, 6.7–9.4 Gb/s achieved (UMass→MGHPCC, Xu et al. SC17)",,,0.26398519881032656
-l40s,Science DMZ host ≈ 1 Gb/s achieved on a 10 Gb/s port (Mutter & Shannigrahi 2024),,,2.091230577190399
-l40s,US fixed broadband median ≈ 100 Mb/s down (Ookla 2025),,,20.909523934194375
-l40s,"US mobile median 235 Mb/s down, 48 ms (Ookla 1H 2024)",,,8.899042921675546
-l40s,"campus host, untuned: 50–96 Mb/s (Mutter & Shannigrahi; UMass campus iperf)",,,30.242892321091066
-l40s,"campus over GT VPN 74.7 Mb/s down, 14.4 ms, measured here (F-4)",,,27.990900295402152
-l40s,"Starlink 25–220 Mb/s down, < 50 ms (RIPE / arXiv measurements)",,,28.19633035299349
-l40s,"research vessel VSAT 20 Mb/s, ~600 ms GEO (UNOLS 2023 trial)",,,104.56500615665698
-l40s,McMurdo pre-Starlink 17 Mb/s shared by the station (Polar Journal),,,123.01397245792195
-l40s,"field cellular ≈ 5 Mb/s down, ~100 ms (UAV connectivity study)",,,418.1800467924765
-a100,"host DRAM 27 GB/s, measured here (E1 hbm_bench)",,,0.009775442877889961
-a100,"Science DMZ host, 6.7–9.4 Gb/s achieved (UMass→MGHPCC, Xu et al. SC17)",,8004.208577352411,0.266874288500699
-a100,Science DMZ host ≈ 1 Gb/s achieved on a 10 Gb/s port (Mutter & Shannigrahi 2024),,,2.114117287233159
-a100,US fixed broadband median ≈ 100 Mb/s down (Ookla 2025),,,21.13836058981415
-a100,"US mobile median 235 Mb/s down, 48 ms (Ookla 1H 2024)",,,8.996435250014631
-a100,"campus host, untuned: 50–96 Mb/s (Mutter & Shannigrahi; UMass campus iperf)",,,30.573874621635444
-a100,"campus over GT VPN 74.7 Mb/s down, 14.4 ms, measured here (F-4)",,,28.297236490886323
-a100,"Starlink 25–220 Mb/s down, < 50 ms (RIPE / arXiv measurements)",,,28.50491480278947
-a100,"research vessel VSAT 20 Mb/s, ~600 ms GEO (UNOLS 2023 trial)",,,105.70937971480477
-a100,McMurdo pre-Starlink 17 Mb/s shared by the station (Polar Journal),,,124.3602539964384
-a100,"field cellular ≈ 5 Mb/s down, ~100 ms (UAV connectivity study)",,,422.75666573684254
-edge3x,"host DRAM 27 GB/s, measured here (E1 hbm_bench)",,,0.0032232057598809783
-edge3x,"Science DMZ host, 6.7–9.4 Gb/s achieved (UMass→MGHPCC, Xu et al. SC17)",,,0.08799506627010886
-edge3x,Science DMZ host ≈ 1 Gb/s achieved on a 10 Gb/s port (Mutter & Shannigrahi 2024),72170.20593213163,,0.6970768590634664
-edge3x,US fixed broadband median ≈ 100 Mb/s down (Ookla 2025),,,6.969841311398126
-edge3x,"US mobile median 235 Mb/s down, 48 ms (Ookla 1H 2024)",,,2.9663476405585154
-edge3x,"campus host, untuned: 50–96 Mb/s (Mutter & Shannigrahi; UMass campus iperf)",,,10.080964107030356
-edge3x,"campus over GT VPN 74.7 Mb/s down, 14.4 ms, measured here (F-4)",,,9.330300098467385
-edge3x,"Starlink 25–220 Mb/s down, < 50 ms (RIPE / arXiv measurements)",,,9.398776784331163
-edge3x,"research vessel VSAT 20 Mb/s, ~600 ms GEO (UNOLS 2023 trial)",,,34.85500205221899
-edge3x,McMurdo pre-Starlink 17 Mb/s shared by the station (Polar Journal),,,41.004657485973986
-edge3x,"field cellular ≈ 5 Mb/s down, ~100 ms (UAV connectivity study)",,,139.3933489308255
-edge10x,"host DRAM 27 GB/s, measured here (E1 hbm_bench)",,,0.0009669617279642936
-edge10x,"Science DMZ host, 6.7–9.4 Gb/s achieved (UMass→MGHPCC, Xu et al. SC17)",,,0.02639851988103266
-edge10x,Science DMZ host ≈ 1 Gb/s achieved on a 10 Gb/s port (Mutter & Shannigrahi 2024),,,0.20912305771903994
-edge10x,US fixed broadband median ≈ 100 Mb/s down (Ookla 2025),,,2.0909523934194376
-edge10x,"US mobile median 235 Mb/s down, 48 ms (Ookla 1H 2024)",109662.22097665384,,0.8899042921675546
-edge10x,"campus host, untuned: 50–96 Mb/s (Mutter & Shannigrahi; UMass campus iperf)",,,3.024289232109107
-edge10x,"campus over GT VPN 74.7 Mb/s down, 14.4 ms, measured here (F-4)",,,2.7990900295402157
-edge10x,"Starlink 25–220 Mb/s down, < 50 ms (RIPE / arXiv measurements)",121458.9030326767,,2.819633035299349
-edge10x,"research vessel VSAT 20 Mb/s, ~600 ms GEO (UNOLS 2023 trial)",,,10.456500615665698
-edge10x,McMurdo pre-Starlink 17 Mb/s shared by the station (Polar Journal),,,12.301397245792197
-edge10x,"field cellular ≈ 5 Mb/s down, ~100 ms (UAV connectivity study)",,,41.81800467924765
-edge30x,"host DRAM 27 GB/s, measured here (E1 hbm_bench)",,,0.00032232057598809784
-edge30x,"Science DMZ host, 6.7–9.4 Gb/s achieved (UMass→MGHPCC, Xu et al. SC17)",,,0.008799506627010886
-edge30x,Science DMZ host ≈ 1 Gb/s achieved on a 10 Gb/s port (Mutter & Shannigrahi 2024),,,0.06970768590634664
-edge30x,US fixed broadband median ≈ 100 Mb/s down (Ookla 2025),72137.18809202053,,0.6969841311398125
-edge30x,"US mobile median 235 Mb/s down, 48 ms (Ookla 1H 2024)",,,0.29663476405585154
-edge30x,"campus host, untuned: 50–96 Mb/s (Mutter & Shannigrahi; UMass campus iperf)",78372.86943650633,,1.0080964107030355
-edge30x,"campus over GT VPN 74.7 Mb/s down, 14.4 ms, measured here (F-4)",118043.49238197156,,0.9330300098467385
-edge30x,"Starlink 25–220 Mb/s down, < 50 ms (RIPE / arXiv measurements)",,,0.9398776784331163
-edge30x,"research vessel VSAT 20 Mb/s, ~600 ms GEO (UNOLS 2023 trial)",,,3.4855002052218995
-edge30x,McMurdo pre-Starlink 17 Mb/s shared by the station (Polar Journal),,,4.100465748597399
-edge30x,"field cellular ≈ 5 Mb/s down, ~100 ms (UAV connectivity study)",,,13.939334893082549
+gpu,path,crossover_fast_edge,crossover_slow_edge,ratio_at_1m
+l40s,"host DRAM 27 GB/s, measured here (E1 hbm_bench)",,,0.001691313087653763
+l40s,"Science DMZ host, 6.7–9.4 Gb/s achieved (UMass→MGHPCC, Xu et al. SC17)",,,0.046156321699645744
+l40s,Science DMZ host ≈ 1 Gb/s achieved on a 10 Gb/s port (Mutter & Shannigrahi 2024),343271.58579231414,,0.3657355009358827
+l40s,US fixed broadband median ≈ 100 Mb/s down (Ookla 2025),,,3.6572941860289
+l40s,"US mobile median 235 Mb/s down, 48 ms (Ookla 1H 2024)",,,1.5563254217411129
+l40s,"campus host, untuned: 50–96 Mb/s (Mutter & Shannigrahi; UMass campus iperf)",,,5.289871081902683
+l40s,"campus over GT VPN 74.7 Mb/s down, 14.4 ms, measured here (F-4)",,,4.89596674498174
+l40s,"Starlink 25–220 Mb/s down, < 50 ms (RIPE / arXiv measurements)",,,4.931536762715299
+l40s,"research vessel VSAT 20 Mb/s, ~600 ms GEO (UNOLS 2023 trial)",,,18.28685107595654
+l40s,McMurdo pre-Starlink 17 Mb/s shared by the station (Polar Journal),,,21.513861940835735
+l40s,"field cellular ≈ 5 Mb/s down, ~100 ms (UAV connectivity study)",,,73.14565563309077
+a100,"host DRAM 27 GB/s, measured here (E1 hbm_bench)",,,0.00159744050016329
+a100,"Science DMZ host, 6.7–9.4 Gb/s achieved (UMass→MGHPCC, Xu et al. SC17)",,8004.187115724638,0.043594517277615874
+a100,Science DMZ host ≈ 1 Gb/s achieved on a 10 Gb/s port (Mutter & Shannigrahi 2024),330726.5472779381,,0.3454361618835239
+a100,US fixed broadband median ≈ 100 Mb/s down (Ookla 2025),,,3.4543041713695453
+a100,"US mobile median 235 Mb/s down, 48 ms (Ookla 1H 2024)",,,1.469945025714787
+a100,"campus host, untuned: 50–96 Mb/s (Mutter & Shannigrahi; UMass campus iperf)",,,4.996268502005371
+a100,"campus over GT VPN 74.7 Mb/s down, 14.4 ms, measured here (F-4)",,,4.624226952997803
+a100,"Starlink 25–220 Mb/s down, < 50 ms (RIPE / arXiv measurements)",,,4.657822735667431
+a100,"research vessel VSAT 20 Mb/s, ~600 ms GEO (UNOLS 2023 trial)",,,17.27187990350831
+a100,McMurdo pre-Starlink 17 Mb/s shared by the station (Polar Journal),,,20.3197826765993
+a100,"field cellular ≈ 5 Mb/s down, ~100 ms (UAV connectivity study)",,,69.08586799939455
+edge3x,"host DRAM 27 GB/s, measured here (E1 hbm_bench)",,,0.000563771029217921
+edge3x,"Science DMZ host, 6.7–9.4 Gb/s achieved (UMass→MGHPCC, Xu et al. SC17)",,,0.015385440566548583
+edge3x,Science DMZ host ≈ 1 Gb/s achieved on a 10 Gb/s port (Mutter & Shannigrahi 2024),72169.17565258738,,0.12191183364529423
+edge3x,US fixed broadband median ≈ 100 Mb/s down (Ookla 2025),,,1.2190980620096332
+edge3x,"US mobile median 235 Mb/s down, 48 ms (Ookla 1H 2024)",513444.0177915471,,0.518775140580371
+edge3x,"campus host, untuned: 50–96 Mb/s (Mutter & Shannigrahi; UMass campus iperf)",,,1.7632903606342274
+edge3x,"campus over GT VPN 74.7 Mb/s down, 14.4 ms, measured here (F-4)",,,1.6319889149939135
+edge3x,"Starlink 25–220 Mb/s down, < 50 ms (RIPE / arXiv measurements)",552784.360195295,,1.6438455875717664
+edge3x,"research vessel VSAT 20 Mb/s, ~600 ms GEO (UNOLS 2023 trial)",,,6.095617025318846
+edge3x,McMurdo pre-Starlink 17 Mb/s shared by the station (Polar Journal),,,7.171287313611911
+edge3x,"field cellular ≈ 5 Mb/s down, ~100 ms (UAV connectivity study)",,,24.381885211030255
+edge10x,"host DRAM 27 GB/s, measured here (E1 hbm_bench)",,,0.0001691313087653763
+edge10x,"Science DMZ host, 6.7–9.4 Gb/s achieved (UMass→MGHPCC, Xu et al. SC17)",,,0.004615632169964574
+edge10x,Science DMZ host ≈ 1 Gb/s achieved on a 10 Gb/s port (Mutter & Shannigrahi 2024),,,0.03657355009358827
+edge10x,US fixed broadband median ≈ 100 Mb/s down (Ookla 2025),343251.0190289067,,0.36572941860289
+edge10x,"US mobile median 235 Mb/s down, 48 ms (Ookla 1H 2024)",109662.55333841736,,0.1556325421741113
+edge10x,"campus host, untuned: 50–96 Mb/s (Mutter & Shannigrahi; UMass campus iperf)",361973.13115399936,749951.0261037152,0.5289871081902683
+edge10x,"campus over GT VPN 74.7 Mb/s down, 14.4 ms, measured here (F-4)",480985.4933570177,,0.489596674498174
+edge10x,"Starlink 25–220 Mb/s down, < 50 ms (RIPE / arXiv measurements)",121458.77945301686,,0.4931536762715299
+edge10x,"research vessel VSAT 20 Mb/s, ~600 ms GEO (UNOLS 2023 trial)",,,1.828685107595654
+edge10x,McMurdo pre-Starlink 17 Mb/s shared by the station (Polar Journal),,,2.1513861940835732
+edge10x,"field cellular ≈ 5 Mb/s down, ~100 ms (UAV connectivity study)",,,7.314565563309077
+edge30x,"host DRAM 27 GB/s, measured here (E1 hbm_bench)",,,5.6377102921792094e-05
+edge30x,"Science DMZ host, 6.7–9.4 Gb/s achieved (UMass→MGHPCC, Xu et al. SC17)",,,0.001538544056654858
+edge30x,Science DMZ host ≈ 1 Gb/s achieved on a 10 Gb/s port (Mutter & Shannigrahi 2024),,,0.012191183364529422
+edge30x,US fixed broadband median ≈ 100 Mb/s down (Ookla 2025),72136.51455748737,,0.12190980620096332
+edge30x,"US mobile median 235 Mb/s down, 48 ms (Ookla 1H 2024)",,,0.05187751405803709
+edge30x,"campus host, untuned: 50–96 Mb/s (Mutter & Shannigrahi; UMass campus iperf)",78374.5954331612,207690.6629571306,0.17632903606342273
+edge30x,"campus over GT VPN 74.7 Mb/s down, 14.4 ms, measured here (F-4)",118044.1579065009,,0.16319889149939132
+edge30x,"Starlink 25–220 Mb/s down, < 50 ms (RIPE / arXiv measurements)",,478817.66882050596,0.1643845587571766
+edge30x,"research vessel VSAT 20 Mb/s, ~600 ms GEO (UNOLS 2023 trial)",614403.5105923536,,0.6095617025318846
+edge30x,McMurdo pre-Starlink 17 Mb/s shared by the station (Polar Journal),734006.8566961795,,0.717128731361191
+edge30x,"field cellular ≈ 5 Mb/s down, ~100 ms (UAV connectivity study)",,,2.4381885211030254

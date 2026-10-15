@@ -43,6 +43,19 @@ DEFAULTS = {"edge_nvme_bytes": 1e12, "server_hbm_bytes": 64e9, "server_dram_byte
 OFFLOAD = "LRU-leaf+demote"
 LRU = "LRU-leaf"
 KV_BPT = 57344  # measured, calibration/pace_gpu.yaml (Qwen2.5-7B-Instruct fp16)
+N_MAX = 1_048_576       # context axis upper end: streaming instrument data can push contexts past the usual agent sizes
+N_FIT_MAX = 131_072     # the prefill fits were measured up to here; beyond it the quadratic is extrapolated
+
+
+def _mark_extrapolation(ax, axis="x"):
+    """Shade the part of the context axis where the prefill fit is extrapolated past its measured range."""
+    if axis == "x":
+        ax.axvspan(N_FIT_MAX, N_MAX * 1.5, color=C["grid"], alpha=0.45, lw=0, zorder=0)
+        ax.text(N_FIT_MAX * 1.05, ax.get_ylim()[0] * 1.3, "prefill fit extrapolated\nbeyond its measured 131k", fontsize=6.8,
+                color=C["ink2"], va="bottom")
+    else:
+        ax.axhspan(N_FIT_MAX, N_MAX * 1.5, color=C["grid"], alpha=0.45, lw=0, zorder=0)
+        ax.text(ax.get_xlim()[0] * 1.2, N_FIT_MAX * 1.08, "prefill fit extrapolated beyond its measured 131k", fontsize=6.8, color=C["ink2"])
 
 
 # ------------------------------------------------------------------ data
@@ -66,7 +79,8 @@ def load_rows(root: pathlib.Path, **override) -> pd.DataFrame:
             for k, v in DEFAULTS_.items():
                 got = r.get(k)
                 if v is None:
-                    ok &= got in (None, "none", "")
+                    # rows written after the v3 work carry device_kv_budget_from="spec" (the pre-v3 default)
+                    ok &= got in (None, "none", "", "spec")
                 else:
                     ok &= (got is None) or abs(float(got) - v) < 1e-6 * max(1.0, v)
             if ok:
@@ -109,7 +123,7 @@ def ratio_vs_lru(df: pd.DataFrame, policy: str, metric: str = "ttft_mean") -> pd
 # ------------------------------------------------------------------ T1a
 def fig_t1a(out: pathlib.Path, lab_ctx_tokens: int | None):
     prof = profiles()
-    n = np.logspace(3, np.log10(131072), 120)
+    n = np.logspace(3, np.log10(N_MAX), 160)
     kv = n * KV_BPT
     q_l40s, q_a100 = prefill_fit("pace_gpu"), prefill_fit("pace_gpu_a100")
     rec_l40s, rec_a100 = prefill_s(n, q_l40s), prefill_s(n, q_a100)
@@ -149,11 +163,7 @@ def fig_t1a(out: pathlib.Path, lab_ctx_tokens: int | None):
     ax2.set_ylabel("fetch time ÷ L40S recompute time")
     ax2.set_title("ratio: which is cheaper, and by how much", loc="left", fontsize=9)
     for a in (ax, ax2):
-        a.axvline(88768, color=C["muted"], lw=0.8, ls=":")
-        a.text(88768, a.get_ylim()[0] * 1.5 if a is ax else 1.5e-3, " AgentX median\n context 88.8k", fontsize=7, color=C["muted"])
-        if lab_ctx_tokens:
-            a.axvline(lab_ctx_tokens, color=C["muted"], lw=0.8, ls=":")
-            a.text(lab_ctx_tokens, a.get_ylim()[0] * 1.5 if a is ax else 1.5e-3, f" battery agent\n at cycle 100: {lab_ctx_tokens/1e3:.0f}k", fontsize=7, color=C["muted"], ha="right")
+        _mark_extrapolation(a)
     h, l = ax.get_legend_handles_labels()
     fig.legend(h, l, fontsize=7, loc="upper center", bbox_to_anchor=(0.5, 0.0), ncol=3, frameon=False)
     _frame(fig, "Moving a context's KV is only cheaper than recomputing it when the path is fast enough",
@@ -189,7 +199,7 @@ SURVEY_PATHS = [
 
 
 def fig_t1a_survey(out: pathlib.Path, lab_ctx_tokens: int | None):
-    n = np.logspace(3, np.log10(131072), 120)
+    n = np.logspace(3, np.log10(N_MAX), 160)
     kv = n * KV_BPT
     q_l40s, q_a100 = prefill_fit("pace_gpu"), prefill_fit("pace_gpu_a100")
     rec_l40s, rec_a100 = prefill_s(n, q_l40s), prefill_s(n, q_a100)
@@ -229,12 +239,7 @@ def fig_t1a_survey(out: pathlib.Path, lab_ctx_tokens: int | None):
     ax2.set_ylabel("fetch time ÷ L40S recompute time")
     ax2.set_title("ratio: which is cheaper, and by how much", loc="left", fontsize=9)
     for a in (ax, ax2):
-        a.axvline(88768, color=C["muted"], lw=0.8, ls=":")
-        a.text(88768, a.get_ylim()[0] * 1.5 if a is ax else 1.5e-3, " AgentX median\n context 88.8k", fontsize=7, color=C["muted"])
-        if lab_ctx_tokens:
-            a.axvline(lab_ctx_tokens, color=C["muted"], lw=0.8, ls=":")
-            a.text(lab_ctx_tokens, a.get_ylim()[0] * 1.5 if a is ax else 1.5e-3, f" battery agent\n at cycle 100: {lab_ctx_tokens/1e3:.0f}k",
-                   fontsize=7, color=C["muted"], ha="right")
+        _mark_extrapolation(a)
     h, l = ax.get_legend_handles_labels()
     fig.legend(h, l, fontsize=7, loc="upper center", bbox_to_anchor=(0.5, 0.0), ncol=2, frameon=False)
     _frame(fig, "On every path a lab has been measured to sit on, moving a context's KV costs more than recomputing it, except inside the host",
@@ -257,7 +262,7 @@ def fig_t1c_crossover(out: pathlib.Path, lab_ctx_tokens: int | None):
     the prefill slowdown (relative to the L40S) at which each surveyed path breaks even, at the two
     reference contexts."""
     q_l40s, q_a100 = prefill_fit("pace_gpu"), prefill_fit("pace_gpu_a100")
-    n = np.logspace(3, np.log10(131072), 200)
+    n = np.logspace(3, np.log10(N_MAX), 240)
     kv_bits = n * KV_BPT * 8
     paths = [("host DRAM 27 GB/s (measured here)", 27.03e9 * 8, C["ink2"], "host DRAM"),
              ("Science DMZ 6.7–9.4 Gb/s achieved (Xu et al.)", (6.68e9, 9.4e9), C["violet"], "DMZ 6.7–9.4 Gb/s"),
@@ -291,19 +296,16 @@ def fig_t1c_crossover(out: pathlib.Path, lab_ctx_tokens: int | None):
             ax.axvline(bw / 1e6, color=col, lw=1.0, label=label)
     ax.axhline(63460, color=C["muted"], lw=0.8, ls=":")
     ax.text(1.2, 63460 * 1.08, "63k tokens: attention cost = linear cost on the L40S (fit crossover)", fontsize=6.8, color=C["muted"])
-    for y, t in ((88768, "AgentX median 88.8k"), (lab_ctx_tokens, f"battery agent, cycle 100: {lab_ctx_tokens/1e3:.0f}k" if lab_ctx_tokens else None)):
-        if y:
-            ax.axhline(y, color=C["muted"], lw=0.6, ls="--")
-            ax.text(1.2, y * 1.08, t, fontsize=6.8, color=C["muted"])
-    ax.set_xscale("log"); ax.set_yscale("log"); ax.set_xlim(1, 1e7); ax.set_ylim(1e3, 1.5e5)
+    ax.set_xscale("log"); ax.set_yscale("log"); ax.set_xlim(1, 1e7); ax.set_ylim(1e3, N_MAX * 1.2)
+    _mark_extrapolation(ax, axis="y")
     ax.set_xlabel("path bandwidth in the fetch direction (Mb/s, log)")
     ax.set_ylabel("context length (tokens, log)")
     ax.set_title("where fetching a context's KV breaks even with recomputing it", loc="left", fontsize=9)
     h, l = ax.get_legend_handles_labels()
     fig.legend(h, l, fontsize=6.8, loc="upper center", bbox_to_anchor=(0.5, 0.0), ncol=3, frameon=False)
     # right: slowdown needed for each path to break even, at two contexts
-    ctxs = [(lab_ctx_tokens or 24000, f"battery agent context ({(lab_ctx_tokens or 24000)/1e3:.0f}k tokens)", C["orange"]),
-            (88768, "AgentX median context (88.8k tokens)", C["blue"])]
+    ctxs = [(100_000, "100k-token context", C["orange"]),
+            (1_000_000, "1M-token context (fit extrapolated)", C["blue"])]
     ys = np.arange(len(paths))[::-1]
     for k, (nc, lab, col) in enumerate(ctxs):
         rec = prefill_s(np.array([nc]), q_l40s)[0]
@@ -326,11 +328,11 @@ def fig_t1c_crossover(out: pathlib.Path, lab_ctx_tokens: int | None):
     ax2.set_xlabel("how many times slower than the L40S the edge GPU's prefill must be\nbefore fetching over this path breaks even (log)")
     ax2.set_title("the device lever: slowdown needed per path", loc="left", fontsize=9)
     ax2.legend(fontsize=7, loc="upper right")
-    _frame(fig, "The crossover: outside the host, only a Science-DMZ path beats recompute on an L40S-class GPU; a campus link needs a GPU 30–90× slower",
+    _frame(fig, "The crossover: outside the host, only a Science-DMZ path beats recompute on an L40S-class GPU at 100k tokens; the campus link needs a GPU 35× slower",
            "Break-even bandwidth B*(n) = KV bytes of the context ÷ time to recompute it (prefill), from the measured L40S and A100 fits and "
            "hypothetically slower edge GPUs (RTT ignored: it matters only below ~2k tokens, except on 600 ms GEO VSAT). A path to the "
            "right of a GPU's line makes fetching cheaper for that GPU. Vertical lines / bands: the measured or surveyed paths of "
-           "T1a_survey. Right: the same break-even expressed as the prefill slowdown each path needs, at the two reference contexts.", top=0.98)
+           "T1a_survey. Right: the same break-even expressed as the prefill slowdown each path needs, at 100k and 1M tokens.", top=0.98)
     fig.savefig(out / "T1c_crossover_map.png")
     plt.close(fig)
     pd.DataFrame(rows).to_csv(out / "T1c_crossover_map.csv", index=False)
@@ -366,7 +368,7 @@ def _crossings(n, fetch, rec):
 
 
 def fig_t1d_per_gpu(out: pathlib.Path, lab_ctx_tokens: int | None):
-    n = np.logspace(np.log10(500), np.log10(131072), 600)
+    n = np.logspace(np.log10(500), np.log10(N_MAX), 800)
     kv = n * KV_BPT
     rows = []
     for key, short_name, title, calib, slow, kind in GPU_CASES:
@@ -394,7 +396,7 @@ def fig_t1d_per_gpu(out: pathlib.Path, lab_ctx_tokens: int | None):
                     cross = None
                 end_ratio = (np.sqrt(t_fast[-1] * t_slow[-1])) / rec[-1]
                 rows.append(dict(gpu=key, path=label, crossover_fast_edge=xf[0] if xf else None, crossover_slow_edge=xs_[0] if xs_ else None,
-                                 ratio_at_131k=end_ratio))
+                                 ratio_at_1m=end_ratio))
             else:
                 t = rtt + kv / (bw * 1e6 / 8)
                 ax.plot(n, t, color=c, lw=1.6, ls=ls, label=label)
@@ -404,31 +406,25 @@ def fig_t1d_per_gpu(out: pathlib.Path, lab_ctx_tokens: int | None):
                     ax.annotate(f"{x/1e3:.0f}k", (x, np.interp(x, n, rec)), textcoords="offset points", xytext=(6, -12), fontsize=7, color=c)
                 cross = f"crosses at {xc[0]/1e3:.0f}k tokens" if xc else None
                 end_ratio = t[-1] / rec[-1]
-                rows.append(dict(gpu=key, path=label, crossover_fast_edge=xc[0] if xc else None, crossover_slow_edge=None, ratio_at_131k=end_ratio))
+                rows.append(dict(gpu=key, path=label, crossover_fast_edge=xc[0] if xc else None, crossover_slow_edge=None, ratio_at_1m=end_ratio))
             short = _short(label)
             if cross:
                 table.append(f"{short:<22s} {cross}")
             else:
                 side = "fetch always cheaper" if end_ratio < 1 else "recompute always cheaper"
-                table.append(f"{short:<22s} {side} ({end_ratio:.2g}× at 131k)")
-        ax.set_xscale("log"); ax.set_yscale("log"); ax.set_xlim(500, 131072)
+                table.append(f"{short:<22s} {side} ({end_ratio:.2g}× at 1M)")
+        ax.set_xscale("log"); ax.set_yscale("log"); ax.set_xlim(500, N_MAX)
         ax.set_xlabel("context length (tokens, log); KV = 57,344 B/token")
         ax.set_ylabel("time to have the context's KV on the GPU (s, log)")
-        for x, t in ((88768, "AgentX median 88.8k"), (lab_ctx_tokens, f"battery agent at cycle 100: {lab_ctx_tokens/1e3:.0f}k" if lab_ctx_tokens else None)):
-            if x:
-                ax.axvline(x, color=C["muted"], lw=0.8, ls=":")
-                ax.text(x, ax.get_ylim()[0] * 1.3, " " + t, fontsize=7, color=C["muted"], rotation=90, va="bottom")
-        ax.text(0.985, 0.02, "\n".join(["crossover, fetch = recompute (2k–131k tokens):"] + table), transform=ax.transAxes,
-                fontsize=6.6, va="bottom", ha="right", multialignment="left", color=C["ink"], family="monospace",
-                bbox=dict(boxstyle="round,pad=0.4", fc=C["surface"], ec=C["grid"], alpha=0.95), zorder=7)
+        _mark_extrapolation(ax)
         h, l = ax.get_legend_handles_labels()
         fig.legend(h, l, fontsize=7, loc="upper center", bbox_to_anchor=(0.5, 0.0), ncol=2, frameon=False)
         _frame(fig, f"Crossover on {short_name}: where fetching a context's KV stops being cheaper than recomputing it",
                f"{title}. Each coloured line is the unloaded time to fetch the context's KV over one measured or surveyed path "
                "(one RTT + bytes ÷ fetch-direction bandwidth; bands = published range). An open marker is where that path's fetch "
                "time equals this GPU's recompute time; left of the marker fetching is cheaper, right of it recomputing is. Paths "
-               "without a marker never cross between 2k and 131k tokens (below 2k the RTT, not the bytes, decides). No queueing, one transfer "
-               "with the path to itself.", top=0.98)
+               "without a marker never cross between 2k and 1M tokens (below 2k the RTT, not the bytes, decides). Shaded: the prefill fit "
+               "extrapolated beyond its measured 131k. No queueing, one transfer with the path to itself.", top=0.98)
         fig.savefig(out / f"T1d_crossover_{key}.png")
         plt.close(fig)
     pd.DataFrame(rows).to_csv(out / "T1d_crossover_per_gpu.csv", index=False)
@@ -486,8 +482,19 @@ def fig_t1b(df: pd.DataFrame, out: pathlib.Path, devices=("a100_80g", "jetson_ag
 STALL = "stall-offload(300s)"
 
 
+T2A_LINKS = {   # profile -> (plain-English description with its source, filename tag)
+    "campus_wan_phoenix": ("the measured campus link (74.7 Mb/s down / 121 Mb/s up, 14 ms, over the GT VPN)", "campus"),
+    "lan_1g": ("an assumed 1 Gb/s symmetric LAN, 1 ms", "lan1g"),
+    "broadband_business": ("a business broadband line, 300 Mb/s down / 30 Mb/s up, 20 ms (survey class D)", "business"),
+    "starlink": ("Starlink, 100 Mb/s down / 15 Mb/s up, 40 ms (survey class E)", "starlink"),
+    "cellular_field": ("a field cellular modem, 30 Mb/s down / 5 Mb/s up, 60 ms (survey class D)", "cellular"),
+    "vessel_vsat": ("a research vessel's GEO VSAT, 20 / 20 Mb/s, 600 ms (UNOLS trial; survey class E)", "vsat"),
+}
+
+
 def fig_t2a(df: pd.DataFrame, out: pathlib.Path, link="campus_wan_phoenix", regime="lab_mid",
             devices=("a100_80g", "jetson_agx_64g"), policy=STALL):
+    link_desc, link_tag = T2A_LINKS.get(link, (link, link))
     comps = [("recompute_s", "recompute the missed prefix (also paid by LRU-leaf)", C["yellow"]),
              ("fetch_own_s", "this request's own fetch: RTT + bytes ÷ bandwidth, link to itself", C["blue"]),
              ("queue_s", "waiting in the link's queue behind the other transfers in flight", C["orange"]),
@@ -526,22 +533,23 @@ def fig_t2a(df: pd.DataFrame, out: pathlib.Path, link="campus_wan_phoenix", regi
             bottom += share.fillna(0).values
         bot.set_ylim(0, 100)
         bot.set_xticks(xs); bot.set_xticklabels([str(int(s)) for s in per.sessions])
-        bot.set_xlabel("concurrent edge sessions (log-spaced points: 1, 2, 5, 10, 20, 40, 120)")
+        bot.set_xlabel("concurrent edge sessions (the swept points: " + ", ".join(str(int(v)) for v in per.sessions) + ")")
         if j == 0:
             top.set_ylabel("mean TTFT per request (s, log)")
             bot.set_ylabel("share of the policy's mean TTFT (%)")
     h1, l1 = axes[0, 0].get_legend_handles_labels()
     h2, l2 = axes[1, 1].get_legend_handles_labels()
     fig.legend(h1 + h2, l1 + l2, fontsize=7, loc="upper center", bbox_to_anchor=(0.5, 0.02), ncol=2, frameon=False)
-    _frame(fig, "Priced one transfer at a time the stall offload is minutes; on the shared link it queues for hours, from one session",
+    _frame(fig, f"Priced one transfer at a time the stall offload is minutes; on the shared link it queues for hours, from one session ({link_tag})",
            "Top: simulated mean time-to-first-token of the stall-offload policy (TokenCake's mechanism given the TRUE stall length) vs "
-           "plain LRU-leaf as the number of concurrent edge sessions grows, at the measured campus link (74.7 Mb/s down / 121 Mb/s up, "
-           f"14 ms), {REGIME_LABEL[regime].replace(chr(10), ' ')} regime, cost model v2, seed 0 (sessions 1–20 from the low-edge sweep, "
-           "40/120 from the main grid; 1 TB edge NVMe, full server). Dashed: what it would cost if each transfer had the link to itself. "
-           "Bottom: where the waiting goes. The link is private to this lab; the only competition is the lab's own transfers.", top=0.98)
-    fig.savefig(out / "T2a_request_wait_decomposition_vs_sessions.png")
+           f"plain LRU-leaf as the number of concurrent edge sessions grows, over {link_desc}, "
+           f"{REGIME_LABEL[regime].replace(chr(10), ' ')} regime, cost model v2, seed 0 (low-session points from the low-edge sweeps, "
+           "40/120 from the main grid and link sweeps; 1 TB edge NVMe, full server). Dashed: what it would cost if each transfer had the "
+           "link to itself. Bottom: where the waiting goes. The link is private to this lab; the only competition is the lab's own transfers.", top=0.98)
+    name = "T2a_request_wait_decomposition_vs_sessions" if link == "campus_wan_phoenix" else f"T2a_{link_tag}_request_wait_vs_sessions"
+    fig.savefig(out / f"{name}.png")
     plt.close(fig)
-    pd.concat(rows).to_csv(out / "T2a_request_wait_decomposition_vs_sessions.csv", index=False)
+    pd.concat(rows).to_csv(out / f"{name}.csv", index=False)
 
 
 # ------------------------------------------------------------------ T2b
@@ -769,7 +777,8 @@ def main():
     fig_t1c_crossover(out, lab_ctx)
     fig_t1d_per_gpu(out, lab_ctx)
     fig_t1b(df, out)
-    fig_t2a(df, out)
+    for lk in T2A_LINKS:
+        fig_t2a(df, out, link=lk)
     fig_t2b(df, out, df_small)
     fig_t3a(out, lab_gap)
     fig_t3b(df, out, lab_tool)

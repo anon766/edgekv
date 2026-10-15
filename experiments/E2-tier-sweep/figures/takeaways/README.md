@@ -13,9 +13,12 @@ the numbers in its `.png`.
 | | `T1d_crossover_{l40s,a100,edge3x,edge10x,edge30x}` | one figure per GPU: that GPU's recompute curve against each surveyed path's fetch time, every crossing between 2k and 131k tokens marked and tabulated (`T1d_crossover_per_gpu.csv`) |
 | | `T1b` | system outcome: offload / stall-offload / cost-aware mean TTFT ÷ LRU-leaf across the whole link axis at 120 sessions (A100 and AGX), with the no-link datacenter point |
 | 2. the link is shared by all sessions (even when private); combined transfers overwhelm it at low session counts | `T2a` | one request's waiting time for the stall-offload policy at the campus link as sessions go 1 → 120: own fetch vs queue behind other transfers; 68 % queueing at ONE session |
+| | `T2a_{lan1g,business,starlink,cellular,vsat}` | the same decomposition over the 1 Gb/s LAN and the four survey-class links (sessions 1–20 from job 14072788) |
 | | `T2b` | the link as a resource: worst queue backlog (hours) and offered load ÷ window capacity vs sessions; stall-offload saturates from 1 session, plain offload from 10 sessions with 128 GB NVMe or 120 with 1 TB |
 | 3. short retention timers expire before experiments finish; step counts do not distinguish a quick instrument action from hours of synthesis | `T3a` | share of recomputed tokens by gap bucket per regime vs the prior systems' timers (2 s, 60 s, 300 s); 65–93 % past a 5-min timer in lab regimes |
 | | `T3b` | "one step" spans 0.1 s … 4 h across sources (papers, TraceLab measured, lab regimes, executed battery cycle); the same trace in each regime keeps 17,622 requests while span and stalled-KV byte-hours grow 25× and 22× |
+
+Context axes of the T1 figures run to 1M tokens; beyond 131k the prefill fit is extrapolated past its measured range and the region is shaded. Workload markers (AgentX median, battery agent) are deliberately left off.
 
 Caveats carried from E2: lab regimes are literature-derived log-normals; links other than the
 campus profile and host DRAM are assumed or survey classes; the Engine has no GPU queueing;

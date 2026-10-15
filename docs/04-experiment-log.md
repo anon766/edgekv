@@ -1496,3 +1496,19 @@ the Engine a per-in-flight-request queueing term calibrated from these runs, the
 resubmitted with resume (same env, --time=07:30:00): see scratchpad cachescout120_jobs.txt; cells left are the slow
 cross-link ones (minutes each at 120 sessions), so each attempt banks ~25 cells before the next preemption.
 ```
+
+## 2026-10-15 — claude — low-session sweep on the four survey-class links (job 14072788) for the per-link T2a figures
+
+```
+config:  e2b_sweep.sbatch TAG=lowlink-lowedge, SESSIONS=1+2+5+10+20, DEVICES=a100_80g+jetson_agx_64g, TOPOS=edge_gpu,
+         LINKS=cellular_field+starlink+broadband_business+vessel_vsat, 5 regimes, POLICIES=lru_drop+lru_demote+stall_offload_300,
+         cost model v2, seed 0, defaults (1 TB NVMe, full server)
+job:     14072788 COMPLETED, 600 cells, wall 149 s (23 workers)
+output:  results/e2b/sweep_lowlink-lowedge-j14072788_seed0.jsonl; figures/takeaways/T2a_{business,starlink,cellular,vsat}_*.png
+```
+
+**result (A100, lab_mid, stall-offload 300 s at ONE session):** mean TTFT 2,085 s on the business line, 12,537 s on Starlink,
+28,007 s on vessel VSAT, 113,834 s on field cellular, vs LRU-leaf's 0.4 s; 97–100 % of it is queueing behind the session's
+own earlier transfers (own unloaded fetch 54 / 163 / 814 / 543 s). At 20 sessions: 3.8×10⁵ / 8.3×10⁵ / 7.3×10⁵ / 2.6×10⁶ s.
+Note the new rows carry `device_kv_budget_from: spec` (the post-v3 default); `takeaway_figs.load_rows` now treats it as the
+pre-v3 default, which it is.
