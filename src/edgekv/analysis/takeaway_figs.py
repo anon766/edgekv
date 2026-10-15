@@ -336,6 +336,104 @@ def fig_t1c_crossover(out: pathlib.Path, lab_ctx_tokens: int | None):
     pd.DataFrame(rows).to_csv(out / "T1c_crossover_map.csv", index=False)
 
 
+# ------------------------------------------------------------------ T1d: one figure per GPU
+GPU_CASES = [
+    # key, short name (title), long description (subtitle), calibration, slowdown, kind
+    ("l40s", "NVIDIA L40S (measured)", "NVIDIA L40S, measured prefill fit (E1, calibration/pace_gpu.yaml)", "pace_gpu", 1.0, "measured"),
+    ("a100", "NVIDIA A100 80 GB (measured)", "NVIDIA A100 80 GB, measured prefill fit (calibration/pace_gpu_a100.yaml)", "pace_gpu_a100", 1.0, "measured"),
+    ("edge3x", "an edge GPU 3× slower than the L40S (assumption)", "hypothetical edge GPU, 3× the L40S prefill time", "pace_gpu", 3.0, "assumption"),
+    ("edge10x", "an edge GPU 10× slower than the L40S (assumption)", "hypothetical edge GPU, 10× the L40S prefill time (the sweep's slow-edge sensitivity)", "pace_gpu", 10.0, "assumption"),
+    ("edge30x", "an edge GPU 30× slower than the L40S (assumption)", "hypothetical edge GPU, 30× the L40S prefill time", "pace_gpu", 30.0, "assumption"),
+]
+N_MIN_CROSS = 2000   # below this the RTT, not the bytes, decides; a crossing there says nothing about context
+
+
+def _short(label: str) -> str:
+    import re
+    return re.split(r",| \(| achieved| shared| down|, measured", label)[0].replace("Science DMZ host", "Science DMZ")
+
+
+def _crossings(n, fetch, rec):
+    """Context lengths where fetch − recompute changes sign (linear interpolation in log n)."""
+    d = fetch - rec
+    idx = np.where(np.sign(d[:-1]) != np.sign(d[1:]))[0]
+    out = []
+    for i in idx:
+        x0, x1 = np.log(n[i]), np.log(n[i + 1])
+        w = d[i] / (d[i] - d[i + 1])
+        out.append(float(np.exp(x0 + w * (x1 - x0))))
+    return out
+
+
+def fig_t1d_per_gpu(out: pathlib.Path, lab_ctx_tokens: int | None):
+    n = np.logspace(np.log10(500), np.log10(131072), 600)
+    kv = n * KV_BPT
+    rows = []
+    for key, short_name, title, calib, slow, kind in GPU_CASES:
+        rec = slow * prefill_s(n, prefill_fit(calib))
+        fig, ax = plt.subplots(figsize=(10.5, 6.0))
+        ax.plot(n, rec, color=C["ink"], lw=3.0, label=f"recompute (prefill) on this GPU [{kind}]", zorder=5)
+        table = []
+        for label, bw, rtt, src, col, ls in SURVEY_PATHS:
+            c = C[col]
+            if isinstance(bw, tuple):
+                lo, hi = bw
+                t_fast, t_slow = rtt + kv / (hi * 1e6 / 8), rtt + kv / (lo * 1e6 / 8)
+                ax.fill_between(n, t_fast, t_slow, color=c, alpha=0.18, lw=0)
+                ax.plot(n, np.sqrt(t_fast * t_slow), color=c, lw=1.1, ls=ls, label=label)
+                xf = [x for x in _crossings(n, t_fast, rec) if x >= N_MIN_CROSS]
+                xs_ = [x for x in _crossings(n, t_slow, rec) if x >= N_MIN_CROSS]
+                for x in xf + xs_:
+                    ax.plot([x], [np.interp(x, n, rec)], marker="o", ms=7, mfc="white", mec=c, mew=1.8, zorder=6)
+                    ax.annotate(f"{x/1e3:.0f}k", (x, np.interp(x, n, rec)), textcoords="offset points", xytext=(6, -12), fontsize=7, color=c)
+                if xf and xs_:
+                    cross = f"crosses at {min(xf+xs_)/1e3:.0f}k–{max(xf+xs_)/1e3:.0f}k (band)"
+                elif xf or xs_:
+                    cross = f"crosses at {(xf or xs_)[0]/1e3:.0f}k on its {'fast' if xf else 'slow'} edge; the other edge never"
+                else:
+                    cross = None
+                end_ratio = (np.sqrt(t_fast[-1] * t_slow[-1])) / rec[-1]
+                rows.append(dict(gpu=key, path=label, crossover_fast_edge=xf[0] if xf else None, crossover_slow_edge=xs_[0] if xs_ else None,
+                                 ratio_at_131k=end_ratio))
+            else:
+                t = rtt + kv / (bw * 1e6 / 8)
+                ax.plot(n, t, color=c, lw=1.6, ls=ls, label=label)
+                xc = [x for x in _crossings(n, t, rec) if x >= N_MIN_CROSS]
+                for x in xc:
+                    ax.plot([x], [np.interp(x, n, rec)], marker="o", ms=7, mfc="white", mec=c, mew=1.8, zorder=6)
+                    ax.annotate(f"{x/1e3:.0f}k", (x, np.interp(x, n, rec)), textcoords="offset points", xytext=(6, -12), fontsize=7, color=c)
+                cross = f"crosses at {xc[0]/1e3:.0f}k tokens" if xc else None
+                end_ratio = t[-1] / rec[-1]
+                rows.append(dict(gpu=key, path=label, crossover_fast_edge=xc[0] if xc else None, crossover_slow_edge=None, ratio_at_131k=end_ratio))
+            short = _short(label)
+            if cross:
+                table.append(f"{short:<22s} {cross}")
+            else:
+                side = "fetch always cheaper" if end_ratio < 1 else "recompute always cheaper"
+                table.append(f"{short:<22s} {side} ({end_ratio:.2g}× at 131k)")
+        ax.set_xscale("log"); ax.set_yscale("log"); ax.set_xlim(500, 131072)
+        ax.set_xlabel("context length (tokens, log); KV = 57,344 B/token")
+        ax.set_ylabel("time to have the context's KV on the GPU (s, log)")
+        for x, t in ((88768, "AgentX median 88.8k"), (lab_ctx_tokens, f"battery agent at cycle 100: {lab_ctx_tokens/1e3:.0f}k" if lab_ctx_tokens else None)):
+            if x:
+                ax.axvline(x, color=C["muted"], lw=0.8, ls=":")
+                ax.text(x, ax.get_ylim()[0] * 1.3, " " + t, fontsize=7, color=C["muted"], rotation=90, va="bottom")
+        ax.text(0.985, 0.02, "\n".join(["crossover, fetch = recompute (2k–131k tokens):"] + table), transform=ax.transAxes,
+                fontsize=6.6, va="bottom", ha="right", multialignment="left", color=C["ink"], family="monospace",
+                bbox=dict(boxstyle="round,pad=0.4", fc=C["surface"], ec=C["grid"], alpha=0.95), zorder=7)
+        h, l = ax.get_legend_handles_labels()
+        fig.legend(h, l, fontsize=7, loc="upper center", bbox_to_anchor=(0.5, 0.0), ncol=2, frameon=False)
+        _frame(fig, f"Crossover on {short_name}: where fetching a context's KV stops being cheaper than recomputing it",
+               f"{title}. Each coloured line is the unloaded time to fetch the context's KV over one measured or surveyed path "
+               "(one RTT + bytes ÷ fetch-direction bandwidth; bands = published range). An open marker is where that path's fetch "
+               "time equals this GPU's recompute time; left of the marker fetching is cheaper, right of it recomputing is. Paths "
+               "without a marker never cross between 2k and 131k tokens (below 2k the RTT, not the bytes, decides). No queueing, one transfer "
+               "with the path to itself.", top=0.98)
+        fig.savefig(out / f"T1d_crossover_{key}.png")
+        plt.close(fig)
+    pd.DataFrame(rows).to_csv(out / "T1d_crossover_per_gpu.csv", index=False)
+
+
 # ------------------------------------------------------------------ T1b
 def fig_t1b(df: pd.DataFrame, out: pathlib.Path, devices=("a100_80g", "jetson_agx_64g"), sessions=120):
     prof = profiles()
@@ -669,6 +767,7 @@ def main():
     fig_t1a(out, lab_ctx)
     fig_t1a_survey(out, lab_ctx)
     fig_t1c_crossover(out, lab_ctx)
+    fig_t1d_per_gpu(out, lab_ctx)
     fig_t1b(df, out)
     fig_t2a(df, out)
     fig_t2b(df, out, df_small)
