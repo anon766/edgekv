@@ -1486,3 +1486,13 @@ in-flight count is the same curve on all three 48-channel runs: 1.4, 1.6, 1.9, 3
 constant, not a shape error; the queueing slope is now a measured number. Both tables are in
 `experiments/E4-real-system/result.md` under M2c. **Next model change:** give `recompute_time()` the context term and
 the Engine a per-in-flight-request queueing term calibrated from these runs, then re-state once more.
+
+## 2026-10-15 — claude — CacheScout 120-session slices: 3090 complete, A100/AGX preempted again and resubmitted
+
+```
+14062474 (3090, 120 s)  COMPLETED 30 min: 36 remaining cells → 100/100 for rtx3090_24g
+14062472 (A100, 120 s)  PREEMPTED at 2:19 h (embers preemption, not the 7.5 h limit): 23 more cells → 81/100
+14062473 (AGX, 120 s)   PREEMPTED at 2:13 h: 25 more cells → 62/100
+resubmitted with resume (same env, --time=07:30:00): see scratchpad cachescout120_jobs.txt; cells left are the slow
+cross-link ones (minutes each at 120 sessions), so each attempt banks ~25 cells before the next preemption.
+```
