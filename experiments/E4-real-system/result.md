@@ -110,6 +110,25 @@ axis, swept over 1–120 sessions to find where contention starts.
 | M2b Engine server_only | pass (87.6 vs 87.7 %, 49/49) | pass (94.32 vs 94.35 %, 200/200) | **pass** (98.20 vs 98.20 %, 802/802; no evictions, as pre-registered) |
 | M2c uncontended TTFT ±10 % | **pass** (81 %, median ratio 1.07, L40S fit) | fail: 1.31 on the L40S fit | **fail** on the A100 fit: median 2.11 — TTFT rises 33 → 85 ms with context length (< 5k → 20–24k tokens) at a constant ≈ 216 uncached tokens, ≈ 2.6 ms per 1k cached tokens; the model prices uncached tokens only |
 
+**Re-stated with the serving-path TTFT floor (2026-10-15, probe job 14044507 → `calibration/pace_gpu_a100.yaml`
+`ttft_server`: floor 23.6 ms, +1.84 ms per 1k tokens of cached context; `compare_a100floor.json` in each A100 run):**
+
+| run | uncontended rows | within ±10 % | median measured ÷ predicted | contended measured ÷ predicted by in-flight count |
+|---|---|---|---|---|
+| M1b `bat8_k48_14035925` | 786 | 37 % | 0.85 | 0.98 (1), 0.82 (2) |
+| M1 `bat8_k48_14033798` | 198 | 0.5 % | 0.67 | — |
+| `bat48_a100_14041112` (60 GB) | 4,367 | 45 % | 0.93 | 1.1 (1) … 9.7 (2), 4.8 (3), 0.94 (4) |
+| `bat48_kv40g_14041113` (40 GiB) | 3,477 | 23 % | 0.80 | 1.1 (1), 2.3 (2), 2.5 (3) … 7.7 (10), 13.0 (14) |
+
+With the floor measured through HTTP/SSE and the context term from the same probe, the model now
+**over**-predicts uncontended TTFT by 7–33 % (it under-predicted by 10–110 % with the in-process
+floor): the probe's floor includes a per-request cost the campaign's pipelined requests do not all
+pay. The gate still fails, now on the other side, and the remaining spread is within what a
+single-point floor can resolve. The contended column is the pre-registered gap made quantitative:
+measured TTFT grows almost linearly with the number of requests in flight (≈ 0.9 × per extra
+request on the 40 GiB run), which is GPU queueing the Engine does not model.
+
+
 **Workload (M1b, `workload_m1b_14035925.json`, F1/F2).** Context grows **+233 tokens per
 cycle** (226–236), 426 → 22,855–23,892 tokens at cycle 100 = **1.3–1.37 GB of KV per
 channel**, linearly; 8 channels hold 10.9 GB, peak live KV 1.27 GB (2.1 % of the 60.7 GB
@@ -171,7 +190,7 @@ open-loop replay keeps the recorded schedule to 2.6 ms and reproduces the 8 GiB 
   because of queueing the Engine does not model. The lab-scale number is now measured: on a
   27 GB edge GPU, ≈ 20 channels of 100-cycle contexts, or 48 channels for ≈ 42 cycles.
 - **Not established**: anything about the named baselines (M5 in progress); link effects (M4
-  in progress); TTFT to ±10 % (the serving-path floor probe is pending).
+  in progress); TTFT to ±10 % (the serving-path floor probe landed 2026-10-15; see the re-statement under M2c above).
 
 ## 7. Limitations and threats to validity
 

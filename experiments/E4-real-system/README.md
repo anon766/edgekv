@@ -145,3 +145,4 @@ once calibrated, the context-length term; until then TTFT rows are reported, not
   probe (14044505/07). Figures F3/F6, tables `executed_runs_m3.csv`. bat48_kv40g and bat8_k12 still running.
 - **2026-10-14** M3 complete: bat48_kv40g eviction at cycle 68 (predicted 66); bat8_k12 preempted at cycle 46 but
   identical to K = 48 cycle by cycle (0.3 pt), not rerun. All five first-eviction predictions executed within 1–3 cycles.
+- **2026-10-15** A100 serving-path TTFT floor probe (14044507) landed; M2c re-run on the four A100 runs with it: the model now over-predicts uncontended TTFT (median ratios 0.67–0.93, 0.5–45 % within ±10 %), still a fail; contended ratios rise ≈ linearly with in-flight requests (to 13× at 14). L40S probe 14044505 still pending. CacheScout proxy swept (E2 §5b.12). M4/M5 arms still pending.

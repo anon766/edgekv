@@ -1454,3 +1454,18 @@ multi-agent prefetch remains untested (needs a multi-agent trace; `docs/15`).
 preempted at 2 h; at 120 sessions the cross-link cells take minutes each, so 100 cells need
 ~6 h on 23 workers. The forked agent that built the proxy exited before its jobs finished;
 the write-up was completed by the main session.
+
+## 2026-10-15 — claude — A100 serving-path TTFT floor (job 14044507) and the M2c re-statement
+
+```
+job:      14044507 (scripts/remote/pace/ttft_probe.sbatch, A100, 2 min 54 s) → calibration/pace_gpu_a100.yaml ttft_server
+          floor_ms 23.61, ms_per_1k_context_tokens 1.836 (through HTTP/SSE, the path the campaign uses)
+rerun:    python -m edgekv.analysis.runner_compare --run <A100 run> --calibration pace_gpu_a100 --allow-calibration-drift
+          --out <run>/compare_a100floor.json   (bat8_k48_14035925, bat8_k48_14033798, bat48_a100_14041112, bat48_kv40g_14041113)
+```
+
+**result:** uncontended median measured/predicted 0.85 / 0.67 / 0.93 / 0.80; within ±10 %: 37 / 0.5 / 45 / 23 %.
+Contended ratios by in-flight count on the 40 GiB run: 1.1, 2.3, 2.5, 2.1, 2.7, 3.9, 4.5, 5.7, 6.9, 7.7, 9.8, 11.3, 12.1,
+13.0 (1 → 14 in flight). **verdict:** M2c still fails, now by over-prediction (the serving-path floor charges a
+per-request cost the pipelined campaign requests do not all pay); the contended column quantifies the pre-registered
+queueing gap. Table added to `experiments/E4-real-system/result.md` under M2c. L40S probe 14044505 still PENDING.
