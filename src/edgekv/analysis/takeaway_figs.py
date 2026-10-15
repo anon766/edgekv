@@ -248,6 +248,94 @@ def fig_t1a_survey(out: pathlib.Path, lab_ctx_tokens: int | None):
     pd.DataFrame(rows).to_csv(out / "T1a_survey_fetch_vs_recompute.csv", index=False)
 
 
+# ------------------------------------------------------------------ T1c: the crossover itself
+def fig_t1c_crossover(out: pathlib.Path, lab_ctx_tokens: int | None):
+    """Break-even link bandwidth B*(n) = KV bytes(n) / recompute_time(n): fetching a context's KV
+    beats recomputing it only on a path faster than B*. Left: B* vs context length for the measured
+    L40S and A100 fits and for hypothetically slower edge GPUs; surveyed paths as horizontal lines
+    (RTT ignored: it moves the boundary only below ~2k tokens on every path but GEO VSAT). Right:
+    the prefill slowdown (relative to the L40S) at which each surveyed path breaks even, at the two
+    reference contexts."""
+    q_l40s, q_a100 = prefill_fit("pace_gpu"), prefill_fit("pace_gpu_a100")
+    n = np.logspace(3, np.log10(131072), 200)
+    kv_bits = n * KV_BPT * 8
+    paths = [("host DRAM 27 GB/s (measured here)", 27.03e9 * 8, C["ink2"], "host DRAM"),
+             ("Science DMZ 6.7–9.4 Gb/s achieved (Xu et al.)", (6.68e9, 9.4e9), C["violet"], "DMZ 6.7–9.4 Gb/s"),
+             ("Science DMZ ≈ 1 Gb/s achieved (Mutter & Shannigrahi)", 1e9, C["blue"], "DMZ ≈ 1 Gb/s"),
+             ("US mobile median 235 Mb/s (Ookla)", 235e6, C["green"], "US mobile 235"),
+             ("Starlink 25–220 Mb/s (measured studies)", (25e6, 220e6), C["magenta"], "Starlink 25–220"),
+             ("US fixed median ≈ 100 Mb/s (Ookla)", 100e6, C["aqua"], "US fixed 100"),
+             ("campus over VPN 74.7 Mb/s (measured here)", 74.7e6, C["orange"], "campus VPN 74.7"),
+             ("vessel VSAT 20 Mb/s (UNOLS trial)", 20e6, C["red"], "vessel VSAT 20"),
+             ("field cellular ≈ 5 Mb/s (UAV study)", 5e6, C["ink"], "field cellular 5")]
+    fits = [("L40S, measured fit", prefill_s(n, q_l40s), C["ink"], "-", 2.4),
+            ("A100, measured fit", prefill_s(n, q_a100), C["ink"], ":", 1.4),
+            ("edge GPU 3× slower than the L40S (assumption)", 3 * prefill_s(n, q_l40s), C["yellow"], "--", 1.4),
+            ("edge GPU 10× slower (assumption)", 10 * prefill_s(n, q_l40s), C["yellow"], "-", 1.8),
+            ("edge GPU 30× slower (assumption)", 30 * prefill_s(n, q_l40s), C["yellow"], "-.", 1.4)]
+    fig, (ax, ax2) = plt.subplots(1, 2, figsize=(12, 5.4), gridspec_kw={"wspace": 0.42, "width_ratios": [1.3, 1]})
+    rows = []
+    for label, rec, col, ls, lw in fits:
+        bstar = kv_bits / rec
+        ax.plot(bstar / 1e6, n, color=col, ls=ls, lw=lw, label=f"break-even: {label}")
+        for ni, bi in zip(n, bstar):
+            rows.append(dict(panel="breakeven_bandwidth", fit=label, context_tokens=ni, breakeven_mbps=bi / 1e6))
+    ax.fill_betweenx(n, kv_bits / prefill_s(n, q_l40s) / 1e6, 1e7, color=C["aqua"], alpha=0.08, lw=0)
+    ax.text(3e4, 1.2e3, "right of a GPU's line:\nfetching beats recomputing\non that GPU", fontsize=7.5, color=C["ink2"])
+    ax.text(1.2, 1.2e3, "left: recomputing\nis cheaper", fontsize=7.5, color=C["ink2"])
+    for label, bw, col, short in paths:
+        if isinstance(bw, tuple):
+            ax.axvspan(bw[0] / 1e6, bw[1] / 1e6, color=col, alpha=0.18, lw=0, label=label)
+            ax.axvline(np.sqrt(bw[0] * bw[1]) / 1e6, color=col, lw=0.8, ls=":")
+        else:
+            ax.axvline(bw / 1e6, color=col, lw=1.0, label=label)
+    ax.axhline(63460, color=C["muted"], lw=0.8, ls=":")
+    ax.text(1.2, 63460 * 1.08, "63k tokens: attention cost = linear cost on the L40S (fit crossover)", fontsize=6.8, color=C["muted"])
+    for y, t in ((88768, "AgentX median 88.8k"), (lab_ctx_tokens, f"battery agent, cycle 100: {lab_ctx_tokens/1e3:.0f}k" if lab_ctx_tokens else None)):
+        if y:
+            ax.axhline(y, color=C["muted"], lw=0.6, ls="--")
+            ax.text(1.2, y * 1.08, t, fontsize=6.8, color=C["muted"])
+    ax.set_xscale("log"); ax.set_yscale("log"); ax.set_xlim(1, 1e7); ax.set_ylim(1e3, 1.5e5)
+    ax.set_xlabel("path bandwidth in the fetch direction (Mb/s, log)")
+    ax.set_ylabel("context length (tokens, log)")
+    ax.set_title("where fetching a context's KV breaks even with recomputing it", loc="left", fontsize=9)
+    h, l = ax.get_legend_handles_labels()
+    fig.legend(h, l, fontsize=6.8, loc="upper center", bbox_to_anchor=(0.5, 0.0), ncol=3, frameon=False)
+    # right: slowdown needed for each path to break even, at two contexts
+    ctxs = [(lab_ctx_tokens or 24000, f"battery agent context ({(lab_ctx_tokens or 24000)/1e3:.0f}k tokens)", C["orange"]),
+            (88768, "AgentX median context (88.8k tokens)", C["blue"])]
+    ys = np.arange(len(paths))[::-1]
+    for k, (nc, lab, col) in enumerate(ctxs):
+        rec = prefill_s(np.array([nc]), q_l40s)[0]
+        for y, (label, bw, pc, short) in zip(ys, paths):
+            if isinstance(bw, tuple):
+                lo, hi = [(nc * KV_BPT * 8 / b) / rec for b in bw]   # slowdown s* = fetch_time / recompute_time
+                ax2.plot([hi, lo], [y + (0.18 if k == 0 else -0.18)] * 2, color=col, lw=5, alpha=0.85, solid_capstyle="butt")
+                rows.append(dict(panel="slowdown_to_breakeven", path=label, context_tokens=nc, slowdown_lo=hi, slowdown_hi=lo))
+            else:
+                sstar = (nc * KV_BPT * 8 / bw) / rec
+                ax2.plot([sstar], [y + (0.18 if k == 0 else -0.18)], marker="o", ms=6, color=col, label=lab if y == ys[0] else None)
+                rows.append(dict(panel="slowdown_to_breakeven", path=label, context_tokens=nc, slowdown_lo=sstar, slowdown_hi=sstar))
+    ax2.axvline(1.0, color=C["ink"], lw=1.0)
+    ax2.axvspan(1e-3, 1.0, color=C["aqua"], alpha=0.08, lw=0)
+    ax2.text(0.8, 0.3, "fetch already\ncheaper on\nthe L40S", fontsize=7, color=C["ink2"], ha="right", va="bottom")
+    ax2.axvline(10, color=C["yellow"], lw=0.8, ls="--"); ax2.text(11, 0.3, "10× slower:\nthe sweep's\nslow-edge\nsensitivity", fontsize=6.5, color=C["ink2"], va="bottom")
+    ax2.set_yticks(ys); ax2.set_yticklabels([pth[3] for pth in paths], fontsize=7.5)
+    ax2.set_ylim(-0.7, len(paths) - 0.3)
+    ax2.set_xscale("log"); ax2.set_xlim(1e-3, 1e4)
+    ax2.set_xlabel("how many times slower than the L40S the edge GPU's prefill must be\nbefore fetching over this path breaks even (log)")
+    ax2.set_title("the device lever: slowdown needed per path", loc="left", fontsize=9)
+    ax2.legend(fontsize=7, loc="upper right")
+    _frame(fig, "The crossover: outside the host, only a Science-DMZ path beats recompute on an L40S-class GPU; a campus link needs a GPU 30–90× slower",
+           "Break-even bandwidth B*(n) = KV bytes of the context ÷ time to recompute it (prefill), from the measured L40S and A100 fits and "
+           "hypothetically slower edge GPUs (RTT ignored: it matters only below ~2k tokens, except on 600 ms GEO VSAT). A path to the "
+           "right of a GPU's line makes fetching cheaper for that GPU. Vertical lines / bands: the measured or surveyed paths of "
+           "T1a_survey. Right: the same break-even expressed as the prefill slowdown each path needs, at the two reference contexts.", top=0.98)
+    fig.savefig(out / "T1c_crossover_map.png")
+    plt.close(fig)
+    pd.DataFrame(rows).to_csv(out / "T1c_crossover_map.csv", index=False)
+
+
 # ------------------------------------------------------------------ T1b
 def fig_t1b(df: pd.DataFrame, out: pathlib.Path, devices=("a100_80g", "jetson_agx_64g"), sessions=120):
     prof = profiles()
@@ -580,6 +668,7 @@ def main():
         lab_gap = lab_tool["p50"] if lab_tool else None
     fig_t1a(out, lab_ctx)
     fig_t1a_survey(out, lab_ctx)
+    fig_t1c_crossover(out, lab_ctx)
     fig_t1b(df, out)
     fig_t2a(df, out)
     fig_t2b(df, out, df_small)
