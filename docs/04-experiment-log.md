@@ -1512,3 +1512,20 @@ output:  results/e2b/sweep_lowlink-lowedge-j14072788_seed0.jsonl; figures/takeaw
 own earlier transfers (own unloaded fetch 54 / 163 / 814 / 543 s). At 20 sessions: 3.8×10⁵ / 8.3×10⁵ / 7.3×10⁵ / 2.6×10⁶ s.
 Note the new rows carry `device_kv_budget_from: spec` (the post-v3 default); `takeaway_figs.load_rows` now treats it as the
 pre-v3 default, which it is.
+
+## 2026-10-15 — claude — UMass campus / Science-DMZ link profiles swept (job 14073011) for the per-link T2a figures
+
+```
+profiles: calibration/link_profiles.yaml umass_campus (95.6 Mb/s sym., 5.42 ms) and umass_dmz (9.40 Gb/s sym., 3.48 ms),
+          literature-measured (Xu et al. SC17 iperf UMass→MGHPCC), measured: false, symmetric assumed
+config:   e2b_sweep.sbatch TAG=umass, SESSIONS=1+2+5+10+20+40+120, A100 + AGX, edge_gpu, 5 regimes,
+          lru_drop + lru_demote + stall_offload_300, cost model v2, seed 0, defaults
+job:      14073011 COMPLETED, 420 cells, wall 793 s
+```
+
+**result (A100, lab_mid, stall-offload 300 s):** `umass_campus` behaves like our campus link — 588 s mean TTFT at one session
+(71 % queueing), 1.1×10⁵ s at 20; `umass_dmz` is the first swept path where the policy prices honestly: queue share ≤ 1 % at every
+session count, mean TTFT 2.2 s at 1 session (own fetch 1.7 s), 3.7 s at 20, and **below LRU-leaf from 20 sessions on**
+(6.4 vs 7.8 s at 40; 10.6 vs 12.3 s at 120), because at 9.4 Gb/s the fetch of a context is cheaper than its recompute
+(T1: break-even 2–6 Gb/s). AGX the same shape. **verdict:** the shared-link collapse is a property of paths below ~1 Gb/s;
+a Science-DMZ-class path is where the datacenter mechanisms start to work again, consistent with §5b.10's 8–16× break-even.

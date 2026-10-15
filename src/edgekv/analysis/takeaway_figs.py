@@ -599,7 +599,15 @@ def fig_t2a(df: pd.DataFrame, out: pathlib.Path, link="campus_wan_phoenix", regi
     h1, l1 = axes[0, 0].get_legend_handles_labels()
     h2, l2 = axes[1, 1].get_legend_handles_labels()
     fig.legend(h1 + h2, l1 + l2, fontsize=7, loc="upper center", bbox_to_anchor=(0.5, 0.02), ncol=2, frameon=False)
-    _frame(fig, f"Priced one transfer at a time the stall offload is minutes; on the shared link it queues for hours, from one session ({link_tag})",
+    allrows = pd.concat(rows)
+    qshare = (allrows.queue_s / (allrows.recompute_s + allrows.fetch_own_s + allrows.queue_s + allrows.evict_wait_s)).max()
+    worst = (allrows.ttft_mean_offload / allrows.ttft_mean_lru).max()
+    if qshare < 0.2 and worst < 20:
+        title = (f"On this path the stall offload prices honestly: the link never queues up to 120 sessions ({link_tag}); "
+                 "it still trails recompute until the device itself is contended")
+    else:
+        title = f"Priced one transfer at a time the stall offload is minutes; on the shared link it queues for hours, from one session ({link_tag})"
+    _frame(fig, title,
            "Top: simulated mean time-to-first-token of the stall-offload policy (TokenCake's mechanism given the TRUE stall length) vs "
            f"plain LRU-leaf as the number of concurrent edge sessions grows, over {link_desc}, "
            f"{REGIME_LABEL[regime].replace(chr(10), ' ')} regime, cost model v2, seed 0 (low-session points from the low-edge sweeps, "
