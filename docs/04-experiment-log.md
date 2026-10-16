@@ -1529,3 +1529,48 @@ session count, mean TTFT 2.2 s at 1 session (own fetch 1.7 s), 3.7 s at 20, and 
 (6.4 vs 7.8 s at 40; 10.6 vs 12.3 s at 120), because at 9.4 Gb/s the fetch of a context is cheaper than its recompute
 (T1: break-even 2–6 Gb/s). AGX the same shape. **verdict:** the shared-link collapse is a property of paths below ~1 Gb/s;
 a Science-DMZ-class path is where the datacenter mechanisms start to work again, consistent with §5b.10's 8–16× break-even.
+
+## 2026-10-16 — claude — T4: throughput vs tool-call timescale; GPU queue post-pass, retention proxies, sweep submitted
+
+```
+branch:  t4-throughput (off runner-battery-clo): c64a1fc GPU queue + replication + bounds; c7d3b6c pin-TTL and
+         predicted-reuse proxies; 46d2443 multi-pass replay + throughput_figs; 50f4655 figure layout
+metric:  peak sustainable load = largest achieved request rate (req/s) with p95 TTFT incl. GPU queue wait <= SLO
+         (10 s; 2 s and 30 s as sensitivity columns). SLO is an assumption, not sourced; see the stand-up asks.
+model:   sim/gpu_queue.py over Engine per_request records: service = recompute(missed tokens, A100 fit)
+         + ttft_server context term (23.6 ms + 1.84 us/cached token, job 14044507); one FIFO GPU; arrivals
+         closed-loop PER SESSION (next request = previous done + trace gap; done = start + max(service, api)).
+         Decode and batching not modelled. Cache state is still evaluated at trace time.
+grid:    server_only, a100_80g (64 GB KV), regimes coding/lab_fast/lab_mid/lab_slow, sessions
+         30/60/120/240/393/786/1572 (3144 lab_slow, nocache+lru only; >393 = tiled AgentX sessions),
+         policies nocache, lru_drop, belady, lru_infinite | ttl_2s, ttl_300s, ttl_learned, pred_ewma, pred_known
+         (oracle). --gpu-model fifo --gpu-calib pace_gpu_a100, seed 0. OUT results/t4, TAG t4-j<job> / t4inf-j<job>.
+embers:  14108269,72-83 (envelope, 13 jobs), 14108702-05,07-12 (mechanisms, 10 jobs): all still PENDING after
+         3 h (embers backlog ~660 pending / 340 running; our priority ~20). Left queued as the free backstop;
+         resume skips cells that already have a row.
+inferno: dax's decision 17:55 (most urgent project), account gts-ag117-prism: coding+lab_mid x {envelope,
+         mechanisms} x {30+60+120+240 (24 CPU, 1.5/3 h), 393 (10 CPU, JOBS=8, 2/4 h)} = 14114830-37;
+         capacity anchor L40S 14114838 (APC=1, 2 passes) / 14114839 (APC=0); check.sh + pinned tests 14114840.
+         393-session jobs started within 1 min; 24-core jobs waited on free cores.
+also:    local development sweep 14108956 (scratch OUT) cancelled; embers capacity jobs 14108748/51/52/53
+         (L40S/A100, apc/noapc) still pending.
+```
+
+**modelling finding (before any sweep):** replaying the trace's arrival times through an open-loop GPU queue makes a
+session queue behind *itself* whenever the modelled prefill is longer than the trace's recorded LLM latency: p95 TTFT
+32 s at 2 % GPU utilisation on 30 coding sessions. Per-session closed loop removes it (p95 16 s, p95 queue wait 8 s at
+the same cell; the rest is cross-session burstiness at session starts). Recorded as `late_frac`/`span_stretch` per row.
+
+**smoke cells, 30 sessions, A100 fit (single cells, not citeable):** capacity req/s coding: no-cache 0.037, LRU 0.84,
+Belady 1.15, pin-TTL 2 s 0.80, pin-TTL 300 s 0.47 (424 blocked inserts), pin-TTL learned 0.79 (TTL 15 s),
+pred-EWMA 0.13 (hit 0.69; prediction off by a factor 5.2 geometric mean), declared-duration 0.93. lab_mid: LRU 0.16,
+pin-TTL learned 0.148 (TTL 1,166 s, 878 blocked), pred-EWMA 0.09, declared-duration 0.27. no-cache's p95 TTFT is
+78 s: a full prefill of a median chain alone exceeds a 10 s SLO, so the floor's peak sustainable load is 0 under any
+SLO shorter than that.
+
+**mishaps:** (1) home quota 20.0/20 GB at 09:xx blocked writing anything (same cause as the 10-15 fork start-up
+failures); pip + uv caches cleared (-6 GB) with dax's approval; t4_capacity.sbatch sets VLLM_CACHE_ROOT on project
+storage. (2) pytest with the 120-session pinned tests, and a 3-worker local sweep, were OOM-killed on the login node
+(exit 137; a loaded session is ~14 MB of block-id tuples, 120 sessions = 1.7 GB RSS) and PACE complained; from now on
+anything trace-sized runs through Slurm (memory: pace-login-node-rules). (3) a 1 s pin still shields a session from a
+request 10 ms later, so "short TTL == LRU" is false; the exact LRU control is TTL 0.
