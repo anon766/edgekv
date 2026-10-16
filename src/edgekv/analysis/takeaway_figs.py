@@ -59,13 +59,17 @@ def _mark_extrapolation(ax, axis="x"):
 
 
 # ------------------------------------------------------------------ data
-def load_rows(root: pathlib.Path, **override) -> pd.DataFrame:
+def load_rows(root, **override) -> pd.DataFrame:
     """All cost-model-v2, seed-0, default-configuration rows in results/e2b, last write wins
     per cell. The CacheScout proxy files and the corrupt-append directory are excluded.
-    `override` replaces a default (e.g. edge_nvme_bytes=128e9 selects the small-NVMe sweep)."""
+    `override` replaces a default (e.g. edge_nvme_bytes=128e9 selects the small-NVMe sweep).
+    `root` may be a list of directories; rows from later directories win (results/e2b_attrib
+    re-ran the T2a cells with the own-vs-other queue-wait split, 2026-10-15)."""
     DEFAULTS_ = {**DEFAULTS, **override}
+    roots = root if isinstance(root, (list, tuple)) else [root]
+    files = [f for r in roots for f in sorted(glob.glob(str(pathlib.Path(r) / "*.jsonl")))]
     rows = []
-    for f in sorted(glob.glob(str(root / "*.jsonl"))):
+    for f in files:
         if "cachescout" in f:
             continue
         for line in open(f):
@@ -554,10 +558,18 @@ T2A_LINKS = {   # profile -> (plain-English description with its source, filenam
 def fig_t2a(df: pd.DataFrame, out: pathlib.Path, link="campus_wan_phoenix", regime="lab_mid",
             devices=("a100_80g", "jetson_agx_64g"), policy=STALL):
     link_desc, link_tag = T2A_LINKS.get(link, (link, link))
-    comps = [("recompute_s", "recompute the missed prefix (also paid by LRU-leaf)", C["yellow"]),
-             ("fetch_own_s", "this request's own fetch: RTT + bytes ÷ bandwidth, link to itself", C["blue"]),
-             ("queue_s", "waiting in the link's queue behind the other transfers in flight", C["orange"]),
-             ("evict_wait_s", "waiting for its own evictions' write-back to leave the host", C["red"])]
+    have_split = "link_queue_wait_other_s" in df.columns and df[df.policy == policy].link_queue_wait_other_s.notna().any()
+    if have_split:
+        comps = [("recompute_s", "recompute the missed prefix (also paid by LRU-leaf)", C["yellow"]),
+                 ("fetch_own_s", "this request's own fetch: RTT + bytes ÷ bandwidth, link to itself", C["blue"]),
+                 ("queue_self_s", "waiting on ITS OWN earlier transfers (upload not yet landed, or queued behind itself)", C["orange"]),
+                 ("queue_other_s", "waiting behind OTHER sessions' transfers on the link", C["magenta"]),
+                 ("evict_wait_s", "waiting for its own evictions' write-back to leave the host", C["red"])]
+    else:
+        comps = [("recompute_s", "recompute the missed prefix (also paid by LRU-leaf)", C["yellow"]),
+                 ("fetch_own_s", "this request's own fetch: RTT + bytes ÷ bandwidth, link to itself", C["blue"]),
+                 ("queue_s", "waiting in the link's queue behind the other transfers in flight", C["orange"]),
+                 ("evict_wait_s", "waiting for its own evictions' write-back to leave the host", C["red"])]
     fig, axes = plt.subplots(2, len(devices), figsize=(11, 6.4), sharex="col",
                              gridspec_kw={"hspace": 0.12, "wspace": 0.18, "height_ratios": [1.1, 1]})
     rows = []
@@ -571,6 +583,9 @@ def fig_t2a(df: pd.DataFrame, out: pathlib.Path, link="campus_wan_phoenix", regi
             "recompute_s": off.recompute_seconds.values / off.n_requests.values,
             "fetch_own_s": (off.transfer_seconds.values - off.link_queue_wait_seconds.values) / off.n_requests.values,
             "queue_s": off.link_queue_wait_seconds.values / off.n_requests.values,
+            "queue_self_s": ((off.link_queue_wait_self_s.fillna(0) + off.link_queue_wait_avail_s.fillna(0)).values / off.n_requests.values
+                             if have_split else np.nan),
+            "queue_other_s": (off.link_queue_wait_other_s.fillna(0).values / off.n_requests.values if have_split else np.nan),
             "evict_wait_s": off.evict_wait_seconds.values / off.n_requests.values,
             "ttft_mean_offload": off.ttft_mean.values,
             "ttft_mean_lru": [lru.get(s, np.nan) for s in off.sessions.values],
@@ -601,6 +616,9 @@ def fig_t2a(df: pd.DataFrame, out: pathlib.Path, link="campus_wan_phoenix", regi
     fig.legend(h1 + h2, l1 + l2, fontsize=7, loc="upper center", bbox_to_anchor=(0.5, 0.02), ncol=2, frameon=False)
     allrows = pd.concat(rows)
     qshare = (allrows.queue_s / (allrows.recompute_s + allrows.fetch_own_s + allrows.queue_s + allrows.evict_wait_s)).max()
+    if have_split:
+        link_desc += ("; the queue wait is split into time behind the session's OWN earlier transfers (including an upload "
+                      "that had not landed when it returned) and time behind other sessions'")
     worst = (allrows.ttft_mean_offload / allrows.ttft_mean_lru).max()
     if qshare < 0.2 and worst < 20:
         title = (f"On this path the stall offload prices honestly: the link never queues up to 120 sessions ({link_tag}); "
@@ -824,13 +842,13 @@ def fig_t3b(df: pd.DataFrame, out: pathlib.Path, lab_tool: dict | None):
 # ------------------------------------------------------------------ main
 def main():
     ap = argparse.ArgumentParser()
-    ap.add_argument("--rows", default=str(REPO / "results" / "e2b"))
+    ap.add_argument("--rows", nargs="+", default=[str(REPO / "results" / "e2b"), str(REPO / "results" / "e2b_attrib")])
     ap.add_argument("--out", default=str(REPO / "experiments" / "E2-tier-sweep" / "figures" / "takeaways"))
     ap.add_argument("--m1b-workload", default=str(REPO / "experiments" / "E4-real-system" / "figures" / "workload_m1b_14035925.json"))
     a = ap.parse_args()
     out = pathlib.Path(a.out); out.mkdir(parents=True, exist_ok=True)
-    df = load_rows(pathlib.Path(a.rows))
-    df_small = load_rows(pathlib.Path(a.rows), edge_nvme_bytes=128e9)
+    df = load_rows(a.rows)
+    df_small = load_rows(a.rows, edge_nvme_bytes=128e9)
     print(f"rows: {len(df)} cells; files: {sorted(df._file.unique())}; small-NVMe rows: {len(df_small)}")
     lab_ctx = lab_gap = lab_tool = None
     p = pathlib.Path(a.m1b_workload)
