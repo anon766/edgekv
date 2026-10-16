@@ -44,11 +44,13 @@ import yaml
 
 from ..sim.cost import load_calibration, load_stack
 from ..sim.engine import Engine
+from ..sim.gpu_queue import context_fit, summarize as gpu_summarize
 from ..sim.policies.belady import BeladyLeaf, next_use_index
 from ..sim.policies.cachescout_proxy import SurvivalDemotePrefetch, SurvivalDrop, SurvivalLocalPrefetch
 from ..sim.policies.edge_aware import (LRULeafCostAware, LRULeafDemoteLocal, StallOffload,
                                         StallOffloadAmortized)
 from ..sim.policies.lru_leaf import LRULeafDemote, LRULeafDrop
+from ..sim.policies.bounds import INFINITE_BYTES, InfiniteLRU, NoCache
 from ..traces.agentx_bridge import load_events
 from ..traces.retime import retime_events
 from .footprint import load_footprint
@@ -104,6 +106,10 @@ POLICIES = {
     "survival_local_pf": lambda ev: SurvivalLocalPrefetch(),
     "survival_local_nopf": lambda ev: SurvivalLocalPrefetch(prefetch=False),
     "survival_demote_pf": lambda ev: SurvivalDemotePrefetch(),
+    # 2026-10-16 (T4): the bounds (sim/policies/bounds.py). one_cell sets their fast-tier
+    # capacity: zero bytes (floor) and 1e18 bytes (ceiling).
+    "nocache": lambda ev: NoCache(),
+    "lru_infinite": lambda ev: InfiniteLRU(),
 }
 # Policies that need the true stall duration (oracle ablation). Recorded per row.
 ORACLE_POLICIES = {"stall_offload_60", "stall_offload_300", "stall_offload_amort",
@@ -118,7 +124,8 @@ DEFAULT_POLICIES = ["lru_drop", "lru_demote", "belady"]
 CELL_KEY = ("topology", "device", "link", "regime", "policy", "sessions", "seed",
             "cost_model", "edge_prefill_slowdown", "kv_bytes_scale", "arrival_window_s",
             "edge_nvme_bytes", "server_hbm_bytes", "server_dram_bytes",
-            "data_footprint", "device_kv_budget_from", "data_footprint_sha")
+            "data_footprint", "device_kv_budget_from", "data_footprint_sha",
+            "gpu_model", "gpu_calib")
 
 # Edge local storage behind the device. Until 2026-10-12 this was a literal 1 TB, which
 # happens to equal the 40-session working set (1.08 TB unique KV), so "offload never
@@ -133,6 +140,15 @@ DEFAULT_EDGE_NVME_BYTES = 1e12
 DEFAULT_SERVER_HBM_BYTES = 64e9
 DEFAULT_SERVER_DRAM_BYTES = 512e9
 
+# T4 (2026-10-16): GPU occupancy. "none" is the Engine as before (every request alone on
+# an idle GPU). "fifo"/"sjf" queue the per-request service times through one GPU after the
+# run (sim/gpu_queue.py) and add throughput fields to the row; the cache arithmetic and
+# the existing TTFT fields are unchanged. `gpu_calib` names the calibration file whose
+# prefill fit and TTFT context term price the GPU (pace_gpu = L40S, the historical
+# default; pace_gpu_a100 = the A100 the executed runs land on).
+GPU_MODELS = ("none", "fifo", "sjf")
+GPU_CALIBS = ("pace_gpu", "pace_gpu_a100")
+
 
 def git_sha() -> str:
     try:
@@ -144,7 +160,8 @@ def git_sha() -> str:
 
 def one_cell(cell: dict) -> dict:
     """Run a single sweep cell. Module-level so it pickles for a process pool."""
-    calib, _sha = load_calibration("pace_gpu")
+    calib, _sha = load_calibration(cell.get("gpu_calib", "pace_gpu"))
+    gpu_model = cell.get("gpu_model", "none")
     # kv_bytes_scale < 1 models a quantised KV (0.5 = int8, 0.25 = int4) against the
     # measured fp16 geometry. It is a sensitivity axis, not a measurement.
     kvb = int(round(calib["models"][cell["model"]]["kv_bytes_per_token"]
@@ -163,7 +180,10 @@ def one_cell(cell: dict) -> dict:
             "server_nvme": 4e12,
             "edge_dram": cell["device_bytes"] if fast == "edge_dram" else 16e9,
             "edge_nvme": float(cell.get("edge_nvme_bytes", DEFAULT_EDGE_NVME_BYTES))}
-    caps[fast] = cell["device_bytes"]
+    # T4 bounds: nocache's zero-byte fast tier makes every request infeasible (full
+    # prefill, nothing retained); lru_infinite's never evicts. The device budget is
+    # recorded in the row either way.
+    caps[fast] = {"nocache": 0.0, "lru_infinite": INFINITE_BYTES}.get(cell["policy"], cell["device_bytes"])
 
     # v3: non-KV reservations per tier (instrument buffers, feature store, analysis,
     # serving non-KV). "none" reproduces v2 exactly. Sessions play the role of channels.
@@ -194,7 +214,13 @@ def one_cell(cell: dict) -> dict:
     r = Engine(ev, stack, pol, bs, kvb, calib,
                occupancy_every=0, legacy=legacy,
                oracle_stalls=cell["policy"] in ORACLE_POLICIES,
-               recompute_scale=scale).run()
+               recompute_scale=scale,
+               record_requests=gpu_model != "none").run()
+    gpu = {}
+    if gpu_model != "none":
+        floor_s, b_tok = context_fit(calib)
+        gpu = gpu_summarize(r.per_request, r.sim_span_s, bs, floor_s, b_tok, sched=gpu_model)
+        gpu.update({"ctx_floor_s": floor_s, "ctx_b_per_token": b_tok})
     # a policy's own counters (e.g. the CacheScout proxy's learned-prefetch early/late tallies)
     pstats = pol.summary() if hasattr(pol, "summary") else None
     out = {**cell, **r.summary(),
@@ -203,6 +229,7 @@ def one_cell(cell: dict) -> dict:
            "device_blocks": int(cell["device_bytes"] / (bs * kvb)),
            "oracle_stalls": cell["policy"] in ORACLE_POLICIES,
            "data_footprint_sha": fp.sha256,
+           **gpu,
            "wall_s": round(time.time() - t0, 1)}
     return out
 
@@ -232,6 +259,8 @@ def build_grid(a) -> list[dict]:
                 "data_footprint": a.data_footprint,
                 "device_kv_budget_from": a.device_kv_budget_from,
                 "data_footprint_sha": fp_sha,
+                "gpu_model": a.gpu_model,
+                "gpu_calib": a.gpu_calib,
             })
     # server_only is the control and does not vary with link, so it appears once per
     # (device, regime, policy, sessions) -- dedupe rather than running it N times.
@@ -252,7 +281,8 @@ def cell_key(row: dict) -> tuple:
                 "arrival_window_s": 7200.0, "edge_nvme_bytes": DEFAULT_EDGE_NVME_BYTES,
                 "server_hbm_bytes": DEFAULT_SERVER_HBM_BYTES,
                 "server_dram_bytes": DEFAULT_SERVER_DRAM_BYTES,
-                "data_footprint": "none", "device_kv_budget_from": "spec", "data_footprint_sha": ""}
+                "data_footprint": "none", "device_kv_budget_from": "spec", "data_footprint_sha": "",
+                "gpu_model": "none", "gpu_calib": "pace_gpu"}
     key = []
     for k in CELL_KEY:
         v = row.get(k, defaults.get(k))
@@ -324,6 +354,13 @@ def main() -> None:
     ap.add_argument("--device-kv-budget-from", choices=["spec", "vllm"], default="spec",
                     help="spec: DEVICES table (HBM minus weights); vllm: the KV bytes vLLM "
                          "reports as available on that GPU (calibration/vllm_kv_budget.yaml)")
+    ap.add_argument("--gpu-model", choices=GPU_MODELS, default="none",
+                    help="T4: queue per-request prefill work through one GPU after the run "
+                         "(fifo = vLLM's FCFS; sjf = shortest service first) and add "
+                         "throughput fields. none = the Engine alone (default)")
+    ap.add_argument("--gpu-calib", choices=GPU_CALIBS, default="pace_gpu",
+                    help="calibration file for the prefill fit and TTFT context term "
+                         "(pace_gpu = L40S, pace_gpu_a100 = A100)")
     ap.add_argument("--no-resume", action="store_true",
                     help="run every cell even if a row for it already exists in --out")
     ap.add_argument("--dry-run", action="store_true")
@@ -353,7 +390,7 @@ def main() -> None:
         return
 
     # Expensive cells first so the tail of the run is short ones, not one straggler.
-    cost_rank = {"lru_drop": 0, "belady": 0, "stall_offload_60": 1, "stall_offload_300": 1,
+    cost_rank = {"lru_drop": 0, "belady": 0, "nocache": 0, "lru_infinite": 0, "stall_offload_60": 1, "stall_offload_300": 1,
                  "stall_offload_amort": 1, "stall_offload_amort_nopf": 1,
                  "lru_demote_local": 2, "lru_cost_aware": 2, "lru_demote": 3,
                  "survival_drop": 1, "survival_local_pf": 2, "survival_local_nopf": 2, "survival_demote_pf": 3}

@@ -266,7 +266,7 @@ class Engine:
                     r.per_request.append({"i": step, "t": t, "session": si, "n_blocks": n,
                                           "hit_blocks": 0, "transfer_s": 0.0,
                                           "recompute_s": recompute_s, "evict_wait_s": 0.0,
-                                          "ttft_s": recompute_s, "infeasible": True})
+                                          "ttft_s": recompute_s, "infeasible": True, "api": api})
                 end = t + api
                 gap = None if nxt[step] is None else max(0.0, nxt[step] - end)
                 self.policy.on_tool_call_start(c, si, end, gap if self.oracle_stalls else None)
@@ -332,7 +332,7 @@ class Engine:
                                       "hit_blocks": k, "transfer_s": transfer_s,
                                       "recompute_s": recompute_s, "evict_wait_s": evict_wait,
                                       "ttft_s": transfer_s + recompute_s + evict_wait,
-                                      "infeasible": False})
+                                      "infeasible": False, "api": api})
             r.transfer_seconds += transfer_s
             r.recompute_seconds += recompute_s
             r.evict_wait_seconds += evict_wait

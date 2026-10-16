@@ -38,7 +38,17 @@ def load_events(n_sessions: int = 120, arrival_window_s: float = 7200.0, seed: i
     _ensure_path()
     from traces import AGENTX_BLOCK, agentx, agentx_events  # noqa: E402
 
-    return agentx_events(agentx(n_sessions), arrival_window_s, seed), AGENTX_BLOCK
+    sessions = agentx(None)
+    if n_sessions > len(sessions):
+        # T4 (2026-10-16): the trace has 393 sessions; a load sweep needs more. Tile them.
+        # Each copy is a new session index, so upstream namespaces its blocks apart (no
+        # sharing with its original) and retime reseeds its gaps per (seed, sid). For
+        # n_sessions <= 393 this is upstream's own slice, byte for byte.
+        reps = -(-n_sessions // len(sessions))
+        sessions = (sessions * reps)[:n_sessions]
+    else:
+        sessions = sessions[:n_sessions]
+    return agentx_events(sessions, arrival_window_s, seed), AGENTX_BLOCK
 
 
 def upstream_cache(cap_blocks: int, block_size: int):

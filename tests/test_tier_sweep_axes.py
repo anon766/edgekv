@@ -14,7 +14,8 @@ def _args(**kw):
                 kv_bytes_scale=1.0, edge_nvme_bytes=ts.DEFAULT_EDGE_NVME_BYTES,
                 server_hbm_bytes=ts.DEFAULT_SERVER_HBM_BYTES,
                 server_dram_bytes=ts.DEFAULT_SERVER_DRAM_BYTES,
-                data_footprint="none", device_kv_budget_from="spec")
+                data_footprint="none", device_kv_budget_from="spec",
+                gpu_model="none", gpu_calib="pace_gpu")
     base.update(kw)
     return argparse.Namespace(**base)
 
@@ -123,3 +124,40 @@ def test_vllm_budget_source_refuses_unmeasured_devices(monkeypatch, tmp_path):
     import pytest
     with pytest.raises(KeyError):
         ts.build_grid(_args(devices="a100_80g", device_kv_budget_from="vllm"))
+
+
+def test_gpu_model_and_calib_are_cell_fields_and_in_the_key():
+    c0 = ts.build_grid(_args())[0]
+    c1 = ts.build_grid(_args(gpu_model="fifo", gpu_calib="pace_gpu_a100"))[0]
+    assert c1["gpu_model"] == "fifo" and c1["gpu_calib"] == "pace_gpu_a100"
+    assert ts.cell_key(c0) != ts.cell_key(c1)
+    assert "gpu_model" in ts.CELL_KEY and "gpu_calib" in ts.CELL_KEY
+    # rows written before 2026-10-16 have neither field: Engine alone, L40S fit
+    old = {k: v for k, v in c0.items() if k not in ("gpu_model", "gpu_calib")}
+    old["policy"] = "LRU-leaf"
+    assert ts.cell_key(old) == ts.cell_key(c0)
+
+
+def test_nocache_is_a_distinct_row_policy_with_a_zero_byte_fast_tier(monkeypatch):
+    seen = {}
+
+    def spy(*a, **kw):
+        seen["caps"] = kw["capacity_overrides"]
+        raise RuntimeError("stop here")
+
+    monkeypatch.setattr(ts, "load_stack", spy)
+    monkeypatch.setattr(ts, "load_events", lambda *a, **k: ([], 64))
+    cell = ts.build_grid(_args(topologies="server_only", policies="nocache"))[0]
+    try:
+        ts.one_cell(cell)
+    except RuntimeError:
+        pass
+    assert seen["caps"]["server_hbm"] == 0.0
+    assert ts.POLICY_NAMES["no-cache"] == "nocache" and ts.POLICY_NAMES["LRU-leaf"] == "lru_drop"
+    assert ts.POLICY_NAMES["LRU-leaf-infinite"] == "lru_infinite"
+    cell = ts.build_grid(_args(topologies="server_only", policies="lru_infinite"))[0]
+    try:
+        ts.one_cell(cell)
+    except RuntimeError:
+        pass
+    assert seen["caps"]["server_hbm"] == 1e18
