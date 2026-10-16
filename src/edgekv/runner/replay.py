@@ -16,6 +16,14 @@ closed-loop run's tool calls are copied through (they are what the arrival times
 Difference to the closed-loop run: here a slow answer does not delay the next request of
 that session; in the campaign it does. That difference is the F6 measurement.
 
+--passes N (T4, 2026-10-16): replay the whole trace N times back to back against the same
+server. Pass 1 warms the prefix cache; from pass 2 on every repeated prompt is a full hit, so
+the measured TTFT and request rate are the serving stack's all-hit ceiling for this prompt
+mix. With the server started without --enable-prefix-caching the same run is the no-cache
+floor. replay_summary.json carries a `throughput` block per pass (requests/s over the pass's
+wall time, output tokens/s, TTFT p50/p95, cached fraction). A capacity measurement, so
+compressing arrivals (--scale) is legitimate here; it is not a policy comparison.
+
 --engine tokencake (M5): every request carries `vllm_xargs.tokencake` (a fresh `tc-<uuid>`
 lifecycle id, agent_type = role, offload_eligible + reusable_prefix) and, after it completes,
 POST /v1/tokencake/events stall_started with `estimated_duration_s` = the recorded tool
@@ -126,6 +134,7 @@ async def replay(a) -> dict:
         seen[r["session_id"]] = i
     k_eff = float(m.campaign.get("K", 1.0)) / a.scale if a.scale else 1.0
     lifecycle: dict[str, str] = {}        # session -> lifecycle id of its last completed request
+    current_pass = 0
     events_posted = {"stall_started": 0, "stall_finished": 0, "errors": 0}
 
     async def tc_event(body: dict) -> None:
@@ -208,7 +217,7 @@ async def replay(a) -> dict:
                 "parsed_ok": True, "channel": r.get("channel"), "cell": r.get("cell"), "cycle": r.get("cycle"),
                 "recorded_submit_timestamp": r["submit_timestamp"], "recorded_first_token_ms": r.get("first_token_ms"),
                 "recorded_output_len": r.get("output_len_actual"), "recorded_cached": r.get("server_cached_prompt_tokens"),
-                "replay_due_timestamp": due, "replay_lag_s": res["submit"] - due,
+                "replay_due_timestamp": due, "replay_lag_s": res["submit"] - due, "pass": current_pass,
             }
             f.write(json.dumps(row) + "\n"); f.flush()
             if not res["error"]:
@@ -220,6 +229,7 @@ async def replay(a) -> dict:
                 print(f"{n_done}/{len(rows)} replayed, {errors} errors, lag {res['submit'] - due:+.2f} s", flush=True)
 
     budget_task = None
+    tasks: list = []
     if a.wall_budget_s:
         async def _budget():
             await asyncio.sleep(a.wall_budget_s)
@@ -227,8 +237,26 @@ async def replay(a) -> dict:
             for t in tasks:
                 t.cancel()
         budget_task = asyncio.create_task(_budget())
-    tasks = [asyncio.create_task(one(i, r)) for i, r in enumerate(rows)]
-    results = await asyncio.gather(*tasks, return_exceptions=True)
+    results: list = []
+    pass_stats: list[dict] = []
+    for pass_idx in range(max(1, a.passes)):
+        pass_rows_before = n_done
+        t_pass0 = time.time()
+        if pass_idx > 0:
+            t0 = time.time() + 2.0
+            for e in posted:
+                e.clear()
+            last_ids.clear()
+            lifecycle.clear()
+        current_pass = pass_idx
+        tasks = [asyncio.create_task(one(i, r)) for i, r in enumerate(rows)]
+        res_pass = await asyncio.gather(*tasks, return_exceptions=True)
+        results.extend(res_pass)
+        pass_stats.append({"pass": pass_idx, "requests": n_done - pass_rows_before,
+                           "wall_s": time.time() - t_pass0,
+                           "cancelled": sum(1 for x in res_pass if isinstance(x, asyncio.CancelledError))})
+        if pass_stats[-1]["cancelled"]:
+            break
     if budget_task:
         budget_task.cancel()
     stop.set()
@@ -249,7 +277,31 @@ async def replay(a) -> dict:
         x = json.loads(line)
         if x.get("server_cached_prompt_tokens") is not None and x.get("recorded_cached") is not None:
             deltas.append(x["server_cached_prompt_tokens"] - x["recorded_cached"])
+    # per-pass throughput: requests over the pass's wall time, output tokens/s, TTFT, cached share
+    per_pass: dict[int, list] = {}
+    for line in gzip.open(out / "requests.jsonl.gz", "rt"):
+        x = json.loads(line)
+        per_pass.setdefault(int(x.get("pass", 0)), []).append(x)
+    for ps in pass_stats:
+        xs = [x for x in per_pass.get(ps["pass"], []) if x.get("status") == "ok"]
+        if not xs:
+            ps["throughput"] = None
+            continue
+        t_first = min(x["submit_timestamp"] for x in xs)
+        t_last = max(x["complete_timestamp"] for x in xs)
+        span = max(1e-9, t_last - t_first)
+        ttfts = sorted(x["first_token_ms"] for x in xs if x.get("first_token_ms") is not None)
+        pct = lambda q: ttfts[min(len(ttfts) - 1, int(q * len(ttfts)))] if ttfts else None
+        cached = sum(x.get("server_cached_prompt_tokens") or 0 for x in xs)
+        prompt = sum(x.get("server_prompt_tokens") or 0 for x in xs)
+        ps["throughput"] = {"span_s": span, "req_per_s": len(xs) / span,
+                            "out_tok_per_s": sum(x.get("output_len_actual") or 0 for x in xs) / span,
+                            "prompt_tok_per_s": prompt / span,
+                            "ttft_p50_ms": pct(0.50), "ttft_p95_ms": pct(0.95), "ttft_mean_ms": (sum(ttfts) / len(ttfts)) if ttfts else None,
+                            "cached_frac": (cached / prompt) if prompt else None,
+                            "offered_req_per_s": (len(xs) / (a.scale * (rows[-1]["submit_timestamp"] - t0_rec))) if a.scale and len(rows) > 1 else None}
     summary = {"replayed": n_done, "errors": errors, "cancelled": cancelled, "source_requests": len(rows), "scale": a.scale,
+               "passes": pass_stats,
                "engine": a.engine, "k_eff": k_eff, "tokencake_events": events_posted if a.engine == "tokencake" else None,
                "cached_minus_recorded_tokens": {"n": len(deltas), "within_2_blocks_frac": (sum(1 for d in deltas if abs(d) <= 32) / len(deltas)) if deltas else None,
                                                 "mean": (sum(deltas) / len(deltas)) if deltas else None}}
@@ -274,6 +326,8 @@ def main() -> None:
     ap.add_argument("--max-num-seqs", type=int, default=None)
     ap.add_argument("--metrics-every-s", type=float, default=10.0)
     ap.add_argument("--wall-budget-s", type=float, default=None)
+    ap.add_argument("--passes", type=int, default=1,
+                    help="replay the trace this many times back to back (pass 2+ = all-hit ceiling)")
     a = ap.parse_args()
     asyncio.run(replay(a))
 

@@ -1,0 +1,283 @@
+"""T4: peak sustainable throughput vs tool-call timescale (2026-10-16).
+
+Reads the T4 sweep rows (`tier_sweep --gpu-model fifo`, results/t4) and writes, next to the
+other takeaway figures:
+
+  T4a_peak_throughput_by_regime.png/.csv   peak sustainable load per policy and regime
+  T4b_ttft_vs_offered_load.png/.csv        the load curves behind it (p95 TTFT incl. queueing
+                                           vs achieved request rate), one panel per regime
+  T4c_mechanism_misjudgement.png/.csv      what the mechanism proxies misjudged: pinned
+                                           memory-time that expired unused, prediction error
+
+Peak sustainable load (gpu_queue.peak_sustainable): the largest achieved request rate at
+which p95 TTFT including GPU queueing stays under the SLO, log-log interpolated between the
+last passing and first failing session count. Where no session count fails, the figure shows
+the largest passing load as a lower bound (hollow marker) and the CSV says `reached = False`.
+
+    EDGEKV_ROOT=$PWD PYTHONPATH=$PWD/src .venv/bin/python -m edgekv.analysis.throughput_figs --rows results/t4
+"""
+from __future__ import annotations
+
+import argparse
+import glob
+import json
+import pathlib
+
+import matplotlib
+matplotlib.use("Agg")
+import matplotlib.pyplot as plt  # noqa: E402
+import numpy as np  # noqa: E402
+import pandas as pd  # noqa: E402
+
+from edgekv.analysis.e2_report import C, REGIME_LABEL, _frame  # noqa: E402
+from edgekv.paths import REPO  # noqa: E402
+from edgekv.sim.gpu_queue import peak_sustainable  # noqa: E402
+
+REGIMES = ["coding", "lab_fast", "lab_mid", "lab_slow"]
+SLOS = (2.0, 10.0, 30.0)
+SLO_MAIN = 10.0
+
+# row `policy` name -> (legend label, colour, kind). Bounds are drawn as a band, not lines.
+POLICY = {
+    "no-cache":             ("no prefix cache (floor)", C["muted"], "bound"),
+    "LRU-leaf-infinite":    ("infinite memory, never evicts (ceiling)", C["ink"], "bound"),
+    "LRU-leaf":             ("LRU-leaf (vLLM default)", C["ink2"], "policy"),
+    "Belady-leaf (offline)": ("Belady, offline oracle", C["blue"], "policy"),
+    "pin-ttl-2s":           ("pin-TTL 2 s (Continuum fork constant; proxy)", C["orange"], "policy"),
+    "pin-ttl-300s":         ("pin-TTL 300 s (A2's five minutes; proxy)", C["red"], "policy"),
+    "pin-ttl-learned":      ("pin-TTL learned p90 of this run's gaps (proxy)", C["magenta"], "policy"),
+    "pred-reuse-ewma":      ("predicted reuse, per-session EWMA (CacheWise proxy)", C["violet"], "policy"),
+    "pred-reuse-known":     ("retention by declared step duration (oracle on the current step)", C["aqua"], "policy"),
+}
+MARKER = {"LRU-leaf": "o", "Belady-leaf (offline)": "D", "pin-ttl-2s": "s", "pin-ttl-300s": "s",
+          "pin-ttl-learned": "s", "pred-reuse-ewma": "^", "pred-reuse-known": "^"}
+
+
+def load_rows(roots) -> pd.DataFrame:
+    rows = []
+    for root in roots:
+        for p in sorted(glob.glob(str(pathlib.Path(root) / "sweep_*seed0*.jsonl*"))):
+            with open(p) as f:
+                for line in f:
+                    try:
+                        r = json.loads(line)
+                    except json.JSONDecodeError:
+                        continue
+                    if r.get("gpu_model", "none") == "none" or r.get("cost_model") != "v2":
+                        continue
+                    if r.get("topology") != "server_only" or r.get("kv_bytes_scale", 1.0) != 1.0:
+                        continue
+                    rows.append(r)
+    if not rows:
+        raise SystemExit(f"no T4 rows under {roots}")
+    df = pd.DataFrame(rows)
+    # later files win for duplicate cells (a rerun supersedes)
+    key = ["device", "regime", "policy", "sessions", "gpu_model", "gpu_calib"]
+    return df.drop_duplicates(key, keep="last").sort_values(key).reset_index(drop=True)
+
+
+def peaks(df: pd.DataFrame) -> pd.DataFrame:
+    out = []
+    for (dev, reg, pol), g in df.groupby(["device", "regime", "policy"]):
+        g = g.sort_values("sessions")
+        pts = list(zip(g["achieved_req_s"], g["ttft_q_p95"]))
+        row = {"device": dev, "regime": reg, "policy": pol, "n_points": len(g),
+               "sessions_max": int(g["sessions"].max()),
+               "capacity_req_s_at_max": float(g["capacity_req_s"].iloc[-1]),
+               "hit_rate_at_max": float(g["hit_rate"].iloc[-1]),
+               "gpu_util_at_max": float(g["gpu_util"].iloc[-1])}
+        for slo in SLOS:
+            k = peak_sustainable(pts, slo)
+            tag = f"slo{slo:g}s"
+            row[f"peak_req_s_{tag}"] = k["peak_req_s"]
+            row[f"reached_{tag}"] = k["reached"]
+            row[f"upper_req_s_{tag}"] = k.get("upper_req_s")
+        # the knee's session count and hit rate (main SLO): last passing point
+        ok = g[g["ttft_q_p95"] <= SLO_MAIN]
+        row["sessions_at_knee"] = int(ok["sessions"].max()) if len(ok) else None
+        row["hit_rate_at_knee"] = float(ok["hit_rate"].iloc[-1]) if len(ok) else None
+        out.append(row)
+    return pd.DataFrame(out)
+
+
+def fig_t4a(pk: pd.DataFrame, df: pd.DataFrame, out: pathlib.Path) -> None:
+    regs = [r for r in REGIMES if r in set(pk["regime"])]
+    x = np.arange(len(regs))
+    fig, ax = plt.subplots(figsize=(10.5, 5.6))
+    fig.subplots_adjust(top=0.80, bottom=0.17, left=0.09, right=0.98)
+    tag = f"slo{SLO_MAIN:g}s"
+
+    def series(pol):
+        ys, reached = [], []
+        for r in regs:
+            q = pk[(pk["regime"] == r) & (pk["policy"] == pol)]
+            if q.empty:
+                ys.append(np.nan); reached.append(True); continue
+            v = q[f"peak_req_s_{tag}"].iloc[0]
+            if v is None or (isinstance(v, float) and np.isnan(v)):
+                # never sustainable even at the smallest load: show the upper bound hollow
+                ys.append(q[f"upper_req_s_{tag}"].iloc[0]); reached.append(False)
+            else:
+                ys.append(v); reached.append(bool(q[f"reached_{tag}"].iloc[0]))
+        return np.array(ys, dtype=float), reached
+
+    lo, _ = series("no-cache")
+    hi, _ = series("LRU-leaf-infinite")
+    if np.isfinite(lo).any() and np.isfinite(hi).any():
+        ax.fill_between(x, lo, hi, color=C["grid"], alpha=0.6, lw=0, zorder=0,
+                        label="between the floor (no prefix cache) and the ceiling (infinite memory)")
+        ax.plot(x, lo, color=C["muted"], lw=1.0, ls=":", zorder=1)
+        ax.plot(x, hi, color=C["ink"], lw=1.0, ls=":", zorder=1)
+    for pol, (label, col, kind) in POLICY.items():
+        if kind == "bound" or pol not in set(pk["policy"]):
+            continue
+        ys, reached = series(pol)
+        ax.plot(x, ys, color=col, lw=1.6, zorder=3, label=label)
+        for xi, yi, rc in zip(x, ys, reached):
+            if not np.isfinite(yi):
+                continue
+            ax.plot([xi], [yi], marker=MARKER.get(pol, "o"), ms=7, color=col, zorder=4,
+                    mfc=col if rc else C["surface"], mew=1.6)
+    ax.set_yscale("log")
+    ax.set_xticks(x)
+    ax.set_xticklabels([REGIME_LABEL[r] for r in regs], fontsize=8.5)
+    ax.set_ylabel(f"peak sustainable load (requests / s)\np95 TTFT incl. GPU queueing ≤ {SLO_MAIN:g} s", fontsize=8.5)
+    ax.set_xlabel("tool-call regime (how long the agent waits on its instruments between requests)", fontsize=8.5)
+    ax.grid(True, axis="y", color=C["grid"], lw=0.6)
+    ax.spines[["top", "right"]].set_visible(False)
+    ax.tick_params(labelsize=8)
+    ax.legend(fontsize=7.2, loc="upper center", bbox_to_anchor=(0.5, -0.17), ncol=2, frameon=False)
+    ax.text(0.99, 0.02, "hollow marker: the knee was not reached within the session ladder; the value is a lower bound",
+            transform=ax.transAxes, ha="right", va="bottom", fontsize=6.8, color=C["ink2"])
+    dev = df["device"].iloc[0]
+    _frame(fig, "Takeaway 4 — retention policies that misjudge the timescale lose their throughput",
+           f"One A100 (64 GB KV), one host, no network link: the same {int(df['n_requests'].max()):,}-request-per-"
+           f"{int(df['sessions'].max())}-session AgentX trace with only the tool-call gaps rescaled. The load axis is the "
+           f"number of concurrent sessions ({', '.join(str(s) for s in sorted(df['sessions'].unique()))}); the GPU is a FIFO "
+           f"queue over each request's prefill work (missed tokens at the measured A100 fit, plus the measured context "
+           f"term for cached tokens). Points are the largest achieved request rate at which p95 TTFT stays under "
+           f"{SLO_MAIN:g} s. Mechanism proxies, not reimplementations; decode and batching not modelled.", top=0.80)
+    fig.savefig(out / "T4a_peak_throughput_by_regime.png", dpi=160)
+    plt.close(fig)
+
+
+def fig_t4b(df: pd.DataFrame, out: pathlib.Path) -> None:
+    regs = [r for r in REGIMES if r in set(df["regime"])]
+    fig, axes = plt.subplots(1, len(regs), figsize=(3.3 * len(regs) + 1, 4.6), sharey=True)
+    axes = np.atleast_1d(axes)
+    fig.subplots_adjust(top=0.78, bottom=0.27, left=0.07, right=0.99, wspace=0.12)
+    for ax, reg in zip(axes, regs):
+        g = df[df["regime"] == reg]
+        for pol, (label, col, kind) in POLICY.items():
+            q = g[g["policy"] == pol].sort_values("sessions")
+            if q.empty:
+                continue
+            ls = ":" if kind == "bound" else "-"
+            ax.plot(q["achieved_req_s"], q["ttft_q_p95"], color=col, lw=1.4 if kind == "policy" else 1.0, ls=ls,
+                    marker=MARKER.get(pol, "."), ms=4, label=label)
+        ax.axhline(SLO_MAIN, color=C["ink"], lw=0.8, ls="--")
+        ax.text(ax.get_xlim()[0], SLO_MAIN * 1.15, f"SLO {SLO_MAIN:g} s", fontsize=7, color=C["ink2"])
+        ax.set_xscale("log"); ax.set_yscale("log")
+        ax.set_title(REGIME_LABEL[reg].replace("\n", ", "), fontsize=9)
+        ax.grid(True, color=C["grid"], lw=0.5)
+        ax.spines[["top", "right"]].set_visible(False)
+        ax.tick_params(labelsize=7.5)
+        ax.set_xlabel("achieved request rate (req/s)", fontsize=8)
+    axes[0].set_ylabel("p95 TTFT incl. GPU queue wait (s)", fontsize=8.5)
+    h, l = axes[0].get_legend_handles_labels()
+    fig.legend(h, l, fontsize=7, loc="lower center", ncol=3, frameon=False, bbox_to_anchor=(0.5, 0.0))
+    _frame(fig, "T4b — the load curves behind Takeaway 4",
+           "Each point is one session count; moving right along a curve adds concurrent sessions. The knee is where "
+           "the queue stops draining: p95 TTFT leaves the SLO within one doubling of the load. Same model and "
+           "hardware as T4a.", top=0.78)
+    fig.savefig(out / "T4b_ttft_vs_offered_load.png", dpi=160)
+    plt.close(fig)
+
+
+def mechanism_table(df: pd.DataFrame, sessions: int) -> pd.DataFrame:
+    rows = []
+    for _, r in df[df["sessions"] == sessions].iterrows():
+        st = r.get("policy_stats") or {}
+        if not isinstance(st, dict):
+            continue
+        base = {"regime": r["regime"], "policy": r["policy"], "sessions": sessions,
+                "hit_rate": r["hit_rate"], "blocked_frac": r["blocked"] / max(1, r["n_requests"]),
+                "capacity_req_s": r["capacity_req_s"]}
+        if "pins" in st:
+            tot = st.get("pinned_block_seconds") or 0.0
+            base.update({"pins": st["pins"], "pins_expired_frac": st["pins_expired"] / max(1, st["pins"]),
+                         "pinned_memory_time_wasted_frac": (st.get("pinned_block_seconds_wasted", 0.0) / tot) if tot else None,
+                         "ttl_s_final": st.get("ttl_s_final")})
+        if "predictions" in st:
+            base.update({"predictions": st["predictions"], "mean_abs_factor": st.get("mean_abs_factor"),
+                         "over_frac": st["over"] / max(1, st["predictions"])})
+        rows.append(base)
+    return pd.DataFrame(rows)
+
+
+def fig_t4c(mt: pd.DataFrame, out: pathlib.Path, sessions: int) -> None:
+    regs = [r for r in REGIMES if r in set(mt["regime"])]
+    x = np.arange(len(regs))
+    fig, (ax1, ax2) = plt.subplots(1, 2, figsize=(10.5, 4.4))
+    fig.subplots_adjust(top=0.76, bottom=0.30, left=0.08, right=0.98, wspace=0.3)
+    ttl = [p for p in ("pin-ttl-2s", "pin-ttl-300s", "pin-ttl-learned") if p in set(mt["policy"])]
+    w = 0.8 / max(1, len(ttl))
+    for i, pol in enumerate(ttl):
+        ys = [mt[(mt["regime"] == r) & (mt["policy"] == pol)]["pinned_memory_time_wasted_frac"].mean() for r in regs]
+        ax1.bar(x + (i - (len(ttl) - 1) / 2) * w, ys, width=w * 0.9, color=POLICY[pol][1], label=POLICY[pol][0])
+    ax1.set_ylim(0, 1.0)
+    ax1.set_ylabel("share of pinned memory-time\nthat expired before the session returned", fontsize=8.5)
+    ax1.set_xticks(x); ax1.set_xticklabels([REGIME_LABEL[r] for r in regs], fontsize=8)
+    ax1.legend(fontsize=6.8, frameon=False, loc="upper left")
+    pred = [p for p in ("pred-reuse-ewma", "pred-reuse-known") if p in set(mt["policy"])]
+    for pol in pred:
+        ys = [mt[(mt["regime"] == r) & (mt["policy"] == pol)]["mean_abs_factor"].mean() for r in regs]
+        ax2.plot(x, ys, marker="^", ms=7, color=POLICY[pol][1], lw=1.6, label=POLICY[pol][0])
+    ax2.set_yscale("log")
+    ax2.axhline(1.0, color=C["ink"], lw=0.8, ls=":")
+    ax2.set_ylabel("predicted ÷ actual time-to-return\n(geometric mean of the absolute factor)", fontsize=8.5)
+    ax2.set_xticks(x); ax2.set_xticklabels([REGIME_LABEL[r] for r in regs], fontsize=8)
+    ax2.legend(fontsize=6.8, frameon=False, loc="upper left")
+    for ax in (ax1, ax2):
+        ax.grid(True, axis="y", color=C["grid"], lw=0.6)
+        ax.spines[["top", "right"]].set_visible(False)
+        ax.tick_params(labelsize=8)
+    _frame(fig, "T4c — what the mechanisms misjudge when the timescale changes",
+           f"At {sessions} sessions. Left: a pin that outlives the TTL held memory for nothing; a pin shorter than the "
+           "tool call protected nothing. Right: how far the predicted return time is from the real one; 1 = exact. "
+           "The oracle arm is exact by construction and marks the line a declared-duration interface would reach.",
+           top=0.76)
+    fig.savefig(out / "T4c_mechanism_misjudgement.png", dpi=160)
+    plt.close(fig)
+
+
+def main() -> None:
+    ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    ap.add_argument("--rows", nargs="+", default=[str(REPO / "results" / "t4")])
+    ap.add_argument("--out", default=str(REPO / "experiments" / "E2-tier-sweep" / "figures" / "takeaways"))
+    ap.add_argument("--mechanism-sessions", type=int, default=120,
+                    help="session count at which T4c reads the proxies' own counters")
+    a = ap.parse_args()
+    out = pathlib.Path(a.out); out.mkdir(parents=True, exist_ok=True)
+    df = load_rows(a.rows)
+    cols = ["device", "regime", "policy", "sessions", "n_requests", "hit_rate", "blocked", "evictions", "sim_span_s",
+            "gpu_busy_s", "gpu_util", "offered_req_s", "achieved_req_s", "capacity_req_s", "span_stretch",
+            "ttft_p95", "ttft_q_p50", "ttft_q_p95", "ttft_q_mean", "queue_wait_p95_s", "late_frac", "wall_s", "git_sha"]
+    df[[c for c in cols if c in df.columns]].to_csv(out / "T4b_ttft_vs_offered_load.csv", index=False)
+    pk = peaks(df)
+    pk.to_csv(out / "T4a_peak_throughput_by_regime.csv", index=False)
+    fig_t4a(pk, df, out)
+    fig_t4b(df, out)
+    mt = mechanism_table(df, a.mechanism_sessions)
+    if not mt.empty:
+        mt.to_csv(out / "T4c_mechanism_misjudgement.csv", index=False)
+        if mt["policy"].isin(list(POLICY)[4:]).any():
+            fig_t4c(mt, out, a.mechanism_sessions)
+    tag = f"slo{SLO_MAIN:g}s"
+    print(f"{len(df)} rows, {len(pk)} (regime, policy) series -> {out}")
+    piv = pk.pivot(index="policy", columns="regime", values=f"peak_req_s_{tag}")
+    print(piv.reindex([p for p in POLICY if p in piv.index]).to_string(float_format=lambda v: f"{v:.3f}"))
+
+
+if __name__ == "__main__":
+    main()
