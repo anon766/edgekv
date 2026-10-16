@@ -1,0 +1,14 @@
+panel,item,low_s,high_s,kind,n_requests,wallclock_h,stall_demand_GBh,stall_held_GBh_lru
+one_step_duration,AutoGen inter-turn gap (CacheScout's evaluation),0.3,0.3,literature,,,,
+one_step_duration,"tool-call means in Continuum's traces (SWE-bench, BFCL)",0.9,1.9,literature,,,,
+one_step_duration,tool latencies in TokenCake's evaluation,0.1,30.0,literature,,,,
+one_step_duration,"TraceLab coding agents, measured per-round tool time (p50 → p99 → p99.9)",0.304,1299.0,measured,,,,
+one_step_duration,"lab fast: liquid handling, plate transfer (p10–p90)",30.0,120.0,literature-derived,,,,
+one_step_duration,"lab medium: characterisation, imaging, chromatography (p10–p90)",120.0,1200.0,literature-derived,,,,
+one_step_duration,"lab slow: synthesis step, reaction, overnight run (p10–p90)",1200.0,14400.0,literature-derived,,,,
+one_step_duration,"battery cycler, one cycle, EXECUTED campaign (E4 M1b, p10–p90)",2573.0572162628173,2932.1103538513185,measured,,,,
+same_trace_per_regime,coding,,,,17622.0,153.77350066033318,6788.358858325652,1477.2829400340158
+same_trace_per_regime,lab_fast,,,,17622.0,188.4059479559277,8002.402950734173,2069.13628342949
+same_trace_per_regime,lab_mid,,,,17622.0,470.47330739185156,18758.574722475394,5277.872765565619
+same_trace_per_regime,lab_slow,,,,17622.0,3874.9245471058744,150203.47746788355,40594.695269846685
+same_trace_per_regime,lab_mixed,,,,17622.0,647.5852580565901,25153.66467931949,7213.9051398963975
