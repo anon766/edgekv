@@ -1605,3 +1605,30 @@ Write-up: result.md §5b.13, takeaways README row 4, docs/12 row C.
 **checks:** no-cache capacity identical across regimes (same requests), infinite-memory evictions 0 and
 hit 0.96 everywhere, pin-TTL 2 s in lab_mid = LRU to three decimals (69 % of its pins expire unused) —
 the controls behave. check.sh PASS + 128 tests on a compute node (job 14114840).
+
+## 2026-10-16 (22:45) — claude — T4 stationary knee, full regime axis, real-GPU anchor; 12 embers slices preempted and resubmitted
+
+```
+rows:    341 (223 pressure-window + 118 stationary 48 h-window) in results/t4; embers envelope/mechanism jobs
+         14108272-82, 14108703-09 and stationary 14119024-40 delivered coding/lab_fast/lab_mid/lab_slow up to
+         786 sessions; the 1,572-session slices and the 393+786 mechanism slices were PREEMPTED at ~2 h
+         (Slurm did not requeue them despite --requeue; same as the 2026-10-15 CacheScout slices) and were
+         resubmitted 22:45 as 14125273-84 (resume skips finished cells).
+anchor:  t4_capacity.sbatch COMPLETED on L40S (14108748 apc / 14108751 noapc), A100-SXM4 (14108752 / 14108753),
+         A100-PCIe (14119041 / 14119042). results/raw/pace/runner/t4cap_*/scale_*/replay_summary.json.
+```
+
+**knee (stationary):** under p95 TTFT_q ≤ 10 s, coding: infinite 0.184, Belady 0.047, LRU 0.036, declared-duration
+0.034, pin-TTL 2 s / learned 0.034 / 0.033, pin-TTL 300 s none (0.032 at 30 s), EWMA none; lab_fast: infinite 0.135,
+Belady 0.023, everything else none; lab_mid/lab_slow: only infinite (0.120 / ≥ 0.020). Unloaded p95 TTFT in the lab
+regimes is 37–75 s for every finite-memory policy, so the knee separates regimes, not policies. Declared-duration
+retention: 1.4× LRU capacity but a lower knee than LRU in coding (fewer, whole-context misses → worse tail).
+
+**capacity, all regimes (LRU, 120 sessions):** coding 0.212, lab_fast 0.095, lab_mid 0.081, lab_slow 0.078 req/s —
+the drop is at the first step; pin-TTL 300 s is above LRU only at lab_fast (0.106), where the gaps fit its timer.
+
+**anchor vs model (battery prompts, p50 11.6k tokens):** measured no-cache floor 1.09 req/s A100-SXM (model 1.11,
++2 %), 0.93 A100-PCIe and 0.87 L40S (model 1.11 / 0.97, +16–19 %); measured all-hit ceiling 15.4 (SXM) / 14.7 (PCIe)
+vs model 22.3 (1.45× optimistic). L40S ceiling run 14108748 saturated at 8.6 req/s with 484 ms p95 at the lightest
+load — inconsistent with the A100 runs and the second L40S floor run on the same node; not used, unexplained.
+Pass 2 of the ceiling runs was redundant: pass 1 is already 99.9 % cached (growing-prefix transcripts).

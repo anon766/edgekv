@@ -1,46 +1,109 @@
 sessions,regime,policy,capacity_req_s
 120,coding,LRU-leaf,0.2120934590271432
+120,lab_fast,LRU-leaf,0.09528855730511257
 120,lab_mid,LRU-leaf,0.0810199020406036
+120,lab_slow,LRU-leaf,0.07788699834422251
 120,coding,Belady-leaf (offline),0.3744074944085247
+120,lab_fast,Belady-leaf (offline),0.14478282908617987
 120,lab_mid,Belady-leaf (offline),0.12453975068557945
+120,lab_slow,Belady-leaf (offline),0.11923916355487864
 120,coding,pin-ttl-2s,0.1933521467905782
+120,lab_fast,pin-ttl-2s,0.09490309490240197
 120,lab_mid,pin-ttl-2s,0.08106999235448034
+120,lab_slow,pin-ttl-2s,0.0778822858002861
 120,coding,pin-ttl-300s,0.13250573935123758
+120,lab_fast,pin-ttl-300s,0.10577199887972838
 120,lab_mid,pin-ttl-300s,0.08266073317214616
+120,lab_slow,pin-ttl-300s,0.0780297976656772
 120,coding,pin-ttl-learned,0.19258116257939456
+120,lab_fast,pin-ttl-learned,0.10478716935426736
 120,lab_mid,pin-ttl-learned,0.07890937431609836
+120,lab_slow,pin-ttl-learned,0.07214899211190462
 120,coding,pred-reuse-ewma,0.08980048878802516
+120,lab_fast,pred-reuse-ewma,0.07197849819767668
 120,lab_mid,pred-reuse-ewma,0.06570914531748501
+120,lab_slow,pred-reuse-ewma,0.06515181362917116
 120,coding,pred-reuse-known,0.2935026188310935
+120,lab_fast,pred-reuse-known,0.1316711278031471
 120,lab_mid,pred-reuse-known,0.1158363907310318
+120,lab_slow,pred-reuse-known,0.1122551384288822
 120,coding,no-cache,0.04629520159506155
+120,lab_fast,no-cache,0.04629520159506145
 120,lab_mid,no-cache,0.04629520159506092
+120,lab_slow,no-cache,0.04629520159506082
 120,coding,LRU-leaf-infinite,1.7814661089099164
+120,lab_fast,LRU-leaf-infinite,1.7814661089099157
 120,lab_mid,LRU-leaf-infinite,1.7814661089099042
+120,lab_slow,LRU-leaf-infinite,1.7814661089098967
 393,coding,LRU-leaf,0.08312590528294048
 393,lab_fast,LRU-leaf,0.06439426606079146
 393,lab_mid,LRU-leaf,0.059555549523643336
+393,lab_slow,LRU-leaf,0.059568352551713964
 393,coding,Belady-leaf (offline),0.1313558765201652
 393,lab_fast,Belady-leaf (offline),0.08421060465061225
 393,lab_mid,Belady-leaf (offline),0.07760256324121938
+393,lab_slow,Belady-leaf (offline),0.0775409808677377
 393,coding,pin-ttl-2s,0.0903909548911964
-393,lab_fast,pin-ttl-2s,
+393,lab_fast,pin-ttl-2s,0.06442142334924268
 393,lab_mid,pin-ttl-2s,0.059611366296277446
+393,lab_slow,pin-ttl-2s,
 393,coding,pin-ttl-300s,0.07318200135711563
-393,lab_fast,pin-ttl-300s,
+393,lab_fast,pin-ttl-300s,0.06388141076369853
 393,lab_mid,pin-ttl-300s,0.05805250326272985
+393,lab_slow,pin-ttl-300s,
 393,coding,pin-ttl-learned,0.0920920231916542
-393,lab_fast,pin-ttl-learned,
+393,lab_fast,pin-ttl-learned,0.06569647154046787
 393,lab_mid,pin-ttl-learned,0.05613979129240261
+393,lab_slow,pin-ttl-learned,
 393,coding,pred-reuse-ewma,0.058800832138000886
-393,lab_fast,pred-reuse-ewma,
+393,lab_fast,pred-reuse-ewma,0.05405913866781952
 393,lab_mid,pred-reuse-ewma,0.053359461962230445
+393,lab_slow,pred-reuse-ewma,
 393,coding,pred-reuse-known,0.11755163005509638
-393,lab_fast,pred-reuse-known,
+393,lab_fast,pred-reuse-known,0.07923558278627461
 393,lab_mid,pred-reuse-known,0.07440963159225863
+393,lab_slow,pred-reuse-known,
 393,coding,no-cache,0.04210711021740811
 393,lab_fast,no-cache,0.04210711021740764
 393,lab_mid,no-cache,0.04210711021740756
+393,lab_slow,no-cache,0.04210711021740699
 393,coding,LRU-leaf-infinite,1.6823346916209951
 393,lab_fast,LRU-leaf-infinite,1.6823346916210271
 393,lab_mid,LRU-leaf-infinite,1.6823346916210198
+393,lab_slow,LRU-leaf-infinite,1.6823346916210273
+786,coding,LRU-leaf,0.06931663828634398
+786,lab_fast,LRU-leaf,0.05471926489879123
+786,lab_mid,LRU-leaf,0.053528301718794455
+786,lab_slow,LRU-leaf,0.05432709623033143
+786,coding,Belady-leaf (offline),0.09799201721387425
+786,lab_fast,Belady-leaf (offline),0.06901071281136434
+786,lab_mid,Belady-leaf (offline),0.06579686832362734
+786,lab_slow,Belady-leaf (offline),0.0668226863866573
+786,coding,pin-ttl-2s,0.07372808845864859
+786,lab_fast,pin-ttl-2s,0.05494790823816087
+786,lab_mid,pin-ttl-2s,0.05356985583671881
+786,lab_slow,pin-ttl-2s,0.05434764041745197
+786,coding,pin-ttl-300s,0.06427182059246507
+786,lab_fast,pin-ttl-300s,0.054981233812858216
+786,lab_mid,pin-ttl-300s,0.05138415525797168
+786,lab_slow,pin-ttl-300s,0.053402431081771305
+786,coding,pin-ttl-learned,0.07506379772366448
+786,lab_fast,pin-ttl-learned,0.05566857497081998
+786,lab_mid,pin-ttl-learned,0.04993567652385323
+786,lab_slow,pin-ttl-learned,0.04973977757323251
+786,coding,pred-reuse-ewma,0.05325664948799293
+786,lab_fast,pred-reuse-ewma,0.049905149123849725
+786,lab_mid,pred-reuse-ewma,0.05020005061659365
+786,lab_slow,pred-reuse-ewma,
+786,coding,pred-reuse-known,0.09012918320416866
+786,lab_fast,pred-reuse-known,0.06591295094995295
+786,lab_mid,pred-reuse-known,0.0637642909647946
+786,lab_slow,pred-reuse-known,
+786,coding,no-cache,0.042107110217409364
+786,lab_fast,no-cache,0.04210711021741004
+786,lab_mid,no-cache,0.04210711021741092
+786,lab_slow,no-cache,0.04210711021741148
+786,coding,LRU-leaf-infinite,1.6823346916209128
+786,lab_fast,LRU-leaf-infinite,1.6823346916208364
+786,lab_mid,LRU-leaf-infinite,1.682334691620853
+786,lab_slow,LRU-leaf-infinite,1.6823346916208495

@@ -753,12 +753,64 @@ everything between them is the retention policy's doing. Reading it:
    TTFT without any queueing is 76 s, so it has zero sustainable load under any SLO below that; the knee
    figure shows it on the axis floor.
 
+**Capacity across all four regimes (22:30 update, embers rows; req/s at 120 / 393 / 786 resident sessions):**
+
+| policy | coding | lab_fast | lab_mid | lab_slow |
+|---|---|---|---|---|
+| LRU-leaf | 0.212 / 0.083 / 0.069 | 0.095 / 0.064 / 0.055 | 0.081 / 0.060 / 0.054 | 0.078 / 0.060 / 0.054 |
+| pin-TTL 300 s | 0.133 / 0.073 / 0.064 | **0.106** / 0.064 / 0.055 | 0.083 / 0.058 / 0.051 | 0.078 / – / 0.053 |
+| pin-TTL learned | 0.193 / 0.092 / 0.075 | 0.105 / 0.066 / 0.056 | 0.079 / 0.056 / 0.050 | 0.072 / – / 0.050 |
+| pred-reuse EWMA | 0.090 / 0.059 / 0.053 | 0.072 / 0.054 / 0.050 | 0.066 / 0.053 / 0.050 | 0.065 / – / – |
+| declared duration | 0.294 / 0.118 / 0.090 | 0.132 / 0.079 / 0.066 | 0.116 / 0.074 / 0.064 | 0.112 / – / – |
+| Belady | 0.374 / 0.131 / 0.098 | 0.145 / 0.084 / 0.069 | 0.125 / 0.078 / 0.066 | 0.119 / 0.078 / 0.067 |
+
+Two things the full regime axis adds. **The drop happens at the first step**: coding → lab_fast (gaps of
+30 s–2 min) takes LRU from 0.21 to 0.095 req/s at 120 sessions; lab_mid and lab_slow sit within 20 % of
+lab_fast. Once a gap outlasts the few seconds the cache can afford to hold an 80k-token context against the
+other sessions' demand, it does not matter whether the step takes two minutes or four hours. And **a timer
+works exactly where it matches the timescale**: the 300 s pin is the only proxy above LRU anywhere, at
+lab_fast (0.106 vs 0.095), where most gaps fit inside its five minutes; one regime to either side it is at or
+below LRU. That is insight C stated positively: the timer is not wrong, it is a timescale, and a lab has several.
+
+**Peak sustainable load (the queue knee), stationary 48 h session-start window** (`sweep_t4st-*`, rows at
+120–1,572 sessions = 2.5–33 session starts per hour; SLO = p95 TTFT incl. queue ≤ 10 s; CSV also carries 2 s
+and 30 s):
+
+| regime | infinite memory | Belady | LRU-leaf | declared duration | pin-TTL 2 s / learned / 300 s | EWMA |
+|---|---|---|---|---|---|---|
+| coding | 0.184 | 0.047 | 0.036 | 0.034 | 0.034 / 0.033 / none (0.032 at 30 s) | none |
+| lab_fast | 0.135 | 0.023 | none | – | – | – |
+| lab_mid | 0.120 | none | none | none | none | none |
+| lab_slow | ≥ 0.020 (not reached) | none | none | – | – | – |
+
+"None" means the policy misses the SLO at the lightest load tested. The unloaded p95 TTFT in the lab regimes
+is already 37–75 s for every finite-memory policy (a miss recomputes an 80k-token context: ~12 s at the median
+prompt, 76 s at p95), so under any datacenter-style TTFT bound the lab regimes sustain *no* load with any
+retention rule and 0.12–0.14 req/s with infinite memory. The knee therefore separates regimes, not policies;
+the policy ranking is the capacity table. One real inversion inside the coding column: retention by declared
+duration has 1.4× LRU's capacity but a slightly lower knee (0.034 vs 0.036 req/s): it evicts the sessions that
+are away longest, so its misses are fewer but whole-context, and its tail latency at a given load is worse
+while its GPU time is lower. A throughput policy and a tail-latency policy are not the same policy.
+
+**Real-GPU anchor** (`t4_capacity.sbatch`, M1b battery prompts, p50 11.6k tokens, vLLM 0.29, arrivals
+compressed until the server saturates): measured all-hit ceiling 15.4 req/s on an A100-SXM4 (job 14108752),
+14.7 on an A100-PCIe (14119041); measured no-cache floor 1.09 req/s (SXM, 14108753), 0.93 (PCIe, 14119042),
+0.87 on the L40S (14108751). The post-pass model for the same prompt mix gives ceiling 22.3 / floor 1.11 req/s
+(A100) and 19.2 / 0.97 (L40S): the **floor agrees to 2 % (SXM) and 16–19 % (PCIe, L40S)**, i.e. the prefill
+fit is the right GPU-time model for a miss; the **ceiling is 1.45× optimistic**, the context term from the
+unloaded probe does not include the per-request scheduling cost that dominates at 15 req/s. Both bounds in
+the T4 figures are therefore to be read with that bias; the policy comparison sits in between, where misses
+dominate and the model is close. Unexplained: the first L40S ceiling run (14108748, node 002-2) saturated at
+8.6 req/s with 484 ms p95 TTFT at the lightest load, against 15.4 on the A100 and the second L40S's 72 ms;
+not used. The "warm pass" was unnecessary: the battery trace already hits 99.9 % in its first pass because
+each channel's transcript is a growing prefix.
+
 **Status and limits.** Mechanism proxies, not reimplementations (control gate not claimed); AgentX has no
 tool metadata, so the CacheWise proxy's predictor is a per-session EWMA; prefill-only GPU, no decode or
-batching, cache state evaluated at trace time; A100 and seed 0 only; the knee metric awaits the 48 h-window
-rows. lab_fast and lab_slow capacity rows are landing from embers and enter T4a_capacity on the next
-regeneration. The real-GPU anchor (all-hit ceiling and no-cache floor measured on an A100 with vLLM,
-`t4_capacity.sbatch`, jobs 14119041/42) was pending at the time of writing.
+batching (the anchor puts the resulting optimism at 2–19 % on misses and ~45 % on all-hit requests); cache
+state evaluated at trace time; A100 fit and seed 0 only; the 10 s SLO is an assumption (the trace's own p95
+recorded LLM latency is 34 s, which changes none of the lab-regime "none" entries). Twelve embers slices
+(1,572 sessions; mechanisms at 393–786) were preempted at ~2 h and resubmitted with resume at 22:45.
 
 ## 6. What this means
 
