@@ -19,9 +19,19 @@ the numbers in its `.png`.
 | | `T2b` | the link as a resource: worst queue backlog (hours) and offered load ÷ window capacity vs sessions; stall-offload saturates from 1 session, plain offload from 10 sessions with 128 GB NVMe or 120 with 1 TB |
 | 3. short retention timers expire before experiments finish; step counts do not distinguish a quick instrument action from hours of synthesis | `T3a` | share of recomputed tokens by gap bucket per regime vs the prior systems' timers (2 s, 60 s, 300 s); 65–93 % past a 5-min timer in lab regimes |
 | | `T3b` | "one step" spans 0.1 s … 4 h across sources (papers, TraceLab measured, lab regimes, executed battery cycle); the same trace in each regime keeps 17,622 requests while span and stalled-KV byte-hours grow 25× and 22× |
+| 4. retention policies that misjudge the timescale lose their throughput (insight C; 2026-10-16, `results/t4`, `throughput_figs.py`) | `T4a_capacity` | **throughput capacity** = requests ÷ GPU-busy seconds, i.e. the rate at which a policy's prefill work keeps one A100 100 % busy, at 120 and 393 resident sessions, per regime: no-cache floor, LRU-leaf, Belady, infinite-memory ceiling, and the mechanism proxies pin-TTL (2 s / 300 s / learned p90) and predicted-reuse (per-session EWMA; declared duration). GPU time per request = recompute of the missed tokens (A100 fit) + the measured context term for cached tokens. LRU-leaf falls 0.21 → 0.08 req/s coding → lab_mid at 120 sessions (2.6×); the five-minute pin costs 37 % of LRU's capacity already in coding and ≈ LRU in lab_mid; the learned TTL (15 s coding, 1,047 s lab_mid) blocks 15 % / 41 % of inserts on pinned memory |
+| | `T4c` | what the proxies misjudge at 120 sessions: share of pinned memory-time that expired before the session returned (pin-TTL 2 s: 72 % coding, 100 % lab_mid); predicted ÷ actual time-to-return for the EWMA predictor (geometric-mean factor 5.8 coding, 3.5 lab_mid); the declared-duration arm is exact and reaches 0.29 / 0.12 req/s |
+| | `T4a_peak`, `T4b` | **peak sustainable load** (largest achieved request rate with p95 TTFT incl. GPU queue wait ≤ 10 s; 2 s / 30 s in the CSV) and the load curves behind it. Read only from rows with a ≥ 48 h session-start window (`sweep_t4st-*`, embers, overnight 2026-10-16/17): with E2's 2 h window every session starts inside two hours, the GPU runs at 100 % for the first day and idles for days, and the knee measures that burst rather than the policy. Until those rows land the two figures are placeholders |
 
 Context axes of the T1 figures run to 1M tokens; beyond 131k the prefill fit is extrapolated past its measured range and the region is shaded. Workload markers (AgentX median, battery agent) are deliberately left off.
 
 Caveats carried from E2: lab regimes are literature-derived log-normals; links other than the
-campus profile and host DRAM are assumed or survey classes; the Engine has no GPU queueing;
-seed 0 only (E2's 3-seed spread is 0.7 pt median).
+campus profile and host DRAM are assumed or survey classes; the Engine has no GPU queueing
+(T4 adds one as a post-pass over per-request records: one FIFO GPU, prefill only, decode and
+batching not modelled, arrivals closed-loop per session); seed 0 only (E2's 3-seed spread is
+0.7 pt median). T4's baselines are mechanism proxies of Continuum and CacheWise, not
+reimplementations: AgentX carries no tool names, so the predicted-reuse proxy predicts from
+a session's own gap history, which is weaker than CacheWise's metadata clusters.
+
+T4 is regenerated with `EDGEKV_ROOT=$PWD PYTHONPATH=$PWD/src .venv/bin/python -m
+edgekv.analysis.throughput_figs --rows results/t4` (run it on a compute node).

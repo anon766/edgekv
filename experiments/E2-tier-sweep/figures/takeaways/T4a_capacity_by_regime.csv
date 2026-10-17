@@ -1,0 +1,46 @@
+sessions,regime,policy,capacity_req_s
+120,coding,LRU-leaf,0.2120934590271432
+120,lab_mid,LRU-leaf,0.0810199020406036
+120,coding,Belady-leaf (offline),0.3744074944085247
+120,lab_mid,Belady-leaf (offline),0.12453975068557945
+120,coding,pin-ttl-2s,0.1933521467905782
+120,lab_mid,pin-ttl-2s,0.08106999235448034
+120,coding,pin-ttl-300s,0.13250573935123758
+120,lab_mid,pin-ttl-300s,0.08266073317214616
+120,coding,pin-ttl-learned,0.19258116257939456
+120,lab_mid,pin-ttl-learned,0.07890937431609836
+120,coding,pred-reuse-ewma,0.08980048878802516
+120,lab_mid,pred-reuse-ewma,0.06570914531748501
+120,coding,pred-reuse-known,0.2935026188310935
+120,lab_mid,pred-reuse-known,0.1158363907310318
+120,coding,no-cache,0.04629520159506155
+120,lab_mid,no-cache,0.04629520159506092
+120,coding,LRU-leaf-infinite,1.7814661089099164
+120,lab_mid,LRU-leaf-infinite,1.7814661089099042
+393,coding,LRU-leaf,0.08312590528294048
+393,lab_fast,LRU-leaf,0.06439426606079146
+393,lab_mid,LRU-leaf,0.059555549523643336
+393,coding,Belady-leaf (offline),0.1313558765201652
+393,lab_fast,Belady-leaf (offline),0.08421060465061225
+393,lab_mid,Belady-leaf (offline),0.07760256324121938
+393,coding,pin-ttl-2s,0.0903909548911964
+393,lab_fast,pin-ttl-2s,
+393,lab_mid,pin-ttl-2s,0.059611366296277446
+393,coding,pin-ttl-300s,0.07318200135711563
+393,lab_fast,pin-ttl-300s,
+393,lab_mid,pin-ttl-300s,0.05805250326272985
+393,coding,pin-ttl-learned,0.0920920231916542
+393,lab_fast,pin-ttl-learned,
+393,lab_mid,pin-ttl-learned,0.05613979129240261
+393,coding,pred-reuse-ewma,0.058800832138000886
+393,lab_fast,pred-reuse-ewma,
+393,lab_mid,pred-reuse-ewma,0.053359461962230445
+393,coding,pred-reuse-known,0.11755163005509638
+393,lab_fast,pred-reuse-known,
+393,lab_mid,pred-reuse-known,0.07440963159225863
+393,coding,no-cache,0.04210711021740811
+393,lab_fast,no-cache,0.04210711021740764
+393,lab_mid,no-cache,0.04210711021740756
+393,coding,LRU-leaf-infinite,1.6823346916209951
+393,lab_fast,LRU-leaf-infinite,1.6823346916210271
+393,lab_mid,LRU-leaf-infinite,1.6823346916210198

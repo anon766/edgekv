@@ -34,6 +34,14 @@ from edgekv.paths import REPO  # noqa: E402
 from edgekv.sim.gpu_queue import peak_sustainable  # noqa: E402
 
 REGIMES = ["coding", "lab_fast", "lab_mid", "lab_slow"]
+# Two arrival designs share the row schema. E2's 7,200 s session-start window puts every
+# session's start inside two hours: the right design for cache pressure by resident-session
+# count (capacity figure), but a start burst that saturates the GPU for a day whatever the
+# policy, so the queue knee is meaningless there (measured 2026-10-16). The knee figures read
+# only rows whose start window is at least STATIONARY_WINDOW_S (48 h), where the session-start
+# rate is the load.
+PRESSURE_WINDOW_S = 7200.0
+STATIONARY_WINDOW_S = 172800.0
 SLOS = (2.0, 10.0, 30.0)
 SLO_MAIN = 10.0
 
@@ -74,7 +82,7 @@ def load_rows(roots) -> pd.DataFrame:
         raise SystemExit(f"no T4 rows under {roots}")
     df = pd.DataFrame(rows)
     # later files win for duplicate cells (a rerun supersedes)
-    key = ["device", "regime", "policy", "sessions", "gpu_model", "gpu_calib"]
+    key = ["device", "regime", "policy", "sessions", "arrival_window_s", "gpu_model", "gpu_calib"]
     return df.drop_duplicates(key, keep="last").sort_values(key).reset_index(drop=True)
 
 
@@ -184,6 +192,58 @@ def fig_t4a(pk: pd.DataFrame, df: pd.DataFrame, out: pathlib.Path) -> None:
     plt.close(fig)
 
 
+def fig_t4a_capacity(df: pd.DataFrame, out: pathlib.Path, at_sessions: tuple[int, ...]) -> None:
+    """Capacity framing: requests per GPU-busy second (the rate at which this policy's service
+    demand keeps the GPU 100 % busy) at fixed resident-session counts. No arrival assumption."""
+    fig, axes = plt.subplots(1, len(at_sessions), figsize=(5.2 * len(at_sessions) + 0.5, 5.6), sharey=True)
+    axes = np.atleast_1d(axes)
+    fig.subplots_adjust(top=0.80, bottom=0.25, left=0.08, right=0.99, wspace=0.08)
+    rows_out = []
+    for ax, n in zip(axes, at_sessions):
+        g = df[df["sessions"] == n]
+        # only regimes that have the baseline at this session count (the sweep lands regime by regime)
+        regs = [r for r in REGIMES if not g[(g["regime"] == r) & (g["policy"] == "LRU-leaf")].empty]
+        x = np.arange(len(regs))
+        def val(pol):
+            return np.array([g[(g["regime"] == r) & (g["policy"] == pol)]["capacity_req_s"].mean() for r in regs])
+        lo, hi = val("no-cache"), val("LRU-leaf-infinite")
+        if np.isfinite(lo).any() and np.isfinite(hi).any():
+            ax.fill_between(x, lo, hi, color=C["grid"], alpha=0.6, lw=0, zorder=0,
+                            label="between the floor (no prefix cache) and the ceiling (infinite memory)")
+            ax.plot(x, lo, color=C["muted"], lw=1.0, ls=":"); ax.plot(x, hi, color=C["ink"], lw=1.0, ls=":")
+        for pol, (label, col, kind) in POLICY.items():
+            if kind == "bound" or pol not in set(g["policy"]):
+                continue
+            ys = val(pol)
+            if not np.isfinite(ys).any():
+                continue
+            ax.plot(x, ys, color=col, lw=1.6, ls=LINESTYLE.get(pol, "-"), marker=MARKER.get(pol, "o"), ms=7, label=label, zorder=3)
+            for r, y in zip(regs, ys):
+                rows_out.append({"sessions": n, "regime": r, "policy": pol, "capacity_req_s": y})
+        for pol in ("no-cache", "LRU-leaf-infinite"):
+            for r, y in zip(regs, val(pol)):
+                rows_out.append({"sessions": n, "regime": r, "policy": pol, "capacity_req_s": y})
+        ax.set_yscale("log")
+        ax.set_xticks(x); ax.set_xticklabels([REGIME_LABEL[r] for r in regs], fontsize=8.5)
+        ax.set_title(f"{n} resident sessions", fontsize=9.5)
+        ax.grid(True, axis="y", color=C["grid"], lw=0.6)
+        ax.spines[["top", "right"]].set_visible(False)
+        ax.tick_params(labelsize=8)
+    axes[0].set_ylabel("throughput capacity (requests / s)\n= requests ÷ GPU-busy seconds; the rate at which\nthis policy's prefill work keeps one A100 100 % busy", fontsize=8.5)
+    h, l = axes[0].get_legend_handles_labels()
+    fig.legend(h, l, fontsize=7.2, loc="lower center", ncol=2, frameon=False, bbox_to_anchor=(0.5, 0.0))
+    _frame(fig, "Takeaway 4 — retention policies that misjudge the timescale lose their throughput",
+           "One A100 (64 GB KV), one host, no network link: the same AgentX requests with only the tool-call gaps rescaled. "
+           "GPU time per request = prefill of the tokens the cache missed (measured A100 fit) plus the measured context term "
+           "for the cached ones. Capacity needs no arrival assumption: it is how many requests per second the GPU gets "
+           "through when it is never idle, given what each policy kept resident at this session count. Mechanism proxies, "
+           "not reimplementations; decode and batching not modelled.", top=0.80)
+    _stamp(fig)
+    fig.savefig(out / "T4a_capacity_by_regime.png", dpi=160)
+    plt.close(fig)
+    pd.DataFrame(rows_out).to_csv(out / "T4a_capacity_by_regime.csv", index=False)
+
+
 def fig_t4b(df: pd.DataFrame, out: pathlib.Path) -> None:
     regs = [r for r in REGIMES if r in set(df["regime"])]
     fig, axes = plt.subplots(1, len(regs), figsize=(3.3 * len(regs) + 1, 4.6), sharey=True)
@@ -284,27 +344,41 @@ def main() -> None:
     ap.add_argument("--mechanism-sessions", type=int, default=120,
                     help="session count at which T4c reads the proxies' own counters")
     ap.add_argument("--watermark", default=None, help="stamp this text across every figure (draft/synthetic rows)")
+    ap.add_argument("--capacity-sessions", default="120,393", help="resident-session counts shown in T4a_capacity")
     a = ap.parse_args()
     global WATERMARK
     WATERMARK = a.watermark
     out = pathlib.Path(a.out); out.mkdir(parents=True, exist_ok=True)
-    df = load_rows(a.rows)
+    df_all = load_rows(a.rows)
+    df = df_all[df_all["arrival_window_s"] == PRESSURE_WINDOW_S].reset_index(drop=True)
+    st = df_all[df_all["arrival_window_s"] >= STATIONARY_WINDOW_S].reset_index(drop=True)
     cols = ["device", "regime", "policy", "sessions", "n_requests", "hit_rate", "blocked", "evictions", "sim_span_s",
             "gpu_busy_s", "gpu_util", "offered_req_s", "achieved_req_s", "capacity_req_s", "span_stretch",
             "ttft_p95", "ttft_q_p50", "ttft_q_p95", "ttft_q_mean", "queue_wait_p95_s", "late_frac", "wall_s", "git_sha"]
-    df[[c for c in cols if c in df.columns]].to_csv(out / "T4b_ttft_vs_offered_load.csv", index=False)
-    pk = peaks(df)
-    pk.to_csv(out / "T4a_peak_throughput_by_regime.csv", index=False)
-    fig_t4a(pk, df, out)
-    fig_t4b(df, out)
+    cols = [c for c in cols if c in df_all.columns] + ["arrival_window_s"]
+    df_all[cols].to_csv(out / "T4_rows.csv", index=False)
+    fig_t4a_capacity(df, out, tuple(int(x) for x in a.capacity_sessions.split(",")))
+    pk = pd.DataFrame()
+    if not st.empty:
+        st[cols].to_csv(out / "T4b_ttft_vs_offered_load.csv", index=False)
+        pk = peaks(st)
+        pk.to_csv(out / "T4a_peak_throughput_by_regime.csv", index=False)
+        fig_t4a(pk, st, out)
+        fig_t4b(st, out)
+    else:
+        print("no stationary-window rows yet: knee figures (T4a_peak, T4b) skipped")
     mt = mechanism_table(df, a.mechanism_sessions)
     if not mt.empty:
         mt.to_csv(out / "T4c_mechanism_misjudgement.csv", index=False)
         if mt["policy"].isin(list(POLICY)[4:]).any():
             fig_t4c(mt, out, a.mechanism_sessions)
     tag = f"slo{SLO_MAIN:g}s"
-    print(f"{len(df)} rows, {len(pk)} (regime, policy) series -> {out}")
-    piv = pk.pivot(index="policy", columns="regime", values=f"peak_req_s_{tag}")
+    print(f"{len(df)} pressure-window rows, {len(st)} stationary rows -> {out}")
+    if not pk.empty:
+        piv = pk.pivot(index="policy", columns="regime", values=f"peak_req_s_{tag}")
+        print(piv.reindex([p for p in POLICY if p in piv.index]).to_string(float_format=lambda v: f"{v:.3f}"))
+    cap = df[df["sessions"].isin([int(x) for x in a.capacity_sessions.split(",")])]
+    piv = cap.pivot_table(index="policy", columns=["sessions", "regime"], values="capacity_req_s")
     print(piv.reindex([p for p in POLICY if p in piv.index]).to_string(float_format=lambda v: f"{v:.3f}"))
 
 

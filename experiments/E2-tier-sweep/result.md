@@ -680,6 +680,86 @@ survival-type score learned from gaps alone adds nothing to recency in the edge 
 *Labels:* SR, seed 0, 40 sessions complete, 120 sessions partial (to be refreshed when
 14062472–74 land); approximation of an unreleased system.
 
+### 5b.13 Throughput: retention policies that misjudge the timescale lose it (`T4a_capacity_by_regime.png`, `T4c_mechanism_misjudgement.png`, `results/t4/sweep_t4inf-*_seed0.jsonl`)
+
+**Question.** Insight C (the T3 figures) says short retention timers and step counts misjudge how long an
+experiment step takes. Does that cost *throughput*, the metric CacheScout, Continuum and CacheWise report
+their gains in, and does it cost it only once the timescale changes? (2026-10-16; branch `t4-throughput`;
+T4 jobs listed in `docs/04-experiment-log.md`.)
+
+**Model.** The Engine prices each request on an idle GPU, so E2 has no throughput number. `sim/gpu_queue.py`
+layers a GPU on the Engine's per-request records after the run: GPU time per request = prefill of the tokens
+the cache missed (A100 fit, `calibration/pace_gpu_a100.yaml`) + the measured TTFT context term for the cached
+tokens (23.6 ms + 1.84 µs per cached token, job 14044507). Decode and batching are not modelled; the cache
+state is the Engine's, evaluated at trace time. Two quantities come out of it:
+
+* **throughput capacity** = requests ÷ GPU-busy seconds: the request rate at which this policy's prefill work
+  keeps one A100 100 % busy. It needs no arrival assumption and is the headline (T4a_capacity).
+* **peak sustainable load** = the largest achieved request rate at which p95 TTFT including queue wait stays
+  under an SLO, from a queue simulation with per-session closed-loop arrivals. It needs a stationary load.
+  E2's 7,200 s session-start window is not one: at 120 coding sessions the GPU is 100 % busy for the first
+  12–24 h (hour 1: 829 requests, 4,023 GPU-s, p50 queue wait 301 s) and idle for the following days, so
+  whole-span utilisation reads 14 % while the knee measures the start burst. The knee is re-run with a 48 h
+  window (`sweep_t4st-*`, embers, overnight) and reported in T4a_peak/T4b when it lands; the SLO (10 s; 2 s
+  and 30 s as sensitivity) is an assumption, not a sourced number.
+
+**Setup.** `server_only`, A100 (64 GB KV), cost model v2, seed 0, `--gpu-model fifo --gpu-calib pace_gpu_a100`;
+regimes coding and lab_mid (lab_fast and lab_slow landing from embers); 30–393 resident sessions (tiled above
+393); policies: no-cache (zero-byte fast tier; floor), LRU-leaf, Belady (offline), infinite memory (ceiling),
+and the T4 mechanism proxies (`sim/policies/cachettl.py`, `predicted_reuse.py`): pin-TTL 2 s (the
+vllm-continuum fork's threshold), pin-TTL 300 s (assumption A2's five minutes), pin-TTL learned (p90 of the
+gaps seen so far), predicted-reuse EWMA (per-session EWMA of its own gaps, α = 0.5; AgentX has no tool names
+to cluster on, so this is weaker than CacheWise's metadata model) and predicted-reuse *known* (the true
+duration of the current step, what a lab orchestrator can declare: the headroom arm).
+
+**Result (capacity, req/s, at 120 resident sessions; 393 in parentheses):**
+
+| policy | coding | lab_mid | coding → lab_mid |
+|---|---|---|---|
+| no prefix cache (floor) | 0.046 (0.042) | 0.046 (0.042) | 1.0× |
+| LRU-leaf | 0.212 (0.083) | 0.081 (0.060) | 2.6× (1.4×) |
+| pin-TTL 2 s | 0.193 (0.090) | 0.081 (0.060) | 2.4× |
+| pin-TTL 300 s | 0.133 (0.073) | 0.083 (0.058) | 1.6× |
+| pin-TTL learned | 0.193 (0.092) | 0.079 (0.056) | 2.4× |
+| predicted reuse, EWMA | 0.090 (0.059) | 0.066 (0.053) | 1.4× |
+| predicted reuse, declared duration | 0.294 (0.118) | 0.116 (0.074) | 2.5× |
+| Belady (offline) | 0.374 (0.131) | 0.125 (0.078) | 3.0× |
+| infinite memory (ceiling) | 1.78 (1.68) | 1.78 (1.68) | 1.0× |
+
+Same requests, same GPU, same 64 GB; only the tool-call gaps differ. The floor and the ceiling do not move, so
+everything between them is the retention policy's doing. Reading it:
+
+1. **Timescale alone costs LRU 2.6× of its throughput** at 120 resident sessions (0.21 → 0.08 req/s), and
+   every retention rule tested rides it down: at lab_mid the spread between LRU and the best proxy is
+   0.079–0.083 req/s, within 5 % of each other and 1.8× above the no-cache floor, against a 2.6× spread in
+   coding. The cache still matters at lab timescales (LRU is 1.8× the floor), but *which* retention rule
+   runs no longer does — unless it knows the durations (next point).
+2. **Pinning for a fixed time is the wrong shape in both regimes.** The 300 s pin costs 37 % of LRU's
+   capacity in coding (hit 0.64 vs 0.78; 34 % of inserts blocked on pinned memory) and buys nothing in
+   lab_mid (0.083 vs 0.081; 30 % of inserts blocked; 42 % of pins expire before the session returns). The
+   2 s pin is LRU with 12 % blocked inserts in coding and exactly LRU in lab_mid, where 69 % of its pins
+   expire unused (T4c: 100 % of its pinned memory-time is wasted there). The learned TTL (15 s in coding,
+   1,047 s in lab_mid) is no better: it protects the right sessions for the right time and in doing so
+   blocks 15 % / 41 % of inserts. A single TTL cannot be both short enough to free memory and long enough
+   to cover a step whose duration spans three decades.
+3. **Predicting the return from history is worse than recency; knowing it is the headroom.** The EWMA
+   predictor is off by a geometric-mean factor of 5.8 (coding) and 3.5 (lab_mid) and halves LRU's capacity
+   in coding (0.09 vs 0.21). Given the true duration of the current step, the same eviction rule reaches
+   0.29 / 0.12 req/s: 1.4× LRU in both regimes and 79 % / 93 % of the offline Belady bound. That is
+   component C of docs/12 (retention by declared step duration) measured in throughput: the signal exists
+   in a lab orchestrator and is worth 40 % of the GPU.
+4. **The floor never meets a 10 s TTFT.** A full prefill of a median AgentX prompt (p50 80k tokens) takes
+   about 12 s on the A100 fit (the quadratic term dominates above ~50k tokens) and the no-cache arm's p95
+   TTFT without any queueing is 76 s, so it has zero sustainable load under any SLO below that; the knee
+   figure shows it on the axis floor.
+
+**Status and limits.** Mechanism proxies, not reimplementations (control gate not claimed); AgentX has no
+tool metadata, so the CacheWise proxy's predictor is a per-session EWMA; prefill-only GPU, no decode or
+batching, cache state evaluated at trace time; A100 and seed 0 only; the knee metric awaits the 48 h-window
+rows. lab_fast and lab_slow capacity rows are landing from embers and enter T4a_capacity on the next
+regeneration. The real-GPU anchor (all-hit ceiling and no-cache floor measured on an A100 with vLLM,
+`t4_capacity.sbatch`, jobs 14119041/42) was pending at the time of writing.
+
 ## 6. What this means
 
 **Established (v1, robust to the cost-model bugs because they push the other way):**
