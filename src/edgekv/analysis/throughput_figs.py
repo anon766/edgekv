@@ -60,6 +60,22 @@ POLICY = {
 MARKER = {"LRU-leaf": "o", "Belady-leaf (offline)": "D", "pin-ttl-2s": "s", "pin-ttl-300s": "s",
           "pin-ttl-learned": "s", "pred-reuse-ewma": "^", "pred-reuse-known": "^"}
 LINESTYLE = {"pin-ttl-2s": (0, (4, 2)), "pin-ttl-learned": (0, (1, 1.5))}     # dashed where a proxy sits on LRU
+# Alternative data palette (Gruvbox, light-mode "faded"/"neutral" steps). Blue / yellow / red for
+# the three-policy figures is the classic colour-vision-safe triad; the rest stay distinct hues.
+# Validator not run (no node on PACE); hues chosen for deuteranope separation by lightness too.
+PALETTES = {
+    "gruvbox": {
+        "no-cache": "#928374", "LRU-leaf-infinite": "#3c3836", "LRU-leaf": "#7c6f64",
+        "Belady-leaf (offline)": "#076678", "pin-ttl-2s": "#af3a03", "pin-ttl-300s": "#9d0006",
+        "pin-ttl-learned": "#d79921", "pred-reuse-ewma": "#9d0006", "pred-reuse-known": "#79740e",
+    },
+}
+
+
+def apply_palette(name: str) -> None:
+    for pol, col in PALETTES[name].items():
+        label, _, kind = POLICY[pol]
+        POLICY[pol] = (label, col, kind)
 T4B_YMAX = 1e4          # seconds; past the knee the open queue explodes, the curve is clipped here
 
 
@@ -426,9 +442,13 @@ def main() -> None:
                          "T4a_capacity_by_regime_<suffix>.png, without the floor/ceiling band")
     ap.add_argument("--suffix", default="subset")
     ap.add_argument("--bar-sessions", default=None, help="session counts on T4d's x axis (default: all present)")
+    ap.add_argument("--palette", choices=["default"] + list(PALETTES), default="default",
+                    help="data colours; 'gruvbox' swaps the series colours, text and grid stay")
     a = ap.parse_args()
     global WATERMARK
     WATERMARK = a.watermark
+    if a.palette != "default":
+        apply_palette(a.palette)
     out = pathlib.Path(a.out); out.mkdir(parents=True, exist_ok=True)
     df_all = load_rows(a.rows)
     df = df_all[df_all["arrival_window_s"] == PRESSURE_WINDOW_S].reset_index(drop=True)
