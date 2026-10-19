@@ -213,6 +213,7 @@ def fig_t4a_capacity(df: pd.DataFrame, out: pathlib.Path, at_sessions: tuple[int
             ax.fill_between(x, lo, hi, color=C["grid"], alpha=0.6, lw=0, zorder=0,
                             label="between the floor (no prefix cache) and the ceiling (infinite memory)")
             ax.plot(x, lo, color=C["muted"], lw=1.0, ls=":"); ax.plot(x, hi, color=C["ink"], lw=1.0, ls=":")
+        ref = val("Belady-leaf (offline)") if (only and "Belady-leaf (offline)" in only) else None
         for pol, (label, col, kind) in POLICY.items():
             if kind == "bound" or pol not in set(g["policy"]) or (only and pol not in only):
                 continue
@@ -220,6 +221,12 @@ def fig_t4a_capacity(df: pd.DataFrame, out: pathlib.Path, at_sessions: tuple[int
             if not np.isfinite(ys).any():
                 continue
             ax.plot(x, ys, color=col, lw=1.6, ls=LINESTYLE.get(pol, "-"), marker=MARKER.get(pol, "o"), ms=7, label=label, zorder=3)
+            if ref is not None and pol != "Belady-leaf (offline)":
+                # shortfall against the oracle, in percent of the oracle's capacity
+                for xi, yi, yr in zip(x, ys, ref):
+                    if np.isfinite(yi) and np.isfinite(yr) and yr > 0:
+                        ax.annotate(f"{100 * (yi / yr - 1):+.0f} %", (xi, yi), xytext=(6, -3), textcoords="offset points",
+                                    fontsize=6.8, color=col, va="top", ha="left")
             for r, y in zip(regs, ys):
                 rows_out.append({"sessions": n, "regime": r, "policy": pol, "capacity_req_s": y})
         for pol in ("no-cache", "LRU-leaf-infinite"):
@@ -235,6 +242,9 @@ def fig_t4a_capacity(df: pd.DataFrame, out: pathlib.Path, at_sessions: tuple[int
         ax.spines[["top", "right"]].set_visible(False)
         ax.tick_params(labelsize=8)
     axes[0].set_ylabel("throughput capacity (requests / s)\n= requests ÷ GPU-busy seconds; the rate at which\nthis policy's prefill work keeps one A100 100 % busy", fontsize=8.5)
+    if only and "Belady-leaf (offline)" in only:
+        axes[-1].text(1.0, -0.2, "labels: capacity relative to the Belady oracle at that regime and session count",
+                      transform=axes[-1].transAxes, ha="right", va="top", fontsize=6.8, color=C["ink2"])
     h, l = axes[0].get_legend_handles_labels()
     fig.legend(h, l, fontsize=7.2, loc="lower center", ncol=2, frameon=False, bbox_to_anchor=(0.5, 0.0))
     _frame(fig, "Takeaway 4 — retention policies that misjudge the timescale lose their throughput",
@@ -282,6 +292,67 @@ def fig_t4b(df: pd.DataFrame, out: pathlib.Path) -> None:
     _stamp(fig)
     fig.savefig(out / "T4b_ttft_vs_offered_load.png", dpi=160)
     plt.close(fig)
+
+
+def fig_t4d_ttft_bars(df: pd.DataFrame, out: pathlib.Path, only: tuple[str, ...], suffix: str,
+                      sessions: tuple[int, ...] | None = None, metric: str = "ttft_p95") -> None:
+    """p95 TTFT vs resident sessions, grouped bars per policy, one panel per regime. `metric`
+    is the Engine's own p95 TTFT (no GPU queueing; what a request costs on an idle GPU) by
+    default; `ttft_q_p95` adds the queue wait and is only meaningful on stationary rows."""
+    regs = [r for r in REGIMES if r in set(df["regime"])]
+    pols = [p for p in POLICY if p in only and p in set(df["policy"])]
+    ns = sorted(set(df[df["policy"].isin(pols)]["sessions"])) if sessions is None else list(sessions)
+    ns = [n for n in ns if not df[(df["sessions"] == n) & (df["policy"].isin(pols))].empty]
+    fig, axes = plt.subplots(1, len(regs), figsize=(3.6 * len(regs) + 0.8, 5.4), sharey=True)
+    axes = np.atleast_1d(axes)
+    fig.subplots_adjust(top=0.72, bottom=0.26, left=0.075, right=0.99, wspace=0.08)
+    w = 0.8 / max(1, len(pols))
+    x = np.arange(len(ns))
+    rows_out = []
+    ref_pol = "Belady-leaf (offline)" if "Belady-leaf (offline)" in pols else None
+    for ax, reg in zip(axes, regs):
+        g = df[df["regime"] == reg]
+        vals = {}
+        for i, pol in enumerate(pols):
+            ys = np.array([g[(g["sessions"] == n) & (g["policy"] == pol)][metric].mean() for n in ns])
+            vals[pol] = ys
+            ax.bar(x + (i - (len(pols) - 1) / 2) * w, ys, width=w * 0.92, color=POLICY[pol][1], label=POLICY[pol][0], zorder=3)
+            for n, y in zip(ns, ys):
+                rows_out.append({"regime": reg, "sessions": n, "policy": pol, metric: y})
+        if ref_pol:
+            k = 0
+            for i, pol in enumerate(pols):
+                if pol == ref_pol:
+                    continue
+                for xi, (y, yr) in enumerate(zip(vals[pol], vals[ref_pol])):
+                    if np.isfinite(y) and np.isfinite(yr) and yr > 0:
+                        # stacked offsets so labels of near-equal bars do not overprint
+                        ax.annotate(f"{y / yr:.1f}×", (xi + (i - (len(pols) - 1) / 2) * w, y), xytext=(0, 2 + 8 * k),
+                                    textcoords="offset points", fontsize=6.3, color=POLICY[pol][1], ha="center", va="bottom")
+                k += 1
+        ax.set_yscale("log")
+        ax.set_xticks(x); ax.set_xticklabels([str(n) for n in ns], fontsize=8)
+        ax.set_xlabel("resident sessions", fontsize=8.5)
+        ax.set_title(REGIME_LABEL[reg].replace("\n", ", "), fontsize=9)
+        ax.grid(True, axis="y", color=C["grid"], lw=0.6, zorder=0)
+        ax.spines[["top", "right"]].set_visible(False)
+        ax.tick_params(labelsize=8)
+    ylab = "p95 TTFT on an idle GPU (s)\n= prefill of the tokens the cache missed" if metric == "ttft_p95" \
+        else "p95 TTFT incl. GPU queue wait (s)"
+    axes[0].set_ylabel(ylab, fontsize=8.5)
+    h, l = axes[0].get_legend_handles_labels()
+    fig.legend(h, l, fontsize=7.2, loc="lower center", ncol=min(3, len(pols)), frameon=False, bbox_to_anchor=(0.5, 0.0))
+    if ref_pol:
+        axes[-1].text(1.0, -0.17, "labels: p95 TTFT relative to the Belady oracle in the same group",
+                      transform=axes[-1].transAxes, ha="right", va="top", fontsize=6.8, color=C["ink2"])
+    _frame(fig, "T4d — what a request costs as resident sessions grow, per retention policy",
+           "Same model as T4a_capacity (one A100, 64 GB KV, AgentX with rescaled gaps). p95 of the Engine's per-request "
+           "TTFT: the prefill of the tokens the cache no longer holds, with no queueing, so it is the per-request miss "
+           "cost each policy imposes, comparable across session counts. Mechanism proxies, not reimplementations.", top=0.72)
+    _stamp(fig)
+    fig.savefig(out / f"T4d_ttft_p95_vs_sessions{suffix}.png", dpi=160)
+    plt.close(fig)
+    pd.DataFrame(rows_out).to_csv(out / f"T4d_ttft_p95_vs_sessions{suffix}.csv", index=False)
 
 
 def mechanism_table(df: pd.DataFrame, sessions: int) -> pd.DataFrame:
@@ -354,6 +425,7 @@ def main() -> None:
                     help="comma-separated row policy names; with it, only T4a_capacity is written, as "
                          "T4a_capacity_by_regime_<suffix>.png, without the floor/ceiling band")
     ap.add_argument("--suffix", default="subset")
+    ap.add_argument("--bar-sessions", default=None, help="session counts on T4d's x axis (default: all present)")
     a = ap.parse_args()
     global WATERMARK
     WATERMARK = a.watermark
@@ -361,9 +433,12 @@ def main() -> None:
     df_all = load_rows(a.rows)
     df = df_all[df_all["arrival_window_s"] == PRESSURE_WINDOW_S].reset_index(drop=True)
     if a.only_policies:
+        only = tuple(a.only_policies.split(","))
         fig_t4a_capacity(df, out, tuple(int(x) for x in a.capacity_sessions.split(",")),
-                         only=tuple(a.only_policies.split(",")), suffix="_" + a.suffix, band=False)
-        print(f"wrote T4a_capacity_by_regime_{a.suffix}.png")
+                         only=only, suffix="_" + a.suffix, band=False)
+        bar_sessions = tuple(int(x) for x in a.bar_sessions.split(",")) if a.bar_sessions else None
+        fig_t4d_ttft_bars(df, out, only, "_" + a.suffix, sessions=bar_sessions)
+        print(f"wrote T4a_capacity_by_regime_{a.suffix}.png and T4d_ttft_p95_vs_sessions_{a.suffix}.png")
         return
     st = df_all[df_all["arrival_window_s"] >= STATIONARY_WINDOW_S].reset_index(drop=True)
     cols = ["device", "regime", "policy", "sessions", "n_requests", "hit_rate", "blocked", "evictions", "sim_span_s",
