@@ -54,11 +54,12 @@ POLICY = {
     "pin-ttl-2s":           ("pin-TTL 2 s, the fork's constant (Continuum proxy)", C["orange"], "policy"),
     "pin-ttl-300s":         ("pin-TTL 300 s, A2's five minutes (Continuum proxy)", C["red"], "policy"),
     "pin-ttl-learned":      ("pin-TTL learned from the tool-gap CDF, p90 (Continuum proxy)", C["magenta"], "policy"),
-    "pred-reuse-ewma":      ("predicted reuse, per-session EWMA (CacheWise proxy)", C["violet"], "policy"),
+    "pred-reuse-cond":      ("predicted reuse, remaining time from the session's gap history (CacheWise proxy)", C["violet"], "policy"),
+    "pred-reuse-ewma":      ("predicted reuse, EWMA (first proxy; superseded: overdue sessions were never evicted)", C["muted"], "superseded"),
     "pred-reuse-known":     ("retention by declared step duration (oracle on the current step)", C["aqua"], "policy"),
 }
 MARKER = {"LRU-leaf": "o", "Belady-leaf (offline)": "D", "pin-ttl-2s": "s", "pin-ttl-300s": "s",
-          "pin-ttl-learned": "s", "pred-reuse-ewma": "^", "pred-reuse-known": "^"}
+          "pin-ttl-learned": "s", "pred-reuse-cond": "^", "pred-reuse-ewma": "^", "pred-reuse-known": "^"}
 LINESTYLE = {"pin-ttl-2s": (0, (4, 2)), "pin-ttl-learned": (0, (1, 1.5))}     # dashed where a proxy sits on LRU
 # Alternative data palette (Gruvbox, light-mode "faded"/"neutral" steps). Blue / yellow / red for
 # the three-policy figures is the classic colour-vision-safe triad; the rest stay distinct hues.
@@ -67,7 +68,7 @@ PALETTES = {
     "gruvbox": {
         "no-cache": "#928374", "LRU-leaf-infinite": "#3c3836", "LRU-leaf": "#7c6f64",
         "Belady-leaf (offline)": "#076678", "pin-ttl-2s": "#af3a03", "pin-ttl-300s": "#9d0006",
-        "pin-ttl-learned": "#d79921", "pred-reuse-ewma": "#9d0006", "pred-reuse-known": "#79740e",
+        "pin-ttl-learned": "#d79921", "pred-reuse-cond": "#9d0006", "pred-reuse-ewma": "#928374", "pred-reuse-known": "#79740e",
     },
 }
 
@@ -231,7 +232,7 @@ def fig_t4a_capacity(df: pd.DataFrame, out: pathlib.Path, at_sessions: tuple[int
             ax.plot(x, lo, color=C["muted"], lw=1.0, ls=":"); ax.plot(x, hi, color=C["ink"], lw=1.0, ls=":")
         ref = val("Belady-leaf (offline)") if (only and "Belady-leaf (offline)" in only) else None
         for pol, (label, col, kind) in POLICY.items():
-            if kind == "bound" or pol not in set(g["policy"]) or (only and pol not in only):
+            if kind != "policy" or pol not in set(g["policy"]) or (only and pol not in only):
                 continue
             ys = val(pol)
             if not np.isfinite(ys).any():
@@ -406,7 +407,7 @@ def fig_t4c(mt: pd.DataFrame, out: pathlib.Path, sessions: int) -> None:
     ax1.set_ylabel("share of pinned memory-time that\nexpired before the session returned", fontsize=8)
     ax1.set_xticks(x); ax1.set_xticklabels([REGIME_LABEL[r] for r in regs], fontsize=8)
     ax1.legend(fontsize=6.8, frameon=False, loc="upper center", bbox_to_anchor=(0.5, -0.22), ncol=1)
-    pred = [p for p in ("pred-reuse-ewma", "pred-reuse-known") if p in set(mt["policy"])]
+    pred = [p for p in ("pred-reuse-cond", "pred-reuse-known") if p in set(mt["policy"])]
     for pol in pred:
         ys = [mt[(mt["regime"] == r) & (mt["policy"] == pol)]["mean_abs_factor"].mean() for r in regs]
         ax2.plot(x, ys, marker="^", ms=7, color=POLICY[pol][1], lw=1.6, label=POLICY[pol][0])

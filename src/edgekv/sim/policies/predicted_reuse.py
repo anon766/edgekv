@@ -9,19 +9,30 @@ iterations. Evaluated on coding agents whose tool calls are seconds to a few min
 
 How it maps onto this engine:
 
-  predicted reuse -> on `on_tool_call_start` the session's return is predicted at
-                     t + d(session). Two predictors:
-                       ewma   per-session EWMA of the session's own past gaps (alpha 0.5),
-                              seeded with 0.3 s, the coding trace's median tool round. AgentX
-                              carries no tool names, so there is no metadata to cluster on;
-                              a session's own history is the stand-in for CacheWise's
-                              per-cluster duration model. (A single global predictor would
-                              give every stalled session the same remaining time and the
-                              policy would collapse to LRU.)
+  predicted reuse -> the session's REMAINING time to return, re-evaluated at every eviction
+                     from how long it has already been away. Three predictors:
+                       cond   (the CacheWise proxy) the empirical distribution of the gaps seen
+                              so far -- the session's own once it has >= 3, else everyone's --
+                              conditioned on the elapsed wait: remaining = median of the
+                              observed gaps longer than `elapsed`, minus `elapsed`; if none is
+                              longer, twice the longest seen (already longer than anything
+                              observed: unlikely soon). AgentX carries no tool names, so a
+                              session's own history stands in for CacheWise's per-cluster
+                              duration model.
+                       ewma   per-session EWMA of past gaps (alpha 0.5, seeded 0.3 s). Kept for
+                              the record: this was the first proxy and it is a worse predictor
+                              (see the 2026-10-19 note below).
                        known  the true duration of the current step (engine `oracle_stalls`):
                               what a lab orchestrator that schedules the step can declare.
                               This is the "duration is known, not predicted" arm, the
                               headroom a timescale-aware retention policy has.
+  overdue         -> a session whose predicted return has passed is NOT "needed now". The
+                     first version keyed it on its stale prediction, which sorts it before
+                     every session with a future prediction, so it was never evicted and the
+                     policy evicted the sessions genuinely about to return instead (16 coding
+                     sessions, 2026-10-19: 11.6 of 13 stalled sessions overdue at a typical
+                     eviction; hit 0.76 vs LRU 0.955). `cond` has no overdue state by
+                     construction; `ewma` and `known` take remaining = max(d, elapsed) once overdue.
   eviction        -> among the `pool` least-recently-used leaves of the tier, evict the
                      block whose holders' predicted return is furthest away. A block held
                      by a session that is not stalled is about to be used (key = now); an
@@ -37,17 +48,23 @@ from __future__ import annotations
 from .base import Decision
 from .lru_leaf import LRULeafDrop
 
+import bisect
+import collections
+
 CODING_MEDIAN_GAP_S = 0.304     # calibration/tool_latency.yaml p50 per-round tool time
 EWMA_ALPHA = 0.5
+COND_MIN_SAMPLES = 3
 
 
 class PredictedReuseDrop(LRULeafDrop):
     """Evict the block whose session is predicted to return furthest in the future."""
 
-    def __init__(self, predictor: str = "ewma", pool: int = 256, sim=None):
+    def __init__(self, predictor: str = "cond", pool: int = 256, sim=None):
         super().__init__(sim)
-        if predictor not in ("ewma", "known"):
+        if predictor not in ("cond", "ewma", "known"):
             raise ValueError(predictor)
+        self.gaps_all: list[float] = [CODING_MEDIAN_GAP_S]        # sorted, seeded like ewma
+        self.gaps_s: dict = collections.defaultdict(list)       # sid -> sorted
         self.predictor = predictor
         self.name = f"pred-reuse-{predictor}"
         self.pool = pool
@@ -65,12 +82,26 @@ class PredictedReuseDrop(LRULeafDrop):
         self.evicted_active = 0
 
     def _predict(self, sid, expected) -> float:
+        """Duration predicted at stall start (used for the error statistic, and as the
+        horizon for ewma/known). `cond` re-evaluates at eviction time, see `_remaining`."""
         if self.predictor == "known":
             # None = the engine has no next arrival for this session (its last request):
             # the orchestrator knows the session is finished, so its KV is never needed.
             # The registry runs this arm with oracle_stalls=True (ORACLE_POLICIES).
             return float("inf") if expected is None else float(expected)
+        if self.predictor == "cond":
+            return self._remaining(sid, 0.0)
         return self.ewma.get(sid, CODING_MEDIAN_GAP_S)
+
+    def _remaining(self, sid, elapsed: float) -> float:
+        """Conditional remaining time: median of the observed gaps longer than `elapsed`,
+        minus `elapsed`; twice the longest observed when none is longer."""
+        src = self.gaps_s[sid] if len(self.gaps_s[sid]) >= COND_MIN_SAMPLES else self.gaps_all
+        i = bisect.bisect_right(src, elapsed)
+        if i >= len(src):
+            return src[-1] * 2.0
+        tail = src[i:]
+        return tail[len(tail) // 2] - elapsed
 
     def on_tool_call_start(self, cache, session_id, t: float, expected_duration) -> None:
         d = self._predict(session_id, expected_duration)
@@ -96,6 +127,8 @@ class PredictedReuseDrop(LRULeafDrop):
         if self.predictor == "ewma":
             prev = self.ewma.get(session_id, CODING_MEDIAN_GAP_S)
             self.ewma[session_id] = EWMA_ALPHA * actual + (1 - EWMA_ALPHA) * prev
+        bisect.insort(self.gaps_all, actual)
+        bisect.insort(self.gaps_s[session_id], actual)
 
     def _key(self, cache, b, t: float) -> float:
         nd = cache.node[b]
@@ -103,7 +136,17 @@ class PredictedReuseDrop(LRULeafDrop):
             return nd.last                      # orphan: LRU order
         best = None
         for s in nd.sess:
-            v = self.predicted.get(s, t)        # not stalled: about to be used
+            t0 = self.stall_start.get(s)
+            if t0 is None:
+                v = t                           # not stalled: about to be used
+            elif self.predictor == "cond":
+                v = t + self._remaining(s, t - t0)
+            else:
+                v = self.predicted.get(s, t)
+                if v <= t:
+                    # overdue: never "needed now". Away longer than predicted means at least
+                    # as long again is the better bet, so remaining = max(prediction, elapsed).
+                    v = t + max(self.pred_dur.get(s, 0.0), t - t0)
             if best is None or v < best:
                 best = v                        # a block is needed when its EARLIEST holder returns
         return best

@@ -117,7 +117,8 @@ POLICIES = {
     "ttl_2s": lambda ev: PinTTL(2.0),
     "ttl_300s": lambda ev: PinTTL(300.0),
     "ttl_learned": lambda ev: PinTTL("learned"),
-    "pred_ewma": lambda ev: PredictedReuseDrop("ewma"),
+    "pred_cond": lambda ev: PredictedReuseDrop("cond"),
+    "pred_ewma": lambda ev: PredictedReuseDrop("ewma"),       # superseded 2026-10-19 (overdue bug); kept for the record
     "pred_known": lambda ev: PredictedReuseDrop("known"),
 }
 # Policies that need the true stall duration (oracle ablation). Recorded per row.
@@ -400,7 +401,7 @@ def main() -> None:
 
     # Expensive cells first so the tail of the run is short ones, not one straggler.
     cost_rank = {"lru_drop": 0, "belady": 0, "nocache": 0, "lru_infinite": 0,
-                 "ttl_2s": 1, "ttl_300s": 1, "ttl_learned": 2, "pred_ewma": 1, "pred_known": 1, "stall_offload_60": 1, "stall_offload_300": 1,
+                 "ttl_2s": 1, "ttl_300s": 1, "ttl_learned": 2, "pred_cond": 1, "pred_ewma": 1, "pred_known": 1, "stall_offload_60": 1, "stall_offload_300": 1,
                  "stall_offload_amort": 1, "stall_offload_amort_nopf": 1,
                  "lru_demote_local": 2, "lru_cost_aware": 2, "lru_demote": 3,
                  "survival_drop": 1, "survival_local_pf": 2, "survival_local_nopf": 2, "survival_demote_pf": 3}

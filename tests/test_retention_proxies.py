@@ -86,11 +86,31 @@ def test_predicted_reuse_evicts_the_session_predicted_to_return_latest():
     assert known.summary()["evicted_stalled"] > 0
     bel = _run(ev, BeladyLeaf(next_use_index(ev)), 6)
     assert rk.hit_rate >= lru.hit_rate and bel.hit_rate >= rk.hit_rate
-    # ewma starts with one guess for everyone (LRU-like) and learns the sessions apart
-    ew = PredictedReuseDrop("ewma")
-    re_ = _run(ev, ew, 6)
-    assert re_.hit_rate >= lru.hit_rate
-    assert ew.summary()["predictions"] > 0 and ew.summary()["mean_abs_factor"] > 1.0
+    # the history predictor starts with one guess for everyone (LRU-like) and learns the sessions apart
+    cd = PredictedReuseDrop("cond")
+    rc = _run(ev, cd, 6)
+    assert rc.hit_rate >= lru.hit_rate
+    assert cd.summary()["predictions"] > 0
+
+
+def test_an_overdue_session_is_not_protected_over_one_about_to_return():
+    # 2026-10-19 regression. A stalled session whose predicted return has passed must rank
+    # as "unknown, probably far", not as "needed now"; otherwise it is never evicted and the
+    # session that really is about to return loses its blocks.
+    class FakeNode:
+        def __init__(self, sess, last=0.0): self.sess, self.last = sess, last
+    class FakeCache:
+        def __init__(self): self.node = {1: FakeNode({"overdue"}), 2: FakeNode({"soon"})}
+    for predictor in ("ewma", "cond"):
+        pol = PredictedReuseDrop(predictor)
+        pol.gaps_all = [1.0, 2.0, 1000.0]          # cond: one long gap has been seen globally
+        pol.gaps_s["soon"] = [10.0, 10.0, 10.0]    # cond: 'soon' has its own history, 10 s gaps
+        pol.stall_start = {"overdue": 0.0, "soon": 95.0}
+        pol.pred_dur = {"overdue": 2.0, "soon": 10.0}
+        pol.predicted = {"overdue": 2.0, "soon": 105.0}
+        t = 100.0                                  # 'overdue' predicted back at t=2; 'soon' returns at 105
+        c = FakeCache()
+        assert pol._key(c, 1, t) > pol._key(c, 2, t), predictor
 
 
 def test_known_arm_treats_a_finished_session_as_never_returning():
@@ -99,7 +119,7 @@ def test_known_arm_treats_a_finished_session_as_never_returning():
 
 
 def test_registry_names_and_oracle_flag():
-    for key in ("ttl_2s", "ttl_300s", "ttl_learned", "pred_ewma", "pred_known"):
+    for key in ("ttl_2s", "ttl_300s", "ttl_learned", "pred_cond", "pred_ewma", "pred_known"):
         assert key in ts.POLICIES
         assert ts.POLICY_NAMES[ts.POLICIES[key]([]).name] == key
-    assert "pred_known" in ts.ORACLE_POLICIES and "pred_ewma" not in ts.ORACLE_POLICIES
+    assert "pred_known" in ts.ORACLE_POLICIES and "pred_cond" not in ts.ORACLE_POLICIES

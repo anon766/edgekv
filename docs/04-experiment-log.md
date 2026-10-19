@@ -1632,3 +1632,29 @@ the drop is at the first step; pin-TTL 300 s is above LRU only at lab_fast (0.10
 vs model 22.3 (1.45× optimistic). L40S ceiling run 14108748 saturated at 8.6 req/s with 484 ms p95 at the lightest
 load — inconsistent with the A100 runs and the second L40S floor run on the same node; not used, unexplained.
 Pass 2 of the ceiling runs was redundant: pass 1 is already 99.9 % cached (growing-prefix transcripts).
+
+## 2026-10-19 — claude — CacheWise proxy was wrong: overdue sessions ranked as "needed now"; replaced by a conditional-remaining-time predictor
+
+```
+trigger: dax, reading the 8/16/32-session figures: "Idk if cachewise should be doing SO badly on coding".
+diagnosis (16 coding sessions, compute node): the first proxy (pred_ewma) keyed a stalled session's
+  blocks on its predicted return TIME. Once that time has passed the key is in the past, which sorts
+  before every session with a future prediction, so an overdue session was never evicted. At a
+  typical eviction 11.6 of 13.1 stalled sessions were overdue; the policy chose among the 1-2
+  sessions whose predictions were still ahead, i.e. the ones genuinely about to return.
+  Result: hit 0.759, 1.12 M evictions, vs LRU 0.955 / 194 k and Belady 0.962 / 162 k.
+fixes tested at the same cell: (A) re-predict an overdue session from now: 0.925 / 337 k;
+  (B) conditional remaining time -- median of the observed gaps longer than the elapsed wait,
+  minus elapsed; none longer -> 2x the longest (session's own gaps once >= 3, else global):
+  0.944 / 249 k; known-duration oracle 0.954 / 201 k.
+change: predicted_reuse.py gains predictor "cond" (B) = registry `pred_cond`, the CacheWise proxy
+  from now on; ewma/known take remaining = max(prediction, elapsed) once overdue; regression test
+  `test_an_overdue_session_is_not_protected_over_one_about_to_return`. `pred_ewma` stays in the
+  registry and its rows in results/t4 for the record, labelled superseded; it is dropped from the
+  figures. Cells for pred_cond: inferno, all regimes, sessions 1-393 (+786 coding/lab_mid).
+```
+
+**what this changes in the write-up:** every CacheWise-proxy number in §5b.13, the README row and the three-
+policy figures is superseded; the 300 s pin and the learned TTL are unaffected. The lesson is recorded in the
+proxy's docstring: a predicted-reuse policy is only as good as its handling of the sessions it got wrong, and
+"predicted time already passed" is the common case at lab timescales, not the exception.
