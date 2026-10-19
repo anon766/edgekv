@@ -1658,3 +1658,10 @@ change: predicted_reuse.py gains predictor "cond" (B) = registry `pred_cond`, th
 policy figures is superseded; the 300 s pin and the learned TTL are unaffected. The lesson is recorded in the
 proxy's docstring: a predicted-reuse policy is only as good as its handling of the sessions it got wrong, and
 "predicted time already passed" is the common case at lab timescales, not the exception.
+
+**result (pred_cond, inferno 14184006 → 14185860/61 after two decision-identical speed-ups; capacity req/s at
+120 / 393 sessions):** coding 0.249 / 0.105 (LRU 0.212 / 0.083; learned TTL 0.193 / 0.092; declared duration
+0.294 / 0.118; Belady 0.374 / 0.131), lab_fast 0.106 / 0.070, lab_mid 0.084 / 0.061, lab_slow 0.080 / 0.061.
+Prediction factor (geometric mean of predicted ÷ actual) 3.0 coding, 1.7–2.4 lab. **The corrected proxy is
+above LRU everywhere**, by 17 % in coding and 3–12 % in the lab regimes; point 3 of §5b.13 rewritten
+accordingly (was "worse than recency"). 786-session cells still running (14185861).

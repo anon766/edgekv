@@ -7,10 +7,6 @@ sessions,regime,policy,capacity_req_s
 2,lab_fast,pin-ttl-learned,1.6740489272720378
 2,lab_mid,pin-ttl-learned,1.6740489272720378
 2,lab_slow,pin-ttl-learned,1.6740489272720378
-2,coding,pred-reuse-ewma,1.6740489272720378
-2,lab_fast,pred-reuse-ewma,1.6740489272720378
-2,lab_mid,pred-reuse-ewma,1.6740489272720378
-2,lab_slow,pred-reuse-ewma,1.6740489272720378
 4,coding,Belady-leaf (offline),1.0992102545653515
 4,lab_fast,Belady-leaf (offline),1.0992102545653513
 4,lab_mid,Belady-leaf (offline),1.0992102545653515
@@ -19,10 +15,10 @@ sessions,regime,policy,capacity_req_s
 4,lab_fast,pin-ttl-learned,1.0992102545653513
 4,lab_mid,pin-ttl-learned,1.0992102545653515
 4,lab_slow,pin-ttl-learned,1.0988900773685035
-4,coding,pred-reuse-ewma,0.8413931096381032
-4,lab_fast,pred-reuse-ewma,0.7716021967180082
-4,lab_mid,pred-reuse-ewma,0.7205074157581702
-4,lab_slow,pred-reuse-ewma,0.7112804539801469
+4,coding,pred-reuse-cond,1.0959209022851217
+4,lab_fast,pred-reuse-cond,1.0952429076176002
+4,lab_mid,pred-reuse-cond,1.0992102545653515
+4,lab_slow,pred-reuse-cond,1.0947269556806645
 8,coding,Belady-leaf (offline),1.7778351824515104
 8,lab_fast,Belady-leaf (offline),1.7778351824515108
 8,lab_mid,Belady-leaf (offline),1.763704636274885
@@ -31,7 +27,7 @@ sessions,regime,policy,capacity_req_s
 8,lab_fast,pin-ttl-learned,1.7115997595763566
 8,lab_mid,pin-ttl-learned,1.4640320967670364
 8,lab_slow,pin-ttl-learned,1.3465770315556946
-8,coding,pred-reuse-ewma,0.6948076072244086
-8,lab_fast,pred-reuse-ewma,0.5923018219470851
-8,lab_mid,pred-reuse-ewma,0.686003490818759
-8,lab_slow,pred-reuse-ewma,0.2884191678978676
+8,coding,pred-reuse-cond,1.4958110731119698
+8,lab_fast,pred-reuse-cond,1.404885980712207
+8,lab_mid,pred-reuse-cond,1.268611022914764
+8,lab_slow,pred-reuse-cond,1.1511971857612084

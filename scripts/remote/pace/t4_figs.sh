@@ -1,0 +1,14 @@
+#!/usr/bin/env bash
+# Regenerate every T4 figure from results/t4 (2026-10-19). Run on a compute node:
+#   EDGEKV_ROOT=$PWD PYTHONPATH=$PWD/src srun -p cpu-small -c 2 --mem=8G -t 15 bash scripts/remote/pace/t4_figs.sh
+set -e
+cd "$(dirname "$0")/../../.."
+export EDGEKV_ROOT="${EDGEKV_ROOT:-$PWD}" PYTHONPATH="${PYTHONPATH:-$PWD/src}"
+P=".venv/bin/python -m edgekv.analysis.throughput_figs --rows results/t4"
+$P --capacity-sessions 120,393,786 | tail -14
+T="Belady-leaf (offline),pin-ttl-learned,pred-reuse-cond"       # the three-policy slide versions
+$P --capacity-sessions 30,60  --only-policies "$T" --suffix belady_continuum_cachewise_s30-60 --bar-sessions 30,60,120,240,393 >/dev/null
+$P --capacity-sessions 2,4,8  --only-policies "$T" --suffix belady_continuum_cachewise_s2-8   --bar-sessions 1,2,4,8,30,60 >/dev/null
+$P --capacity-sessions 8,16,32 --only-policies "$T" --suffix belady_continuum_cachewise_s8-32_gruvbox     --bar-sessions 4,8,16,32,60 --palette gruvbox >/dev/null
+$P --capacity-sessions 8,16,32 --only-policies "$T" --suffix belady_continuum_cachewise_s8-32only_gruvbox --bar-sessions 8,16,32     --palette gruvbox >/dev/null
+echo regenerated

@@ -708,9 +708,14 @@ regimes coding and lab_mid (lab_fast and lab_slow landing from embers); 30–393
 393); policies: no-cache (zero-byte fast tier; floor), LRU-leaf, Belady (offline), infinite memory (ceiling),
 and the T4 mechanism proxies (`sim/policies/cachettl.py`, `predicted_reuse.py`): pin-TTL 2 s (the
 vllm-continuum fork's threshold), pin-TTL 300 s (assumption A2's five minutes), pin-TTL learned (p90 of the
-gaps seen so far), predicted-reuse EWMA (per-session EWMA of its own gaps, α = 0.5; AgentX has no tool names
-to cluster on, so this is weaker than CacheWise's metadata model) and predicted-reuse *known* (the true
-duration of the current step, what a lab orchestrator can declare: the headroom arm).
+gaps seen so far), predicted-reuse (the CacheWise proxy: remaining time to return = median of the gaps observed
+so far that are longer than the session's elapsed wait, minus that wait, from the session's own history once it
+has three gaps and from everyone's before; re-evaluated at every eviction. AgentX has no tool names to cluster
+on, so this is weaker than CacheWise's metadata model. **Corrected 2026-10-19**: the first version, a per-session
+EWMA keyed on the predicted return *time*, never evicted a session once its prediction had passed, which at
+lab timescales is most of them; its rows stay in `results/t4` as `pred-reuse-ewma`, superseded; log entry of
+2026-10-19) and predicted-reuse *known* (the true duration of the current step, what a lab orchestrator can
+declare: the headroom arm).
 
 **Result (capacity, req/s, at 120 resident sessions; 393 in parentheses):**
 
@@ -721,7 +726,7 @@ duration of the current step, what a lab orchestrator can declare: the headroom 
 | pin-TTL 2 s | 0.193 (0.090) | 0.081 (0.060) | 2.4× |
 | pin-TTL 300 s | 0.133 (0.073) | 0.083 (0.058) | 1.6× |
 | pin-TTL learned | 0.193 (0.092) | 0.079 (0.056) | 2.4× |
-| predicted reuse, EWMA | 0.090 (0.059) | 0.066 (0.053) | 1.4× |
+| predicted reuse from gap history (CacheWise proxy) | 0.249 (0.105) | 0.084 (0.061) | 3.0× (1.7×) |
 | predicted reuse, declared duration | 0.294 (0.118) | 0.116 (0.074) | 2.5× |
 | Belady (offline) | 0.374 (0.131) | 0.125 (0.078) | 3.0× |
 | infinite memory (ceiling) | 1.78 (1.68) | 1.78 (1.68) | 1.0× |
@@ -730,9 +735,8 @@ Same requests, same GPU, same 64 GB; only the tool-call gaps differ. The floor a
 everything between them is the retention policy's doing. Reading it:
 
 1. **Timescale alone costs LRU 2.6× of its throughput** at 120 resident sessions (0.21 → 0.08 req/s), and
-   every retention rule tested rides it down: at lab_mid the spread between LRU and the best proxy is
-   0.079–0.083 req/s, within 5 % of each other and 1.8× above the no-cache floor, against a 2.6× spread in
-   coding. The cache still matters at lab timescales (LRU is 1.8× the floor), but *which* retention rule
+   every retention rule tested rides it down: at lab_mid the proxies span 0.079–0.084 req/s, within 6 % of
+   LRU and 1.8× above the no-cache floor, against a spread of 0.13–0.25 req/s (0.6–1.2× LRU) in coding. The cache still matters at lab timescales (LRU is 1.8× the floor), but *which* retention rule
    runs no longer does — unless it knows the durations (next point).
 2. **Pinning for a fixed time is the wrong shape in both regimes.** The 300 s pin costs 37 % of LRU's
    capacity in coding (hit 0.64 vs 0.78; 34 % of inserts blocked on pinned memory) and buys nothing in
@@ -742,12 +746,20 @@ everything between them is the retention policy's doing. Reading it:
    1,047 s in lab_mid) is no better: it protects the right sessions for the right time and in doing so
    blocks 15 % / 41 % of inserts. A single TTL cannot be both short enough to free memory and long enough
    to cover a step whose duration spans three decades.
-3. **Predicting the return from history is worse than recency; knowing it is the headroom.** The EWMA
-   predictor is off by a geometric-mean factor of 5.8 (coding) and 3.5 (lab_mid) and halves LRU's capacity
-   in coding (0.09 vs 0.21). Given the true duration of the current step, the same eviction rule reaches
+3. **Predicting the return from a session's own history beats recency, but the edge shrinks with the
+   timescale; knowing the duration keeps it.** The CacheWise proxy reaches 0.249 req/s in coding (1.17× LRU,
+   above the learned-TTL proxy's 0.193) and 0.084 in lab_mid (1.04× LRU). Its predictions are off by a
+   geometric-mean factor of 3.0 in coding and 1.7–2.4 in the lab regimes, yet the ordering they give is
+   enough to keep 18 % more of the GPU in coding, where a mistake costs a few seconds of recompute and
+   the right session comes back within the prediction window. In the lab regimes the same ordering is
+   worth 3–12 %: the sessions it protects are away for an hour, and by then the memory they hold has been
+   needed by someone else. Given the true duration of the current step the same eviction rule reaches
    0.29 / 0.12 req/s: 1.4× LRU in both regimes and 79 % / 93 % of the offline Belady bound. That is
-   component C of docs/12 (retention by declared step duration) measured in throughput: the signal exists
-   in a lab orchestrator and is worth 40 % of the GPU.
+   component C of docs/12 (retention by declared step duration) measured in throughput: a history
+   predictor recovers a third of the oracle's margin over LRU in coding and a tenth in lab_mid; the
+   declared duration recovers most of it in both. (The first proxy put this line at 0.09 req/s, below
+   LRU everywhere; that was the overdue bug, not CacheWise's mechanism.)
+
 4. **The floor never meets a 10 s TTFT.** A full prefill of a median AgentX prompt (p50 80k tokens) takes
    about 12 s on the A100 fit (the quadratic term dominates above ~50k tokens) and the no-cache arm's p95
    TTFT without any queueing is 76 s, so it has zero sustainable load under any SLO below that; the knee
@@ -760,7 +772,7 @@ everything between them is the retention policy's doing. Reading it:
 | LRU-leaf | 0.212 / 0.083 / 0.069 | 0.095 / 0.064 / 0.055 | 0.081 / 0.060 / 0.054 | 0.078 / 0.060 / 0.054 |
 | pin-TTL 300 s | 0.133 / 0.073 / 0.064 | **0.106** / 0.064 / 0.055 | 0.083 / 0.058 / 0.051 | 0.078 / – / 0.053 |
 | pin-TTL learned | 0.193 / 0.092 / 0.075 | 0.105 / 0.066 / 0.056 | 0.079 / 0.056 / 0.050 | 0.072 / – / 0.050 |
-| pred-reuse EWMA | 0.090 / 0.059 / 0.053 | 0.072 / 0.054 / 0.050 | 0.066 / 0.053 / 0.050 | 0.065 / – / – |
+| predicted reuse (CacheWise proxy) | 0.249 / 0.105 / – | 0.106 / 0.070 / – | 0.084 / 0.061 / – | 0.080 / 0.061 / – |
 | declared duration | 0.294 / 0.118 / 0.090 | 0.132 / 0.079 / 0.066 | 0.116 / 0.074 / 0.064 | 0.112 / – / – |
 | Belady | 0.374 / 0.131 / 0.098 | 0.145 / 0.084 / 0.069 | 0.125 / 0.078 / 0.066 | 0.119 / 0.078 / 0.067 |
 
@@ -776,9 +788,9 @@ below LRU. That is insight C stated positively: the timer is not wrong, it is a 
 120–1,572 sessions = 2.5–33 session starts per hour; SLO = p95 TTFT incl. queue ≤ 10 s; CSV also carries 2 s
 and 30 s):
 
-| regime | infinite memory | Belady | LRU-leaf | declared duration | pin-TTL 2 s / learned / 300 s | EWMA |
+| regime | infinite memory | Belady | LRU-leaf | declared duration | pin-TTL 2 s / learned / 300 s | predicted reuse |
 |---|---|---|---|---|---|---|
-| coding | 0.184 | 0.047 | 0.036 | 0.034 | 0.034 / 0.033 / none (0.032 at 30 s) | none |
+| coding | 0.184 | 0.047 | 0.036 | 0.034 | 0.034 / 0.033 / none (0.032 at 30 s) | not run (stationary rows pending) |
 | lab_fast | 0.135 | 0.023 | none | – | – | – |
 | lab_mid | 0.120 | none | none | none | none | none |
 | lab_slow | ≥ 0.020 (not reached) | none | none | – | – | – |
@@ -806,7 +818,8 @@ not used. The "warm pass" was unnecessary: the battery trace already hits 99.9 %
 each channel's transcript is a growing prefix.
 
 **Status and limits.** Mechanism proxies, not reimplementations (control gate not claimed); AgentX has no
-tool metadata, so the CacheWise proxy's predictor is a per-session EWMA; prefill-only GPU, no decode or
+tool metadata, so the CacheWise proxy predicts from a session's own gap history and is a lower bound on
+CacheWise, not a stand-in; prefill-only GPU, no decode or
 batching (the anchor puts the resulting optimism at 2–19 % on misses and ~45 % on all-hit requests); cache
 state evaluated at trace time; A100 fit and seed 0 only; the 10 s SLO is an assumption (the trace's own p95
 recorded LLM latency is 34 s, which changes none of the lab-regime "none" entries). Twelve embers slices
