@@ -99,10 +99,12 @@ class PredictedReuseDrop(LRULeafDrop):
         minus `elapsed`; twice the longest observed when none is longer."""
         src = self.gaps_s[sid] if len(self.gaps_s[sid]) >= COND_MIN_SAMPLES else self.gaps_all
         i = bisect.bisect_right(src, elapsed)
-        if i >= len(src):
+        n = len(src)
+        if i >= n:
             return src[-1] * 2.0
-        tail = src[i:]
-        return tail[len(tail) // 2] - elapsed
+        # median of src[i:] without copying the tail (the global list reaches 10^5 entries and
+        # this runs per session per eviction; the slice made 393-session cells take an hour)
+        return src[i + (n - i) // 2] - elapsed
 
     def on_tool_call_start(self, cache, session_id, t: float, expected_duration) -> None:
         d = self._predict(session_id, expected_duration)
