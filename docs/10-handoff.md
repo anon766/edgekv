@@ -1,11 +1,44 @@
 # Handoff — state of play and next actions
 
-**Written 2026-09-16 by the laptop session, for a Claude Code session on PACE.
-Updated 2026-09-17 by that PACE session — see §7 for what it did and what is left.**
-This file is point-in-time; `CLAUDE.md` is the durable context. Update this file at
-every handoff, and append rather than overwrite when history matters.
+**Updated 2026-10-12 by the autonomous PACE session (branch `e2-analysis-cost-model`,
+not pushed).** Read `docs/12-problem-statement.md` for the TA-facing synthesis and
+`docs/13-progress-2026-10-11.md` for what that session did, in order, with job IDs.
+The 2026-09-17 text is kept below under "Previous handoff" because its history matters.
 
-Working solo until teammates join at the next class. Do not wait on them.
+## 0. What changed on 2026-10-11/12 — read this first
+
+1. **The E2 grid has been analysed** (`experiments/E2-tier-sweep/result.md`,
+   `figures/`). Baseline, oracle headroom (P4, directional, feasible devices only),
+   infeasibility, and the offload-vs-drop inversion (P5) are written up with the
+   all-seeds rule. **P1 remains untested** — no named policy exists.
+2. **The cost model had three defects, all favouring offload** (link 8× too cheap;
+   write-back free and the link uncapacitated; chain ping-pong on promotion). Fixed as
+   "v2" in `src/edgekv/sim/`; `--cost-model legacy` reproduces the committed rows to
+   1e-9 (pinned test). **Do not cite v1 demote numbers**; cite v2 (`results/e2b/`).
+3. **Three mechanism proxies exist** (`sim/policies/edge_aware.py`): demote-local,
+   cost-aware, stall-offload (fixed-T, and amortised with oracle JIT prefetch). They
+   are *not* TokenCake/CacheTTL; the control gate still applies to any such claim.
+4. **E2b** (v2 rerun + sensitivities) ran on `embers`. Rows: `results/e2b/`. Analysis:
+   `python -m edgekv.analysis.e2_report --rows results/e2b --out experiments/E2-tier-sweep/figures --tag v2 --cost-model v2`.
+   If any job was preempted, resubmit the same `sbatch` line from
+   `docs/13-progress-2026-10-11.md`; the runner resumes (append + skip existing cells).
+5. **Branch state:** everything is committed on `e2-analysis-cost-model`. Merge or PR
+   it to `main` (dax). Pushed to `origin` on 2026-10-12; no PR opened yet.
+
+## 0a. Next actions, in order (also §6 of `docs/12-problem-statement.md`)
+
+1. Read `docs/12-problem-statement.md` (complete) and `experiments/E2-tier-sweep/result.md`
+   §5b–§7; decide what goes on the TA slides. All E2b cells landed (3,120 default + 
+   sensitivities, verified); hypothesis "Result entry 1" is appended.
+2. Rebuild CacheTTL behind the ABC and pass its control gate (owed since 7 Oct).
+3. F-1 SOTA matrix (dax) — attribution of the mechanism failures to A1/A2 by paper.
+4. Request rate as an explicit axis (`--arrival-window` sweep at fixed regime).
+5. Jetson prefill calibration; campus off-VPN link re-measure; E4 spot check
+   (LRU-leaf vs demote-local vs demote at 75 Mb/s on real vLLM+LMCache).
+
+---
+
+# Previous handoff (2026-09-16/17), retained
 
 ---
 

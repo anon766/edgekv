@@ -1,0 +1,59 @@
+{
+  "seed_hit_range_pt": {
+    "median": 0.6948162996565754,
+    "p90": 2.1340999943533006,
+    "max": 3.484166611838868
+  },
+  "seed_ttft_relrange": {
+    "median": 0.07479696742863018,
+    "p90": 0.18197953622130153,
+    "max": 1.1781326225727844
+  },
+  "verdict_counts": {
+    "Belady-leaf (offline)|edge_cpu": {
+      "beats": 120,
+      "loses": 0,
+      "same": 40
+    },
+    "Belady-leaf (offline)|edge_gpu": {
+      "beats": 120,
+      "loses": 0,
+      "same": 40
+    },
+    "Belady-leaf (offline)|server_only": {
+      "beats": 30,
+      "loses": 0,
+      "same": 10
+    },
+    "LRU-leaf|edge_cpu": {
+      "beats": 0,
+      "loses": 0,
+      "same": 160
+    },
+    "LRU-leaf|edge_gpu": {
+      "beats": 0,
+      "loses": 0,
+      "same": 160
+    },
+    "LRU-leaf|server_only": {
+      "beats": 0,
+      "loses": 0,
+      "same": 40
+    },
+    "LRU-leaf+demote|edge_cpu": {
+      "beats": 131,
+      "loses": 19,
+      "same": 10
+    },
+    "LRU-leaf+demote|edge_gpu": {
+      "beats": 131,
+      "loses": 19,
+      "same": 10
+    },
+    "LRU-leaf+demote|server_only": {
+      "beats": 40,
+      "loses": 0,
+      "same": 0
+    }
+  }
+}

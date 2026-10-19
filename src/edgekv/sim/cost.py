@@ -28,11 +28,16 @@ def load_calibration(name: str) -> tuple[dict, str]:
     return yaml.safe_load(p.read_text()), _sha256(p)
 
 
-def load_link(profile: str) -> Link:
-    """Load one named profile from calibration/link_profiles.yaml."""
+def load_link(profile: str, legacy_units: bool = False) -> Link:
+    """Load one named profile from calibration/link_profiles.yaml.
+
+    `legacy_units=True` reproduces the 2026-09-30 grid's bits-as-bytes arithmetic
+    (see Link); it exists only so the committed rows can be regenerated exactly.
+    """
     doc, _sha = load_calibration("link_profiles")
     for p in doc["profiles"]:
         if p["name"] == profile:
+            up = p.get("bandwidth_up_bps")
             return Link(
                 bandwidth_bps=float(p["bandwidth_bps"]),
                 rtt_s=float(p["rtt_s"]),
@@ -40,6 +45,8 @@ def load_link(profile: str) -> Link:
                 outage_mean_s=p.get("outage_mean_s"),
                 measured=bool(p.get("measured", False)),
                 name=p["name"],
+                bandwidth_up_bps=float(up) if up is not None else None,
+                legacy_units=legacy_units,
             )
     have = ", ".join(p["name"] for p in doc["profiles"])
     raise KeyError(f"no link profile {profile!r}; have: {have}")
@@ -49,7 +56,9 @@ def load_stack(topology: str,
                calibration: str | list[str],
                link_profile: str | None = None,
                capacity_overrides: dict[str, float] | None = None,
-               allow_uncalibrated: list[str] | None = None) -> TierStack:
+               allow_uncalibrated: list[str] | None = None,
+               link_model: str = "fifo",
+               legacy_link_units: bool = False) -> TierStack:
     """Build a TierStack for one of TOPOLOGIES from one or more calibration files.
 
     `calibration` may be a list, because no single machine supplies every tier: edge
@@ -67,6 +76,10 @@ def load_stack(topology: str,
     a measured tier would be plausible, wrong, and unattributable. Whatever falls back
     is recorded in `stack.uncalibrated_tiers`, which makes `is_calibrated` False and
     every figure from it watermarked.
+
+    `link_model` is "fifo" (the link is a shared per-direction queue) or
+    "unconstrained" (each transfer priced alone). `legacy_link_units` reproduces the
+    2026-09-30 grid's 8x-too-cheap link; both exist for the regression guard only.
     """
     if topology not in TOPOLOGIES:
         raise KeyError(f"unknown topology {topology!r}; have {list(TOPOLOGIES)}")
@@ -128,7 +141,7 @@ def load_stack(topology: str,
     if topology != "server_only":
         if link_profile is None:
             raise ValueError(f"topology {topology!r} spans hosts and needs a link_profile")
-        link = load_link(link_profile)
+        link = load_link(link_profile, legacy_units=legacy_link_units)
     elif link_profile is not None:
         raise ValueError("server_only has no link; passing a link_profile is a config error")
 
@@ -143,7 +156,8 @@ def load_stack(topology: str,
                      calibration_file="+".join(names),
                      calibration_sha="+".join(shas),
                      path_bw=path_bw,
-                     uncalibrated_tiers=uncal)
+                     uncalibrated_tiers=uncal,
+                     link_model=link_model)
 
 
 def kv_bytes(n_tokens: int, model: str, calib: dict) -> float:

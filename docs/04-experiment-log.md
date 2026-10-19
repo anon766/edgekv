@@ -866,3 +866,94 @@ checked against `cost.py` before being read either way.
 4. The prep script ran `check.sh` twice (once for output, once for exit status): 10 wasted
    minutes on a node. Fixed with PIPESTATUS.
 5. `squeue` returns empty under controller load; monitors must not treat that as "done".
+
+---
+
+## 2026-10-11 — E2 analysed for the first time; three cost-model defects found and fixed; E2b launched
+
+**Who:** autonomous Claude Code session on PACE (branch `e2-analysis-cost-model`),
+asked to build an evidence-backed problem statement for the TA.
+
+**What:** `edgekv.analysis.e2_report` written and run over `results/e2/` (3,240 rows).
+Write-up: `experiments/E2-tier-sweep/result.md` §5; note:
+`experiments/E2-tier-sweep/finding-02-link-oblivious-offload.md`.
+
+**Found in the model before any verdict (all confirmed in source):**
+1. `tiers.Link.transfer_time` divided bytes by a bits/s figure — link 8× too cheap.
+2. `radix._make_room` discarded demotion time; no link queue. `lru_demote` moved
+   6.3–10.4 TB per run over a link that carries ~1.7 TB in the simulated span.
+3. Per-block promotion with `_make_room` after each block ping-ponged the chain being
+   served (4.6 M demotions vs 1.0 M with the chain pinned); RTT per block.
+4. `idle_hbm_byte_seconds` = whole fast tier × LLM-call time. Wrong on both factors.
+5. `lru_demote` rows show `blocked` 1–808 on devices that fit every chain; cause is
+   `_make_room`'s fixed 64-iteration budget failing to drain an overshoot.
+
+**Fixed as cost model v2** (commit `01b57a5`): bits/bytes, per-direction FIFO link
+queue, write-back charged to the evicting request, pipelined fetch (RTT once), chain
+pinned during fetch, per-session idle-KV by stall bucket, `_make_room` budget scales
+with overshoot. `--cost-model legacy` reproduces the committed rows to 1e-9 (4 cells
+checked, pinned as a test). v2 is also 3.5–15× faster per cell.
+
+**Verdicts read off v1 (old model, biased toward offload):** P4 directionally supported
+on the two feasible devices (Belady − LRU 8 → 18 pt, coding → lab_slow); F3 met on the
+two infeasible devices (≤ 1.5 pt). P5: `lru_demote` loses to `lru_drop` in every seed
+at the slowest profile (which, units corrected, is ≈ the measured campus link), wins at
+0.6–0.8 Gb/s. P1 untestable (no named policy). No numbers from v1's "beats" region are
+citeable.
+
+**E2b submitted** (16 jobs, `gts-ag117`/`embers`, IDs in
+`docs/13-progress-2026-10-11.md`): edge_gpu + server_only, 3 feasible-ish devices,
+links 10 Mb/s / 75 (measured) / 500 / 1,000 Mb/s, 5 regimes, 6 policies (3 old + 
+demote-local, cost-aware, stall-offload(300 s)), 40/120 sessions, 3 seeds; plus
+sensitivity jobs (edge prefill ×3/×10, KV ×0.5/×0.25 on the small devices,
+stall-offload(60 s), legacy-model ablation). Output `results/e2b/`.
+
+**Mistakes this session:** `pkill -f` matched its own shell (the CLAUDE.md gotcha,
+again). A test fixture with zero-capacity local tiers made every eviction cascade three
+times; the assertions, not the code, were wrong.
+
+---
+
+## 2026-10-12 — E2b complete: corrected cost model, 3,120 cells + sensitivities; verdicts recorded
+
+**Who:** autonomous Claude Code session (branch `e2-analysis-cost-model`).
+
+**What ran:** `scripts/remote/pace/e2b_sweep.sbatch` on `embers` (job IDs in
+`docs/13-progress-2026-10-11.md`). Main grid 9 jobs × 13–32 min (cost model v2 is
+3.5–15× faster per cell than v1). Sensitivities: edge prefill ×3/×10, KV ×1/×0.5/×0.25,
+stall-offload 60 s, amortised ± JIT prefetch, `legacy` and `v2_unconstrained` ablations,
+idle-KV characterisation (3 seeds). Every expected cell present; 0 unparseable rows.
+
+**Failure recorded:** the first main-grid run let three jobs append to one seed file;
+appends across nodes on `/storage/project` are not atomic → 49/41 corrupt lines and a
+few spliced-but-parseable rows. Quarantined (`results/e2b/corrupt-shared-append/`),
+one file per job from then on, grid rerun. Caught because a drop-only oracle row
+showed 56 TB of link traffic — consistency checks on rows are worth automating.
+
+**Results:** `experiments/E2-tier-sweep/result.md` §5b; `docs/12-problem-statement.md`;
+hypothesis "Result entry 1" appended. Headline: at the measured link and 120
+sessions every offload-based mechanism (incl. oracle-prefetch amortised stall-offload)
+loses to LRU-leaf in every seed; the same mechanisms win in `server_only`; local spill
+beats LRU-leaf in all 120 edge cells by 4–5×. Ablation: without the link queue,
+offload wins at ≥ 75 Mb/s — the collapse is aggregate link capacity under burst, not
+per-transfer price. P4 directional (feasible devices), P5 supported at the measured
+link, P2 not supported for offload (request-rate confound drives the regime effect),
+P1 untested.
+
+**Negative results worth keeping:** cost-aware == demote-local in every default cell
+(it never offloads); at ×10 prefill slowdown it offloads and queues behind itself;
+oracle JIT prefetch buys < 4 %; v1's demote numbers carried a ping-pong artefact
+(4.6 M vs 1.0 M demotions) on top of the units bug.
+
+### 2026-10-12 — E2b legacy-ablation job 13967075 FAILED (recorded late)
+
+`--cost-model legacy`, `edge_gpu`, `a100_80g`, 120 sessions, all six policies: a worker
+raised `KeyError` in `radix.touch` and the pool aborted at 60/120 cells
+(`results/raw/pace/slurm-13967075.out`). Surviving rows in
+`results/e2b/sweep_e2b-legacy_seed0.jsonl`: `LRU-leaf+demote`, `+demote-local`,
+`+cost-aware` only. The ablation table (`result.md` §5b.4) uses only the complete
+`LRU-leaf+demote` legacy rows, so nothing cited changes. Not rerun: the v2-only
+policies in legacy mode are not a supported combination, and `lru_drop` under legacy
+is covered by the pinned reproduction test at 40 sessions. Found while rewriting
+`experiments/E2-tier-sweep/README.md`; the 2026-10-11 progress log lists the job ID
+without its outcome.

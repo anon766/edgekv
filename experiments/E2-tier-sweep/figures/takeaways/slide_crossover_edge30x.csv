@@ -1,0 +1,5 @@
+path,crossover_mid,crossover_edges
+"Science DMZ host, ≈ 1 Gb/s achieved (reference)",,[]
+"US fixed broadband median, ≈ 100 Mb/s down (Ookla)",72138.48671931257,[72138.48671931257]
+"untuned campus host, 50–96 Mb/s (two published measurements)",132646.29801691254,"[78374.94436340603, 207693.0792662118]"
+"campus over the GT VPN, 74.7 Mb/s down (measured here)",118045.78164801141,[118045.78164801141]

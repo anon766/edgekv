@@ -44,6 +44,8 @@ import yaml
 from ..sim.cost import load_calibration, load_stack
 from ..sim.engine import Engine
 from ..sim.policies.belady import BeladyLeaf, next_use_index
+from ..sim.policies.edge_aware import (LRULeafCostAware, LRULeafDemoteLocal, StallOffload,
+                                        StallOffloadAmortized)
 from ..sim.policies.lru_leaf import LRULeafDemote, LRULeafDrop
 from ..traces.agentx_bridge import load_events
 from ..traces.retime import retime_events
@@ -65,7 +67,40 @@ POLICIES = {
     "lru_drop": lambda ev: LRULeafDrop(),
     "lru_demote": lambda ev: LRULeafDemote(),
     "belady": lambda ev: BeladyLeaf(next_use_index(ev)),
+    # 2026-10-11: mechanism proxies (sim/policies/edge_aware.py). Not named systems.
+    "lru_demote_local": lambda ev: LRULeafDemoteLocal(),
+    "lru_cost_aware": lambda ev: LRULeafCostAware(),
+    "stall_offload_60": lambda ev: StallOffload(60.0),
+    "stall_offload_300": lambda ev: StallOffload(300.0),
+    "stall_offload_amort": lambda ev: StallOffloadAmortized(2.0, prefetch=True),
+    "stall_offload_amort_nopf": lambda ev: StallOffloadAmortized(2.0, prefetch=False),
 }
+# Policies that need the true stall duration (oracle ablation). Recorded per row.
+ORACLE_POLICIES = {"stall_offload_60", "stall_offload_300", "stall_offload_amort",
+                   "stall_offload_amort_nopf"}
+
+# The committed grid of 2026-09-30 ran with these three; the default sweep keeps them
+# so `--policies` unset still means "the baseline comparison".
+DEFAULT_POLICIES = ["lru_drop", "lru_demote", "belady"]
+
+# Cell fields that identify a cell for resume/merge purposes. Anything that changes
+# the simulated system must be here, or a resumed run will skip cells it should run.
+CELL_KEY = ("topology", "device", "link", "regime", "policy", "sessions", "seed",
+            "cost_model", "edge_prefill_slowdown", "kv_bytes_scale", "arrival_window_s",
+            "edge_nvme_bytes", "server_hbm_bytes", "server_dram_bytes")
+
+# Edge local storage behind the device. Until 2026-10-12 this was a literal 1 TB, which
+# happens to equal the 40-session working set (1.08 TB unique KV), so "offload never
+# crosses the link at 40 sessions" was an artefact of the constant. Now a sweep axis;
+# the default keeps every earlier row's identity.
+DEFAULT_EDGE_NVME_BYTES = 1e12
+
+# Server-side capacity available to THIS edge's spilled KV. The server is otherwise
+# modelled as idle and dedicated; shrinking these is the one proxy the engine offers for
+# a cloud that is busy serving many other streams (it captures the capacity contention,
+# not the server GPU's compute queue). Defaults are the literals every earlier row used.
+DEFAULT_SERVER_HBM_BYTES = 64e9
+DEFAULT_SERVER_DRAM_BYTES = 512e9
 
 
 def git_sha() -> str:
@@ -79,7 +114,11 @@ def git_sha() -> str:
 def one_cell(cell: dict) -> dict:
     """Run a single sweep cell. Module-level so it pickles for a process pool."""
     calib, _sha = load_calibration("pace_gpu")
-    kvb = calib["models"][cell["model"]]["kv_bytes_per_token"]
+    # kv_bytes_scale < 1 models a quantised KV (0.5 = int8, 0.25 = int4) against the
+    # measured fp16 geometry. It is a sensitivity axis, not a measurement.
+    kvb = int(round(calib["models"][cell["model"]]["kv_bytes_per_token"]
+                    * cell.get("kv_bytes_scale", 1.0)))
+    legacy = cell.get("cost_model", "v2") == "legacy"
 
     base, bs = load_events(cell["sessions"], cell["arrival_window_s"], cell["seed"])
     ev = retime_events(base, cell["regime"], seed=cell["seed"]) \
@@ -88,10 +127,11 @@ def one_cell(cell: dict) -> dict:
     fast = "server_hbm" if cell["topology"] == "server_only" else (
         "edge_hbm" if cell["topology"] == "edge_gpu" else "edge_dram")
     caps = {fast: cell["device_bytes"],
-            "server_hbm": cell.get("server_hbm_bytes", 64e9),
-            "server_dram": 512e9, "server_nvme": 4e12,
+            "server_hbm": float(cell.get("server_hbm_bytes", DEFAULT_SERVER_HBM_BYTES)),
+            "server_dram": float(cell.get("server_dram_bytes", DEFAULT_SERVER_DRAM_BYTES)),
+            "server_nvme": 4e12,
             "edge_dram": cell["device_bytes"] if fast == "edge_dram" else 16e9,
-            "edge_nvme": 1e12}
+            "edge_nvme": float(cell.get("edge_nvme_bytes", DEFAULT_EDGE_NVME_BYTES))}
     caps[fast] = cell["device_bytes"]
 
     stack = load_stack(
@@ -99,14 +139,27 @@ def one_cell(cell: dict) -> dict:
         link_profile=None if cell["topology"] == "server_only" else cell["link"],
         capacity_overrides=caps,
         allow_uncalibrated=["server_hbm", "server_nvme", "edge_hbm"],
+        link_model="fifo" if cell.get("cost_model", "v2") == "v2" else "unconstrained",
+        legacy_link_units=legacy,
     )
+
+    # Prefill is calibrated on an L40S only. In an edge topology the edge GPU does the
+    # prefill; `edge_prefill_slowdown` scales the fit (1.0 = "as fast as the L40S",
+    # which flatters every edge device). Recorded in the row and in the provenance.
+    slow = float(cell.get("edge_prefill_slowdown", 1.0))
+    scale = slow if cell["topology"] != "server_only" else 1.0
+    if scale != 1.0:
+        stack.uncalibrated_tiers = list(stack.uncalibrated_tiers) + [f"edge_prefill_x{slow:g}"]
 
     t0 = time.time()
     r = Engine(ev, stack, POLICIES[cell["policy"]](ev), bs, kvb, calib,
-               occupancy_every=0).run()
+               occupancy_every=0, legacy=legacy,
+               oracle_stalls=cell["policy"] in ORACLE_POLICIES,
+               recompute_scale=scale).run()
     out = {**cell, **r.summary(),
            "block_size": bs, "kv_bytes_per_token": kvb,
            "device_blocks": int(cell["device_bytes"] / (bs * kvb)),
+           "oracle_stalls": cell["policy"] in ORACLE_POLICIES,
            "wall_s": round(time.time() - t0, 1)}
     return out
 
@@ -125,6 +178,12 @@ def build_grid(a) -> list[dict]:
                 "sessions": sess, "seed": a.seed,
                 "arrival_window_s": a.arrival_window,
                 "model": a.model,
+                "cost_model": a.cost_model,
+                "edge_prefill_slowdown": a.edge_prefill_slowdown,
+                "kv_bytes_scale": a.kv_bytes_scale,
+                "edge_nvme_bytes": a.edge_nvme_bytes,
+                "server_hbm_bytes": a.server_hbm_bytes,
+                "server_dram_bytes": a.server_dram_bytes,
             })
     # server_only is the control and does not vary with link, so it appears once per
     # (device, regime, policy, sessions) -- dedupe rather than running it N times.
@@ -138,46 +197,129 @@ def build_grid(a) -> list[dict]:
     return uniq
 
 
+def cell_key(row: dict) -> tuple:
+    """Identity of a cell for resume purposes. Rows written before 2026-10-11 lack the
+    newer fields; they default to the legacy values those rows were produced under."""
+    defaults = {"cost_model": "legacy", "edge_prefill_slowdown": 1.0, "kv_bytes_scale": 1.0,
+                "arrival_window_s": 7200.0, "edge_nvme_bytes": DEFAULT_EDGE_NVME_BYTES,
+                "server_hbm_bytes": DEFAULT_SERVER_HBM_BYTES,
+                "server_dram_bytes": DEFAULT_SERVER_DRAM_BYTES}
+    key = []
+    for k in CELL_KEY:
+        v = row.get(k, defaults.get(k))
+        if k == "policy":
+            # rows record the class name; cells record the registry key
+            v = POLICY_NAMES.get(v, v)
+        key.append(v)
+    return tuple(key)
+
+
+# registry key -> row 'policy' string, so resume can match rows to cells
+POLICY_NAMES = {}
+for _k, _mk in POLICIES.items():
+    try:
+        POLICY_NAMES[getattr(_mk([]), "name")] = _k
+    except Exception:  # Belady needs events; its name is a class attribute
+        POLICY_NAMES[BeladyLeaf.name] = "belady"
+
+
+def existing_keys(outdir: pathlib.Path, seed: int) -> set:
+    keys = set()
+    for p in sorted(outdir.glob(f"sweep_*_seed{seed}*.jsonl*")):
+        with p.open() as f:
+            for line in f:
+                line = line.strip()
+                if not line:
+                    continue
+                try:
+                    keys.add(cell_key(json.loads(line)))
+                except json.JSONDecodeError:
+                    continue   # a row cut off by preemption; it will be rerun
+    return keys
+
+
 def main() -> None:
     ap = argparse.ArgumentParser(description=__doc__)
     ap.add_argument("--out", default="results/e2")
+    ap.add_argument("--out-tag", default=None,
+                    help="filename tag; default = git sha. Resume matches on seed, not tag")
     ap.add_argument("--jobs", type=int, default=max(1, (os.cpu_count() or 2) - 1))
     ap.add_argument("--topologies", default="server_only,edge_gpu,edge_cpu")
     ap.add_argument("--devices", default=",".join(DEVICES))
     ap.add_argument("--links", default=",".join(LINKS))
     ap.add_argument("--regimes", default=",".join(REGIMES))
-    ap.add_argument("--policies", default=",".join(POLICIES))
+    ap.add_argument("--policies", default=",".join(DEFAULT_POLICIES),
+                    help=f"any of {','.join(POLICIES)}")
     ap.add_argument("--sessions", default="120")
     ap.add_argument("--arrival-window", type=float, default=7200.0)
     ap.add_argument("--seed", type=int, default=0)
     ap.add_argument("--model", default="qwen2.5-7b")
+    ap.add_argument("--cost-model", choices=["v2", "v2_unconstrained", "legacy"], default="v2",
+                    help="v2: bytes/bits fixed, FIFO link, write-back charged. v2_unconstrained: "
+                         "same prices but every transfer alone on the link (ablation of the "
+                         "queue). legacy: reproduces the 2026-09-30 grid's arithmetic exactly")
+    ap.add_argument("--edge-prefill-slowdown", type=float, default=1.0,
+                    help="multiply prefill time in edge topologies (sensitivity axis)")
+    ap.add_argument("--kv-bytes-scale", type=float, default=1.0,
+                    help="scale KV bytes/token (0.5 ~ int8, 0.25 ~ int4); sensitivity axis")
+    ap.add_argument("--edge-nvme-bytes", type=float, default=DEFAULT_EDGE_NVME_BYTES,
+                    help="edge NVMe capacity behind the device (edge topologies). An "
+                         "ASSUMPTION, not a measurement: sweep it. Default 1e12")
+    ap.add_argument("--server-hbm-bytes", type=float, default=DEFAULT_SERVER_HBM_BYTES,
+                    help="server HBM available to this edge's spilled KV (proxy for a busy cloud)")
+    ap.add_argument("--server-dram-bytes", type=float, default=DEFAULT_SERVER_DRAM_BYTES,
+                    help="server DRAM available to this edge's spilled KV (proxy for a busy cloud)")
+    ap.add_argument("--no-resume", action="store_true",
+                    help="run every cell even if a row for it already exists in --out")
     ap.add_argument("--dry-run", action="store_true")
     a = ap.parse_args()
 
+    for pol in a.policies.split(","):
+        if pol not in POLICIES:
+            raise SystemExit(f"unknown policy {pol!r}; have {list(POLICIES)}")
+
     grid = build_grid(a)
-    print(f"{len(grid)} cells, {a.jobs} workers")
+    outdir = pathlib.Path(a.out)
+    outdir.mkdir(parents=True, exist_ok=True)
+    skipped = 0
+    if not a.no_resume:
+        have = existing_keys(outdir, a.seed)
+        before = len(grid)
+        grid = [c for c in grid if cell_key(c) not in have]
+        skipped = before - len(grid)
+    print(f"{len(grid)} cells to run ({skipped} already in {outdir}), {a.jobs} workers")
     if a.dry_run:
         for c in grid[:10]:
             print("  ", {k: c[k] for k in ("topology", "device", "link", "regime", "policy")})
         print(f"  ... ({len(grid)} total)")
         return
+    if not grid:
+        print("nothing to do")
+        return
 
-    outdir = pathlib.Path(a.out)
-    outdir.mkdir(parents=True, exist_ok=True)
-    path = outdir / f"sweep_{git_sha()}_seed{a.seed}.jsonl"
+    # Expensive cells first so the tail of the run is short ones, not one straggler.
+    cost_rank = {"lru_drop": 0, "belady": 0, "stall_offload_60": 1, "stall_offload_300": 1,
+                 "stall_offload_amort": 1, "stall_offload_amort_nopf": 1,
+                 "lru_demote_local": 2, "lru_cost_aware": 2, "lru_demote": 3}
+    grid.sort(key=lambda c: (-c["sessions"], -cost_rank.get(c["policy"], 1)))
+
+    sha = git_sha()
+    path = outdir / f"sweep_{a.out_tag or sha}_seed{a.seed}.jsonl"
     done = 0
     t0 = time.time()
-    with path.open("w") as f, cf.ProcessPoolExecutor(max_workers=a.jobs) as pool:
+    # Append, never truncate: a requeued job continues where the preempted one stopped.
+    with path.open("a") as f, cf.ProcessPoolExecutor(max_workers=a.jobs) as pool:
         for row in pool.map(one_cell, grid):
-            row["git_sha"] = git_sha()
+            row["git_sha"] = sha
             f.write(json.dumps(row) + "\n")
             f.flush()
             done += 1
             el = time.time() - t0
             print(f"  [{done}/{len(grid)}] {row['topology']:<11} {row['device']:<15} "
-                  f"{row['link']:<19} {row['regime']:<10} {row['policy']:<11} "
-                  f"hit={100*row['hit_rate']:>6.2f}% ttft_p50={row['ttft_p50']:>7.3f}s "
-                  f"blocked={row['blocked']:<5} | {el/60:.1f}m", flush=True)
+                  f"{row['link']:<19} {row['regime']:<10} {row['policy']:<22} "
+                  f"hit={100*row['hit_rate']:>6.2f}% ttft_mean={row['ttft_mean']:>8.2f}s "
+                  f"blocked={row['blocked']:<5} wall={row['wall_s']:>6.0f}s | {el/60:.1f}m",
+                  flush=True)
     print(f"\nwrote {path}  ({done} rows, {(time.time()-t0)/60:.1f} min)")
 
 

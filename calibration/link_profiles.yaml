@@ -101,3 +101,110 @@ profiles:
     availability: 0.8
     outage_mean_s: 60
     note: "Link drops. No system in the SOTA matrix handles this"
+
+  # --- 2026-10-12: "what if the link were faster than we measured?" sweep points.
+  # Multiples of campus_wan_phoenix's measured DOWN / UP rates, asymmetry and RTT kept,
+  # so the x-axis of the sweep is "x times the measured link". campus_rtt1ms keeps the
+  # measured bandwidth and drops the RTT to 1 ms to separate latency from bandwidth.
+  # All UNMEASURED; they are sweep points, not deployments.
+  - name: campus_x2
+    measured: false
+    bandwidth_bps: 1.49323e+08
+    bandwidth_up_bps: 2.42416e+08
+    rtt_s: 0.014449
+    availability: 1.0
+    note: "2x the measured campus link (149 / 242 Mb/s), same RTT"
+  - name: campus_x4
+    measured: false
+    bandwidth_bps: 2.98646e+08
+    bandwidth_up_bps: 4.84832e+08
+    rtt_s: 0.014449
+    availability: 1.0
+    note: "4x the measured campus link (299 / 485 Mb/s)"
+  - name: campus_x8
+    measured: false
+    bandwidth_bps: 5.97292e+08
+    bandwidth_up_bps: 9.69664e+08
+    rtt_s: 0.014449
+    availability: 1.0
+    note: "8x the measured campus link (597 / 970 Mb/s)"
+  - name: campus_x16
+    measured: false
+    bandwidth_bps: 1.194584e+09
+    bandwidth_up_bps: 1.939328e+09
+    rtt_s: 0.014449
+    availability: 1.0
+    note: "16x the measured campus link (1.19 / 1.94 Gb/s)"
+  - name: campus_x32
+    measured: false
+    bandwidth_bps: 2.389168e+09
+    bandwidth_up_bps: 3.878656e+09
+    rtt_s: 0.014449
+    availability: 1.0
+    note: "32x the measured campus link (2.4 / 3.9 Gb/s)"
+  - name: campus_x128
+    measured: false
+    bandwidth_bps: 9.556672e+09
+    bandwidth_up_bps: 1.5514624e+10
+    rtt_s: 0.014449
+    availability: 1.0
+    note: "128x the measured campus link (9.6 / 15.5 Gb/s): a 10 GbE-class path with WAN latency"
+  - name: campus_rtt1ms
+    measured: false
+    bandwidth_bps: 7.46615e+07
+    bandwidth_up_bps: 1.21208e+08
+    rtt_s: 0.001
+    availability: 1.0
+    note: "measured campus bandwidth with a 1 ms RTT: isolates latency from bandwidth"
+
+  # --- 2026-10-12: low-end classes from docs/14-autolab-link-survey.md. UNMEASURED.
+  # Their UPLOAD side (the offload direction) is 5-30 Mb/s, below every profile above
+  # except constrained_10m; the survey found this is where cellular, satellite and
+  # commodity-broadband labs actually sit.
+  - name: cellular_field
+    measured: false
+    bandwidth_bps: 3.0e+07
+    bandwidth_up_bps: 5.0e+06
+    rtt_s: 0.060
+    availability: 1.0
+    note: "cellular modem in the field: 30 / 5 Mb/s, 60 ms (survey class D)"
+  - name: starlink
+    measured: false
+    bandwidth_bps: 1.0e+08
+    bandwidth_up_bps: 1.5e+07
+    rtt_s: 0.040
+    availability: 1.0
+    note: "LEO satellite: 100 / 15 Mb/s, 40 ms (survey class E)"
+  - name: broadband_business
+    measured: false
+    bandwidth_bps: 3.0e+08
+    bandwidth_up_bps: 3.0e+07
+    rtt_s: 0.020
+    availability: 1.0
+    note: "business fibre/cable: 300 / 30 Mb/s, 20 ms (survey class D)"
+  - name: vessel_vsat
+    measured: false
+    bandwidth_bps: 2.0e+07
+    bandwidth_up_bps: 2.0e+07
+    rtt_s: 0.600
+    availability: 1.0
+    note: "research vessel on GEO VSAT: 20 / 20 Mb/s (2023 UNOLS trial), ~600 ms GEO latency"
+  # --- literature-measured campus vs Science-DMZ pair (added 2026-10-15 for the per-link
+  # T2a takeaway figures). Not measured by us; `measured: false` so nothing cites them as
+  # ours. Source: Xu et al., "Science DMZ ... UMass Amherst to MGHPCC" (SC17 / FGCS), the
+  # iperf (memory-to-memory) figures; their FDT disk-to-disk runs were 91.6 Mb/s and
+  # 6.68-9.19 Gb/s. Only the campus->MGHPCC direction was reported; symmetric is assumed.
+  - name: umass_campus
+    measured: false
+    bandwidth_bps: 9.56e+07
+    bandwidth_up_bps: 9.56e+07
+    rtt_s: 0.00542
+    availability: 1.0
+    note: "UMass campus host -> MGHPCC over the commodity Internet path: iperf 95.6 Mb/s (4 streams), RTT 5.42 ms (Xu et al. SC17); literature-measured, symmetric assumed"
+  - name: umass_dmz
+    measured: false
+    bandwidth_bps: 9.40e+09
+    bandwidth_up_bps: 9.40e+09
+    rtt_s: 0.00348
+    availability: 1.0
+    note: "UMass Science-DMZ DTN -> MGHPCC on the 10 Gb/s DMZ path: iperf 9.40 Gb/s, RTT 3.48 ms (Xu et al. SC17); literature-measured, symmetric assumed"

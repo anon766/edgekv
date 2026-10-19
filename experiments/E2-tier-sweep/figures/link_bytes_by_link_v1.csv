@@ -1,0 +1,16 @@
+regime,policy,campus_wan_ice,campus_wan_phoenix,constrained_100m,constrained_10m
+coding,Belady-leaf (offline),0.0,0.0,0.0,0.0
+coding,LRU-leaf,0.0,0.0,0.0,0.0
+coding,LRU-leaf+demote,7133538549760.0,7133538549760.0,7133538549760.0,7133538549760.0
+lab_fast,Belady-leaf (offline),0.0,0.0,0.0,0.0
+lab_fast,LRU-leaf,0.0,0.0,0.0,0.0
+lab_fast,LRU-leaf+demote,6343423251797.333,6343423251797.333,6343423251797.333,6343423251797.333
+lab_mid,Belady-leaf (offline),0.0,0.0,0.0,0.0
+lab_mid,LRU-leaf,0.0,0.0,0.0,0.0
+lab_mid,LRU-leaf+demote,7529456205824.0,7529456205824.0,7529456205824.0,7529456205824.0
+lab_mixed,Belady-leaf (offline),0.0,0.0,0.0,0.0
+lab_mixed,LRU-leaf,0.0,0.0,0.0,0.0
+lab_mixed,LRU-leaf+demote,10424693904725.334,10424693904725.334,10424693904725.334,10424693904725.334
+lab_slow,Belady-leaf (offline),0.0,0.0,0.0,0.0
+lab_slow,LRU-leaf,0.0,0.0,0.0,0.0
+lab_slow,LRU-leaf+demote,7275305151146.667,7275305151146.667,7275305151146.667,7275305151146.667
