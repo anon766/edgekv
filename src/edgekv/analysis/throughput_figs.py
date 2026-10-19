@@ -51,9 +51,9 @@ POLICY = {
     "LRU-leaf-infinite":    ("infinite memory, never evicts (ceiling)", C["ink"], "bound"),
     "LRU-leaf":             ("LRU-leaf (vLLM default)", C["ink2"], "policy"),
     "Belady-leaf (offline)": ("Belady, offline oracle", C["blue"], "policy"),
-    "pin-ttl-2s":           ("pin-TTL 2 s (Continuum fork constant; proxy)", C["orange"], "policy"),
-    "pin-ttl-300s":         ("pin-TTL 300 s (A2's five minutes; proxy)", C["red"], "policy"),
-    "pin-ttl-learned":      ("pin-TTL learned p90 of this run's gaps (proxy)", C["magenta"], "policy"),
+    "pin-ttl-2s":           ("pin-TTL 2 s, the fork's constant (Continuum proxy)", C["orange"], "policy"),
+    "pin-ttl-300s":         ("pin-TTL 300 s, A2's five minutes (Continuum proxy)", C["red"], "policy"),
+    "pin-ttl-learned":      ("pin-TTL learned from the tool-gap CDF, p90 (Continuum proxy)", C["magenta"], "policy"),
     "pred-reuse-ewma":      ("predicted reuse, per-session EWMA (CacheWise proxy)", C["violet"], "policy"),
     "pred-reuse-known":     ("retention by declared step duration (oracle on the current step)", C["aqua"], "policy"),
 }
@@ -192,9 +192,11 @@ def fig_t4a(pk: pd.DataFrame, df: pd.DataFrame, out: pathlib.Path) -> None:
     plt.close(fig)
 
 
-def fig_t4a_capacity(df: pd.DataFrame, out: pathlib.Path, at_sessions: tuple[int, ...]) -> None:
+def fig_t4a_capacity(df: pd.DataFrame, out: pathlib.Path, at_sessions: tuple[int, ...],
+                     only: tuple[str, ...] | None = None, suffix: str = "", band: bool = True) -> None:
     """Capacity framing: requests per GPU-busy second (the rate at which this policy's service
-    demand keeps the GPU 100 % busy) at fixed resident-session counts. No arrival assumption."""
+    demand keeps the GPU 100 % busy) at fixed resident-session counts. No arrival assumption.
+    `only` restricts the policy lines (row names); `band` draws the floor/ceiling band."""
     fig, axes = plt.subplots(1, len(at_sessions), figsize=(5.2 * len(at_sessions) + 0.5, 5.6), sharey=True)
     axes = np.atleast_1d(axes)
     fig.subplots_adjust(top=0.80, bottom=0.25, left=0.08, right=0.99, wspace=0.08)
@@ -207,12 +209,12 @@ def fig_t4a_capacity(df: pd.DataFrame, out: pathlib.Path, at_sessions: tuple[int
         def val(pol):
             return np.array([g[(g["regime"] == r) & (g["policy"] == pol)]["capacity_req_s"].mean() for r in regs])
         lo, hi = val("no-cache"), val("LRU-leaf-infinite")
-        if np.isfinite(lo).any() and np.isfinite(hi).any():
+        if band and np.isfinite(lo).any() and np.isfinite(hi).any():
             ax.fill_between(x, lo, hi, color=C["grid"], alpha=0.6, lw=0, zorder=0,
                             label="between the floor (no prefix cache) and the ceiling (infinite memory)")
             ax.plot(x, lo, color=C["muted"], lw=1.0, ls=":"); ax.plot(x, hi, color=C["ink"], lw=1.0, ls=":")
         for pol, (label, col, kind) in POLICY.items():
-            if kind == "bound" or pol not in set(g["policy"]):
+            if kind == "bound" or pol not in set(g["policy"]) or (only and pol not in only):
                 continue
             ys = val(pol)
             if not np.isfinite(ys).any():
@@ -221,8 +223,11 @@ def fig_t4a_capacity(df: pd.DataFrame, out: pathlib.Path, at_sessions: tuple[int
             for r, y in zip(regs, ys):
                 rows_out.append({"sessions": n, "regime": r, "policy": pol, "capacity_req_s": y})
         for pol in ("no-cache", "LRU-leaf-infinite"):
-            for r, y in zip(regs, val(pol)):
-                rows_out.append({"sessions": n, "regime": r, "policy": pol, "capacity_req_s": y})
+            if band:
+                for r, y in zip(regs, val(pol)):
+                    rows_out.append({"sessions": n, "regime": r, "policy": pol, "capacity_req_s": y})
+        if n == at_sessions[0] and len(at_sessions) == 1:
+            ax.set_title("")
         ax.set_yscale("log")
         ax.set_xticks(x); ax.set_xticklabels([REGIME_LABEL[r] for r in regs], fontsize=8.5)
         ax.set_title(f"{n} resident sessions", fontsize=9.5)
@@ -239,9 +244,9 @@ def fig_t4a_capacity(df: pd.DataFrame, out: pathlib.Path, at_sessions: tuple[int
            "through when it is never idle, given what each policy kept resident at this session count. Mechanism proxies, "
            "not reimplementations; decode and batching not modelled.", top=0.80)
     _stamp(fig)
-    fig.savefig(out / "T4a_capacity_by_regime.png", dpi=160)
+    fig.savefig(out / f"T4a_capacity_by_regime{suffix}.png", dpi=160)
     plt.close(fig)
-    pd.DataFrame(rows_out).to_csv(out / "T4a_capacity_by_regime.csv", index=False)
+    pd.DataFrame(rows_out).to_csv(out / f"T4a_capacity_by_regime{suffix}.csv", index=False)
 
 
 def fig_t4b(df: pd.DataFrame, out: pathlib.Path) -> None:
@@ -345,12 +350,21 @@ def main() -> None:
                     help="session count at which T4c reads the proxies' own counters")
     ap.add_argument("--watermark", default=None, help="stamp this text across every figure (draft/synthetic rows)")
     ap.add_argument("--capacity-sessions", default="120,393", help="resident-session counts shown in T4a_capacity")
+    ap.add_argument("--only-policies", default=None,
+                    help="comma-separated row policy names; with it, only T4a_capacity is written, as "
+                         "T4a_capacity_by_regime_<suffix>.png, without the floor/ceiling band")
+    ap.add_argument("--suffix", default="subset")
     a = ap.parse_args()
     global WATERMARK
     WATERMARK = a.watermark
     out = pathlib.Path(a.out); out.mkdir(parents=True, exist_ok=True)
     df_all = load_rows(a.rows)
     df = df_all[df_all["arrival_window_s"] == PRESSURE_WINDOW_S].reset_index(drop=True)
+    if a.only_policies:
+        fig_t4a_capacity(df, out, tuple(int(x) for x in a.capacity_sessions.split(",")),
+                         only=tuple(a.only_policies.split(",")), suffix="_" + a.suffix, band=False)
+        print(f"wrote T4a_capacity_by_regime_{a.suffix}.png")
+        return
     st = df_all[df_all["arrival_window_s"] >= STATIONARY_WINDOW_S].reset_index(drop=True)
     cols = ["device", "regime", "policy", "sessions", "n_requests", "hit_rate", "blocked", "evictions", "sim_span_s",
             "gpu_busy_s", "gpu_util", "offered_req_s", "achieved_req_s", "capacity_req_s", "span_stretch",
