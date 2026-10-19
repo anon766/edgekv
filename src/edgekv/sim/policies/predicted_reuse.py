@@ -65,6 +65,7 @@ class PredictedReuseDrop(LRULeafDrop):
             raise ValueError(predictor)
         self.gaps_all: list[float] = [CODING_MEDIAN_GAP_S]        # sorted, seeded like ewma
         self.gaps_s: dict = collections.defaultdict(list)       # sid -> sorted
+        self._memo_t, self._memo = None, {}                      # per-select_victim key memo
         self.predictor = predictor
         self.name = f"pred-reuse-{predictor}"
         self.pool = pool
@@ -130,29 +131,43 @@ class PredictedReuseDrop(LRULeafDrop):
         bisect.insort(self.gaps_all, actual)
         bisect.insort(self.gaps_s[session_id], actual)
 
+    def _session_key(self, s, t: float) -> float:
+        """When session `s` is next expected to need its KV, as of time t."""
+        t0 = self.stall_start.get(s)
+        if t0 is None:
+            return t                            # not stalled: about to be used
+        if self.predictor == "cond":
+            return t + self._remaining(s, t - t0)
+        v = self.predicted.get(s, t)
+        if v <= t:
+            # overdue: never "needed now". Away longer than predicted means at least
+            # as long again is the better bet, so remaining = max(prediction, elapsed).
+            v = t + max(self.pred_dur.get(s, 0.0), t - t0)
+        return v
+
     def _key(self, cache, b, t: float) -> float:
         nd = cache.node[b]
         if not nd.sess:
             return nd.last                      # orphan: LRU order
+        memo = self._memo if self._memo_t == t else None
         best = None
         for s in nd.sess:
-            t0 = self.stall_start.get(s)
-            if t0 is None:
-                v = t                           # not stalled: about to be used
-            elif self.predictor == "cond":
-                v = t + self._remaining(s, t - t0)
+            if memo is not None and s in memo:
+                v = memo[s]
             else:
-                v = self.predicted.get(s, t)
-                if v <= t:
-                    # overdue: never "needed now". Away longer than predicted means at least
-                    # as long again is the better bet, so remaining = max(prediction, elapsed).
-                    v = t + max(self.pred_dur.get(s, 0.0), t - t0)
+                v = self._session_key(s, t)
+                if memo is not None:
+                    memo[s] = v
             if best is None or v < best:
                 best = v                        # a block is needed when its EARLIEST holder returns
         return best
 
     def select_victim(self, cache, tier: str, t: float):
         self.victim_calls += 1
+        # one key per session per call: the 256-block pool holds blocks of few sessions, and
+        # `cond`'s bisect per block made 393-session cells take hours (2026-10-19). Decisions
+        # are identical; the memo is only valid within this call (state changes between calls).
+        self._memo_t, self._memo = t, {}
         pool = self.sample_leaves(cache, self.pool, tier=tier)
         if not pool:
             return super().select_victim(cache, tier, t)
