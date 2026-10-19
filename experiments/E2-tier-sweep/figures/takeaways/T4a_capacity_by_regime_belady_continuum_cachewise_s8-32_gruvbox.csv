@@ -7,10 +7,10 @@ sessions,regime,policy,capacity_req_s
 8,lab_fast,pin-ttl-learned,1.7115997595763566
 8,lab_mid,pin-ttl-learned,1.4640320967670364
 8,lab_slow,pin-ttl-learned,1.3465770315556946
-8,coding,pred-reuse-ewma,0.6948076072244086
-8,lab_fast,pred-reuse-ewma,0.5923018219470851
-8,lab_mid,pred-reuse-ewma,0.686003490818759
-8,lab_slow,pred-reuse-ewma,0.2884191678978676
+8,coding,pred-reuse-cond,1.4958110731119698
+8,lab_fast,pred-reuse-cond,1.404885980712207
+8,lab_mid,pred-reuse-cond,1.268611022914764
+8,lab_slow,pred-reuse-cond,1.1511971857612084
 16,coding,Belady-leaf (offline),1.4963775151438514
 16,lab_fast,Belady-leaf (offline),1.1853492290540368
 16,lab_mid,Belady-leaf (offline),0.7633900832792874
@@ -19,10 +19,10 @@ sessions,regime,policy,capacity_req_s
 16,lab_fast,pin-ttl-learned,0.7325347980163662
 16,lab_mid,pin-ttl-learned,0.3666466374195009
 16,lab_slow,pin-ttl-learned,0.36788166369969505
-16,coding,pred-reuse-ewma,0.18007188767325627
-16,lab_fast,pred-reuse-ewma,0.19221007307794788
-16,lab_mid,pred-reuse-ewma,0.13531470286681724
-16,lab_slow,pred-reuse-ewma,0.13786942775298905
+16,coding,pred-reuse-cond,0.9053418324529452
+16,lab_fast,pred-reuse-cond,0.670948599044559
+16,lab_mid,pred-reuse-cond,0.3961129801905534
+16,lab_slow,pred-reuse-cond,0.39831578592497746
 32,coding,Belady-leaf (offline),1.1318498241075683
 32,lab_fast,Belady-leaf (offline),0.36764111574888325
 32,lab_mid,Belady-leaf (offline),0.3002817828662914
@@ -31,7 +31,7 @@ sessions,regime,policy,capacity_req_s
 32,lab_fast,pin-ttl-learned,0.1856342040737439
 32,lab_mid,pin-ttl-learned,0.14586103426134092
 32,lab_slow,pin-ttl-learned,0.14564865702364047
-32,coding,pred-reuse-ewma,0.12192687592175522
-32,lab_fast,pred-reuse-ewma,0.10496888996529277
-32,lab_mid,pred-reuse-ewma,0.08830233911139398
-32,lab_slow,pred-reuse-ewma,0.07584646006574539
+32,coding,pred-reuse-cond,0.5921801896803023
+32,lab_fast,pred-reuse-cond,0.19242711812573068
+32,lab_mid,pred-reuse-cond,0.15657171714630402
+32,lab_slow,pred-reuse-cond,0.16357177295685477
