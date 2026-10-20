@@ -1698,3 +1698,40 @@ measurement, 120 sessions; a quarter of consecutive requests reuse < half their 
 other oracle (`pred_known`) uses lets those age out; (3) the local-demotion gain is the tier's, not the rule's.
 Trace stat and the five-policy figures: `T4a_capacity_by_regime_five_s30-120*.png`, `T4d_*_five_*.png`;
 explainer artifact https://claude.ai/artifact/BaxzkqsQApiG2imHhqxiZv.
+
+## 2026-10-20 — claude — Declared step duration with synthetic timing error: one new line on the 8/16/32-session capacity figure
+
+**Ask (dax):** a realistically implementable version of the `pred_known` arm (an oracle on the current
+step's length) that uses what an equipment interface could declare, with a literature-informed error
+model, as one extra line on `T4a_capacity_by_regime_belady_continuum_cachewise_s8-32_gruvbox.png`; cap 3 h.
+
+**Done.** `DeclaredNoise` + predictor `"declared"` in `sim/policies/predicted_reuse.py` (declaration
+`d × (1+e)` fixed per (session, stall); 95 % U(±10 %), 5 % ±U(20–50 %); exact when `noise=None`);
+registry keys `pred_declared_s0/s1/s2` (error seeds) and `pred_declared_m10/p10` (fixed ∓10 %), all in
+`ORACLE_POLICIES`; `one_cell` disables the noise in coding; row field `declared_noise`;
+`throughput_figs` plots the three seeds as one group line (mean, min–max band) with a caption line;
+`declared_noise_diag.py` (eviction log, victims' later fate from the trace, first differing decisions).
+Tests: `tests/test_retention_proxies.py` (+5). Jobs: 14221637 (36 cells, 95 s), 14221638 (4 cells, 49 s),
+diagnostic srun 14221659/14221853, figures 14221806-ish, check.sh 14221660.
+
+**Checks.** Coding cells of all three seeds field-for-field identical to `pred_known` (bypass works, and
+the plumbing is the same arm). Realised noise per lab cell: mean e within ±0.004, 50–52 % negative,
+4.5–5.4 % outliers, |declared/actual| geometric mean 1.065–1.072; fixed arms exactly 1/0.9 and 1.1.
+The three pre-existing lines' CSV values are unchanged (two columns added).
+
+**Result.** The noisy arm keeps 90–97 % of the exact arm's gain over LRU at 16 and 32 sessions in all
+three lab regimes (0.7–2.4 % capacity lost); at 8 sessions the exact arm is within 3 % of LRU, so there is
+nothing to lose and seed spread dominates. **My pre-registered expectation was wrong on magnitude**: I
+expected a −10 % declaration to cost most of the gain through the overdue re-keying (a session declared
+short is keyed "furthest away" during its last tenth). It does exactly that (8.8 % of victims overdue at
+32 sessions lab_slow, first differing decision evicts a session back in 472 s instead of one back in
+3,585 s, earliest-decile time-to-reuse of evicted blocks 2,664 s vs 4,305 s), but the exposure is one tenth
+of each stall and one recompute per exposure: 3.4 % of capacity. +10 % is 1.1 % *above* exact (the exact
+declaration is not an optimum: it orders by return time, not by the blocks that will be reused).
+Write-up `experiments/E2-tier-sweep/result.md` §5b.14; takeaways README row.
+
+**Failures / notes.** None of the runs failed. The smoke run's output went to the scratchpad on the
+compute node (not visible from the login node); harmless, the sweep writes to `results/t4`. First
+diagnostic listing printed five evictions of the same request as five "decisions"; fixed to one per
+eviction instant and rerun. Not done: a robust (interval-tolerant) overdue rule — stated as the one design
+implication, not implemented, as the brief asked.

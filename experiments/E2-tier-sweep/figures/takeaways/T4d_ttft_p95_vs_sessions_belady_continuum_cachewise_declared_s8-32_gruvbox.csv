@@ -1,0 +1,49 @@
+regime,sessions,policy,ttft_p95
+coding,8,Belady-leaf (offline),1.3773170624
+coding,16,Belady-leaf (offline),1.3773170624
+coding,32,Belady-leaf (offline),1.6755982016000002
+coding,8,pin-ttl-learned,1.403017459456
+coding,16,pin-ttl-learned,1.6687514805760002
+coding,32,pin-ttl-learned,3.532169077504
+coding,8,pred-reuse-cond,1.5806468738560002
+coding,16,pred-reuse-cond,2.309238650624
+coding,32,pred-reuse-cond,5.450349931264
+coding,8,pred-reuse-declared,1.527261977344
+coding,16,pred-reuse-declared,1.6075774144000003
+coding,32,pred-reuse-declared,2.537138434816
+lab_fast,8,Belady-leaf (offline),1.3773170624
+lab_fast,16,Belady-leaf (offline),1.7376651138560002
+lab_fast,32,Belady-leaf (offline),15.914707453696
+lab_fast,8,pin-ttl-learned,1.5472069096960002
+lab_fast,16,pin-ttl-learned,3.1129240000000005
+lab_fast,32,pin-ttl-learned,33.923951777536004
+lab_fast,8,pred-reuse-cond,1.6278794851840002
+lab_fast,16,pred-reuse-cond,5.177496657664
+lab_fast,32,pred-reuse-cond,29.981098898176
+lab_fast,8,pred-reuse-declared,1.5739489605120003
+lab_fast,16,pred-reuse-declared,2.7963978312533335
+lab_fast,32,pred-reuse-declared,21.652076016725335
+lab_mid,8,Belady-leaf (offline),1.3773170624
+lab_mid,16,Belady-leaf (offline),3.1827372643840004
+lab_mid,32,Belady-leaf (offline),20.515648573184002
+lab_mid,8,pin-ttl-learned,1.560553133824
+lab_mid,16,pin-ttl-learned,14.7733514176
+lab_mid,32,pin-ttl-learned,42.671212239616
+lab_mid,8,pred-reuse-cond,2.0159073328640003
+lab_mid,16,pred-reuse-cond,15.090250710784002
+lab_mid,32,pred-reuse-cond,35.2199847616
+lab_mid,8,pred-reuse-declared,1.6392443911680001
+lab_mid,16,pred-reuse-declared,7.962076782677333
+lab_mid,32,pred-reuse-declared,23.98366155136
+lab_slow,8,Belady-leaf (offline),1.3773170624
+lab_slow,16,Belady-leaf (offline),3.2886476224
+lab_slow,32,Belady-leaf (offline),19.502437897984
+lab_slow,8,pin-ttl-learned,1.5806468738560002
+lab_slow,16,pin-ttl-learned,17.303944727296003
+lab_slow,32,pin-ttl-learned,40.442091364096
+lab_slow,8,pred-reuse-cond,2.247837980416
+lab_slow,16,pred-reuse-cond,14.598685126400001
+lab_slow,32,pred-reuse-cond,31.7068702144
+lab_slow,8,pred-reuse-declared,1.8030956022613334
+lab_slow,16,pred-reuse-declared,8.596908858453334
+lab_slow,32,pred-reuse-declared,23.638618116864006

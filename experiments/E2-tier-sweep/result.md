@@ -825,6 +825,118 @@ state evaluated at trace time; A100 fit and seed 0 only; the 10 s SLO is an assu
 recorded LLM latency is 34 s, which changes none of the lab-regime "none" entries). Twelve embers slices
 (1,572 sessions; mechanisms at 393–786) were preempted at ~2 h and resubmitted with resume at 22:45.
 
+### 5b.14 Declared step duration with synthetic timing error: the retention rule survives ±10 % declarations (`T4a_capacity_by_regime_belady_continuum_cachewise_declared_s8-32_gruvbox.png`, `T4a_capacity_by_regime_declared_vs_known_s8-32_gruvbox.png`, `T4e_declared_noise_diag.{csv,txt}`, `results/t4/sweep_t4decl-j1422163{7,8}_seed0.jsonl`)
+
+**Question (dax, 2026-10-20).** The "retention by declared step duration" arm (`pred_known`) reads the true
+length of each tool call from the trace (engine `oracle_stalls`), so it is an oracle on the current step. A
+lab orchestrator that dispatches the step can *declare* its length, but a declaration is not exact. How much of
+the arm's throughput survives realistic declaration error, and why?
+
+**What the arm is and is not.** It is not Belady. Belady knows every block's next use. The declared arm knows
+(a) when each stalled session returns and (b) that a session's last request is its last (engine gap `None`
+→ never returns), and among the 256 least-recently-used leaves it evicts the block whose earliest-returning
+holder returns last; active sessions are keyed "now"; a session whose declared return has passed is keyed
+`t + max(declared, elapsed)`, i.e. furthest away (the 2026-10-19 overdue rule). This experiment perturbs (a)
+only. (b) remains: a workflow knows when it has ended, so it is implementable, but it is unmeasured oracle
+knowledge here. Nothing is known about which of a returning session's blocks it will reuse (14.7 % are not).
+
+**The error model** (`DeclaredNoise`, `sim/policies/predicted_reuse.py`; registry keys `pred_declared_s{0,1,2}`,
+`pred_declared_m10`, `pred_declared_p10`). At each tool-call start the orchestrator declares
+`d_hat = d × (1 + e)`, drawn once per (session, stall ordinal) and never redrawn: the policy stores only
+`d_hat` and derives remaining time from it and the clock exactly as the exact arm does from `d`. Mixture:
+95 % of gaps `e ~ U(−0.10, +0.10)`; 5 % of gaps a sign chosen equiprobably and `|e| ~ U(0.20, 0.50)`;
+negative `e` declares an earlier return. The ±10 % scale follows the Opentrons OT-2R protocol-timer validation
+(user manual §11.12: five whole-protocol estimate/actual pairs with signed errors −3.3, −7.1, +9.5, −2.2,
+−9.8 %); the tail is motivated by planned/actual workflow durations in the Digital Discovery 2025
+multi-robot scheduling paper (Table 2, e.g. 324 vs 252 min; 10.1039/D4DD00313F). **The uniform shape, the 5 %
+outlier rate and the 20–50 % tail are assumptions, not a fit**: both sources are whole-protocol or
+workflow-schedule discrepancies, not per-step ETA samples, and three seeds do not characterise a rare tail.
+The same model is applied to the three lab regimes. **Coding receives no error** (no literature error model
+exists for coding tool calls): `one_cell` disables the noise there, and the coding cells of all three seeds are
+field-for-field identical to `pred_known`'s (checked on capacity, hit rate, evictions, recomputed tokens at 8,
+16 and 32 sessions). Draws are keyed on `(seed, session, ordinal)`, so the same gap gets the same error at every
+session count; the realised statistics per lab cell are mean `e` within ±0.004, 50–52 % negative, 4.5–5.4 %
+outliers, geometric-mean |declared/actual| 1.065–1.072.
+
+**Pre-registered expectation (written before the rows existed, plan file 2026-10-20).** Under a −10 %
+declaration every session becomes overdue during the last tenth of its real stall and is re-keyed as furthest
+away exactly when it is about to return, so −10 % should cost most of the arm's gain over LRU under pressure
+(16, 32 sessions), +10 % should be nearly harmless, and the mixture should land between. **The rows disagree
+on magnitude**: the mechanism exists and is measurable, but it is small.
+
+**Result** — throughput capacity (req/s, one A100, 64 GB KV, server_only, A100 fit; Belady and LRU from
+§5b.13's rows; declared-noisy = mean of three error seeds, min–max in brackets; "retained" = share of the exact
+arm's gain over LRU that the noisy arm keeps):
+
+| sessions | regime | Belady | exact declaration | declared, synthetic error | Δ vs exact | retained | LRU-leaf |
+|---|---|---|---|---|---|---|---|
+| 8 | coding | 1.778 | 1.722 | 1.722 (anchor, unperturbed) | 0 | — | 1.746 |
+| 8 | lab_fast | 1.778 | 1.554 | 1.546 [1.533, 1.570] | −0.6 % | n/a (exact < LRU) | 1.645 |
+| 8 | lab_mid | 1.764 | 1.471 | 1.437 [1.414, 1.470] | −2.3 % | 3 % | 1.436 |
+| 8 | lab_slow | 1.744 | 1.435 | 1.426 [1.402, 1.447] | −0.7 % | 55 % | 1.414 |
+| 16 | coding | 1.496 | 1.136 | 1.136 (anchor) | 0 | — | 1.181 |
+| 16 | lab_fast | 1.185 | 0.849 | 0.834 [0.813, 0.850] | −1.8 % | 63 % | 0.808 |
+| 16 | lab_mid | 0.763 | 0.562 | 0.558 [0.554, 0.561] | −0.7 % | 97 % | 0.445 |
+| 16 | lab_slow | 0.778 | 0.541 | 0.532 [0.522, 0.542] | −1.7 % | 90 % | 0.445 |
+| 32 | coding | 1.132 | 0.840 | 0.840 (anchor) | 0 | — | 0.803 |
+| 32 | lab_fast | 0.368 | 0.295 | 0.288 [0.281, 0.294] | −2.4 % | 94 % | 0.170 |
+| 32 | lab_mid | 0.300 | 0.258 | 0.253 [0.251, 0.256] | −2.1 % | 95 % | 0.162 |
+| 32 | lab_slow | 0.318 | 0.259 | 0.256 [0.254, 0.256] | −1.3 % | 96 % | 0.173 |
+
+Where the exact arm has a gain to lose (16 and 32 sessions, all three lab regimes) the noisy arm keeps
+90–97 % of it, at a cost of 0.7–2.4 % of capacity; hit rate moves by 0.03–0.3 points. At 8 sessions the exact
+arm itself is within 3 % of LRU (and below LRU in coding and lab_fast, where it evicts whole far-away contexts
+that LRU would have kept partially), so there is little to retain and the seed spread (±1–2 %) is as large as
+the effect. The new line therefore sits on the exact arm's line in the figure, and the relative-to-Belady
+labels of the two are within 1–2 points of each other everywhere.
+
+**Why (two cells, lab_slow at 8 and 32 sessions; `declared_noise_diag.py`, eviction log on, every victim's
+later fate read from the trace):**
+
+| sessions | arm | capacity | Δ vs exact | hit rate | evictions | victims whose holder was overdue | evicted blocks requested again later | p10 of time to that request |
+|---|---|---|---|---|---|---|---|---|
+| 8 | exact | 1.435 | — | 0.9514 | 71,796 | 0 % | 23.1 % | 8,639 s |
+| 8 | −10 % | 1.436 | +0.1 % | 0.9514 | 71,725 | 2.7 % | 23.0 % | 8,140 s |
+| 8 | +10 % | 1.441 | +0.4 % | 0.9513 | 71,916 | 0 % | 23.2 % | 8,314 s |
+| 8 | mixture s0 | 1.403 | −2.3 % | 0.9507 | 73,035 | 0.2 % | 24.4 % | 13,722 s |
+| 32 | exact | 0.259 | — | 0.8284 | 1,241,745 | 0 % | 80.8 % | 4,305 s |
+| 32 | −10 % | 0.250 | −3.4 % | 0.8213 | 1,293,884 | 8.8 % | 81.6 % | 2,664 s |
+| 32 | +10 % | 0.262 | +1.1 % | 0.8302 | 1,228,678 | 0 % | 80.6 % | 4,418 s |
+| 32 | mixture s0 | 0.256 | −1.1 % | 0.8255 | 1,262,879 | 3.7 % | 81.1 % | 3,839 s |
+
+The predicted mechanism is real and visible only in the −10 % arm: 8.8 % of its victims at 32 sessions belong
+to a session already past its declared return (0 % for the exact arm), the first differing decision is exactly
+that case (at t = 7,833 s the exact arm evicts a block of session 17, back in 3,585 s; the −10 % arm evicts a
+block of session 5, overdue, back in 472 s), and the earliest tenth of evicted blocks is needed in 2,664 s
+instead of 4,305 s: useful KV is evicted and recomputed on return (recomputed tokens +4.1 %, evictions +4.2 %).
+But the damage is bounded by construction: a session is overdue only during the last 10 % of its stall, so
+only that slice of each stall is exposed, and each exposure costs one recompute of that session's context.
+At 32 sessions that is 3.4 % of capacity, at 8 sessions nothing (there is almost no eviction while a session
+is in its final tenth). The +10 % arm never triggers the overdue rule and only swaps the order of sessions
+whose returns are within 10 % of each other; it is 1.1 % *above* the exact arm at 32 sessions. The exact
+declaration is not an optimum under this metric: it ranks sessions by return time, but the cost of an eviction
+is the recompute of the blocks the session actually reuses, which is unknown to both arms (80.8 % of the exact
+arm's victims are requested again later), so a small re-ordering can gain as easily as lose. The mixture arm's
+loss (1.1–2.3 %) is the −10 %-type exposure diluted to the half of gaps declared short, plus the occasional
+20–50 % outlier.
+
+**Design implication (one).** The declared-duration rule is robust to declaration error of the size the
+instrument literature suggests; what it is sensitive to is the *overdue* transition, a step function at the
+declared return. A declaration should be consumed as an interval (declared ± its stated tolerance) with the
+"furthest away" re-keying applied only past the interval's upper end; that removes the −10 % exposure at the
+cost of keying a session "imminent" for up to 10 % longer, which the +10 % arm shows to be free. Not
+implemented in this pass.
+
+**Limitations.** Synthetic error (scale literature-motivated, shape assumed); three seeds, no claim about the
+tail; one trace seed; A100 fit; prefill-only GPU; the arm still knows when a session has ended; block reuse
+unknown to every arm; the coding anchor is unperturbed by construction and says nothing about coding
+declaration quality; 8/16/32 sessions only (the 120-session cells of §5b.13 were not rerun).
+
+**Regenerate.** Rows: `sbatch --export=ALL,REGIMES=coding+lab_fast+lab_mid+lab_slow,SESSIONS=8+16+32,POLICIES=pred_declared_s0+pred_declared_s1+pred_declared_s2,TAG=t4decl,JOBS=7 -c 8 --mem=32G -t 01:00:00 scripts/remote/pace/t4_sweep.sbatch`
+(job 14221637, 36 cells, 95 s) and `…REGIMES=lab_slow,SESSIONS=8+32,POLICIES=pred_declared_m10+pred_declared_p10…`
+(14221638, 4 cells, 49 s). Figures: `srun -p cpu-small -c 2 --mem=12G -t 20 bash scripts/remote/pace/t4_figs.sh`.
+Diagnostic: `EDGEKV_ROOT=$PWD PYTHONPATH=$PWD/src srun -p cpu-small -c 4 --mem=24G -t 40 .venv/bin/python -m edgekv.analysis.declared_noise_diag`.
+
 ## 6. What this means
 
 **Established (v1, robust to the cost-model bugs because they push the other way):**
