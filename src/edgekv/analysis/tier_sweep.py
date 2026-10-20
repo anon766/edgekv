@@ -52,7 +52,7 @@ from ..sim.policies.edge_aware import (LRULeafCostAware, LRULeafDemoteLocal, Sta
 from ..sim.policies.lru_leaf import LRULeafDemote, LRULeafDrop
 from ..sim.policies.bounds import INFINITE_BYTES, InfiniteLRU, NoCache
 from ..sim.policies.cachettl import PinTTL
-from ..sim.policies.predicted_reuse import PredictedReuseDrop
+from ..sim.policies.predicted_reuse import DeclaredNoise, PredictedReuseDrop
 from ..sim.policies.return_aware import ReturnAwareLeaf
 from ..traces.agentx_bridge import load_events
 from ..traces.retime import retime_events
@@ -121,13 +121,23 @@ POLICIES = {
     "pred_cond": lambda ev: PredictedReuseDrop("cond"),
     "pred_ewma": lambda ev: PredictedReuseDrop("ewma"),       # superseded 2026-10-19 (overdue bug); kept for the record
     "pred_known": lambda ev: PredictedReuseDrop("known"),
+    # 2026-10-20: the declared-duration arm with synthetic timing error (DeclaredNoise in
+    # predicted_reuse.py): three error seeds for the figure, two fixed errors for the diagnostic.
+    # one_cell disables the noise in the coding regime (no error model exists for coding).
+    "pred_declared_s0": lambda ev: PredictedReuseDrop("declared", noise=DeclaredNoise(0), tag="s0"),
+    "pred_declared_s1": lambda ev: PredictedReuseDrop("declared", noise=DeclaredNoise(1), tag="s1"),
+    "pred_declared_s2": lambda ev: PredictedReuseDrop("declared", noise=DeclaredNoise(2), tag="s2"),
+    "pred_declared_m10": lambda ev: PredictedReuseDrop("declared", noise=DeclaredNoise(fixed_e=-0.10), tag="m10"),
+    "pred_declared_p10": lambda ev: PredictedReuseDrop("declared", noise=DeclaredNoise(fixed_e=+0.10), tag="p10"),
     # 2026-10-19: Masih's return-aware policy (branch mahmed/simulation-code), ported verbatim.
     "return_aware_drop": lambda ev: ReturnAwareLeaf(demote_local=False),
     "return_aware_local": lambda ev: ReturnAwareLeaf(demote_local=True),
 }
 # Policies that need the true stall duration (oracle ablation). Recorded per row.
 ORACLE_POLICIES = {"stall_offload_60", "stall_offload_300", "stall_offload_amort",
-                   "stall_offload_amort_nopf", "pred_known", "return_aware_drop", "return_aware_local"}
+                   "stall_offload_amort_nopf", "pred_known", "return_aware_drop", "return_aware_local",
+                   "pred_declared_s0", "pred_declared_s1", "pred_declared_s2",
+                   "pred_declared_m10", "pred_declared_p10"}
 
 # The committed grid of 2026-09-30 ran with these three; the default sweep keeps them
 # so `--policies` unset still means "the baseline comparison".
@@ -172,8 +182,9 @@ def git_sha() -> str:
         return "unknown"
 
 
-def one_cell(cell: dict) -> dict:
-    """Run a single sweep cell. Module-level so it pickles for a process pool."""
+def one_cell(cell: dict, _policy=None) -> dict:
+    """Run a single sweep cell. Module-level so it pickles for a process pool.
+    `_policy` (diagnostics only) replaces the registry instance, e.g. one with an eviction log."""
     calib, _sha = load_calibration(cell.get("gpu_calib", "pace_gpu"))
     gpu_model = cell.get("gpu_model", "none")
     # kv_bytes_scale < 1 models a quantised KV (0.5 = int8, 0.25 = int4) against the
@@ -224,7 +235,11 @@ def one_cell(cell: dict) -> dict:
         stack.uncalibrated_tiers = list(stack.uncalibrated_tiers) + [f"edge_prefill_x{slow:g}"]
 
     t0 = time.time()
-    pol = POLICIES[cell["policy"]](ev)
+    pol = _policy if _policy is not None else POLICIES[cell["policy"]](ev)
+    if cell["regime"] == "coding" and getattr(pol, "noise", None) is not None:
+        # No literature error model exists for coding tool calls: the declared arm declares
+        # exactly there, so its coding cell equals pred_known's (that equality is a check).
+        pol.noise = None
     r = Engine(ev, stack, pol, bs, kvb, calib,
                occupancy_every=0, legacy=legacy,
                oracle_stalls=cell["policy"] in ORACLE_POLICIES,
@@ -242,6 +257,7 @@ def one_cell(cell: dict) -> dict:
            "block_size": bs, "kv_bytes_per_token": kvb,
            "device_blocks": int(cell["device_bytes"] / (bs * kvb)),
            "oracle_stalls": cell["policy"] in ORACLE_POLICIES,
+           "declared_noise": (pstats or {}).get("declared_noise") if isinstance(pstats, dict) else None,
            "data_footprint_sha": fp.sha256,
            **gpu,
            "wall_s": round(time.time() - t0, 1)}
@@ -406,6 +422,7 @@ def main() -> None:
     # Expensive cells first so the tail of the run is short ones, not one straggler.
     cost_rank = {"lru_drop": 0, "belady": 0, "nocache": 0, "lru_infinite": 0,
                  "ttl_2s": 1, "ttl_300s": 1, "ttl_learned": 2, "pred_cond": 1, "pred_ewma": 1, "pred_known": 1,
+                 "pred_declared_s0": 1, "pred_declared_s1": 1, "pred_declared_s2": 1, "pred_declared_m10": 1, "pred_declared_p10": 1,
                  "return_aware_drop": 1, "return_aware_local": 2, "stall_offload_60": 1, "stall_offload_300": 1,
                  "stall_offload_amort": 1, "stall_offload_amort_nopf": 1,
                  "lru_demote_local": 2, "lru_cost_aware": 2, "lru_demote": 3,

@@ -21,6 +21,8 @@ from __future__ import annotations
 import argparse
 import glob
 import json
+import textwrap
+import warnings
 import pathlib
 
 import matplotlib
@@ -57,13 +59,24 @@ POLICY = {
     "pred-reuse-cond":      ("predicted reuse, remaining time from the session's gap history (CacheWise proxy)", C["violet"], "policy"),
     "pred-reuse-ewma":      ("predicted reuse, EWMA (first proxy; superseded: overdue sessions were never evicted)", C["muted"], "superseded"),
     "pred-reuse-known":     ("retention by declared step duration (oracle on the current step)", C["aqua"], "policy"),
+    # 2026-10-20: the declared arm with synthetic timing error. The three seeds are plotted as one
+    # line (seed mean, min-max band) under the group name; the fixed +-10 % arms are diagnostics only.
+    "pred-reuse-declared":  ("declared duration, synthetic timing error (seed mean; band = min-max of 3 seeds)", C["green"], "policy"),
+    "pred-reuse-declared-s0": ("declared duration, error seed 0", C["green"], "member"),
+    "pred-reuse-declared-s1": ("declared duration, error seed 1", C["green"], "member"),
+    "pred-reuse-declared-s2": ("declared duration, error seed 2", C["green"], "member"),
+    "pred-reuse-declared-m10": ("declared duration, every declaration 10 % short (diagnostic)", C["muted"], "diag"),
+    "pred-reuse-declared-p10": ("declared duration, every declaration 10 % long (diagnostic)", C["muted"], "diag"),
     "return-aware-leaf(drop)": ("return-aware, drop (Masih; absence score over exact heaps)", C["yellow"], "policy"),
     "return-aware-leaf":    ("return-aware, demote within host (Masih)", C["yellow"], "offload"),
 }
+GROUPS = {"pred-reuse-declared": ("pred-reuse-declared-s0", "pred-reuse-declared-s1", "pred-reuse-declared-s2")}
 MARKER = {"LRU-leaf": "o", "Belady-leaf (offline)": "D", "pin-ttl-2s": "s", "pin-ttl-300s": "s",
           "pin-ttl-learned": "s", "pred-reuse-cond": "^", "pred-reuse-ewma": "^", "pred-reuse-known": "^",
+          "pred-reuse-declared": "P",
           "return-aware-leaf(drop)": "v", "return-aware-leaf": "v"}
-LINESTYLE = {"pin-ttl-2s": (0, (4, 2)), "pin-ttl-learned": (0, (1, 1.5))}     # dashed where a proxy sits on LRU
+LINESTYLE = {"pin-ttl-2s": (0, (4, 2)), "pin-ttl-learned": (0, (1, 1.5)),      # dashed where a proxy sits on LRU
+             "pred-reuse-declared": (0, (5, 1.5, 1, 1.5))}
 # Alternative data palette (Gruvbox, light-mode "faded"/"neutral" steps). Blue / yellow / red for
 # the three-policy figures is the classic colour-vision-safe triad; the rest stay distinct hues.
 # Validator not run (no node on PACE); hues chosen for deuteranope separation by lightness too.
@@ -73,6 +86,8 @@ PALETTES = {
         "Belady-leaf (offline)": "#076678", "pin-ttl-2s": "#af3a03", "pin-ttl-300s": "#9d0006",
         "pin-ttl-learned": "#d79921", "pred-reuse-cond": "#9d0006", "pred-reuse-ewma": "#928374", "pred-reuse-known": "#79740e",
         "return-aware-leaf(drop)": "#8f3f71", "return-aware-leaf": "#8f3f71",
+        "pred-reuse-declared": "#427b58", "pred-reuse-declared-s0": "#427b58", "pred-reuse-declared-s1": "#427b58",
+        "pred-reuse-declared-s2": "#427b58",
     },
 }
 
@@ -81,6 +96,22 @@ def apply_palette(name: str) -> None:
     for pol, col in PALETTES[name].items():
         label, _, kind = POLICY[pol]
         POLICY[pol] = (label, col, kind)
+
+
+def present(pol: str, names) -> bool:
+    """Is this policy (or every member of this group) in the row set?"""
+    names = set(names)
+    return all(m in names for m in GROUPS[pol]) if pol in GROUPS else pol in names
+
+
+def series(g: pd.DataFrame, pol: str, keys, key_col: str, col: str):
+    """(mean, lo, hi) of `col` per key for a policy; for a group, the mean over its members and
+    the member min/max (lo == hi == mean for a plain policy)."""
+    members = GROUPS.get(pol, (pol,))
+    per = np.array([[g[(g[key_col] == k) & (g["policy"] == m)][col].mean() for k in keys] for m in members])
+    with warnings.catch_warnings():
+        warnings.simplefilter("ignore", RuntimeWarning)       # all-NaN member columns are expected
+        return np.nanmean(per, axis=0), np.nanmin(per, axis=0), np.nanmax(per, axis=0)
 T4B_YMAX = 1e4          # seconds; past the knee the open queue explodes, the curve is clipped here
 
 
@@ -220,7 +251,8 @@ def fig_t4a_capacity(df: pd.DataFrame, out: pathlib.Path, at_sessions: tuple[int
     `only` restricts the policy lines (row names); `band` draws the floor/ceiling band."""
     fig, axes = plt.subplots(1, len(at_sessions), figsize=(5.2 * len(at_sessions) + 0.5, 5.6), sharey=True)
     axes = np.atleast_1d(axes)
-    fig.subplots_adjust(top=0.80, bottom=0.25, left=0.08, right=0.99, wspace=0.08)
+    declared = bool(only) and "pred-reuse-declared" in only
+    fig.subplots_adjust(top=0.80, bottom=0.30 if declared else 0.25, left=0.08, right=0.99, wspace=0.08)
     rows_out = []
     for ax, n in zip(axes, at_sessions):
         g = df[df["sessions"] == n]
@@ -228,7 +260,7 @@ def fig_t4a_capacity(df: pd.DataFrame, out: pathlib.Path, at_sessions: tuple[int
         regs = [r for r in REGIMES if not g[(g["regime"] == r) & (g["policy"] == "LRU-leaf")].empty]
         x = np.arange(len(regs))
         def val(pol):
-            return np.array([g[(g["regime"] == r) & (g["policy"] == pol)]["capacity_req_s"].mean() for r in regs])
+            return series(g, pol, regs, "regime", "capacity_req_s")[0]
         lo, hi = val("no-cache"), val("LRU-leaf-infinite")
         if band and np.isfinite(lo).any() and np.isfinite(hi).any():
             ax.fill_between(x, lo, hi, color=C["grid"], alpha=0.6, lw=0, zorder=0,
@@ -236,11 +268,13 @@ def fig_t4a_capacity(df: pd.DataFrame, out: pathlib.Path, at_sessions: tuple[int
             ax.plot(x, lo, color=C["muted"], lw=1.0, ls=":"); ax.plot(x, hi, color=C["ink"], lw=1.0, ls=":")
         ref = val("Belady-leaf (offline)") if (only and "Belady-leaf (offline)" in only) else None
         for pol, (label, col, kind) in POLICY.items():
-            if kind != "policy" or pol not in set(g["policy"]) or (only and pol not in only):
+            if kind != "policy" or not present(pol, g["policy"]) or (only and pol not in only):
                 continue
-            ys = val(pol)
+            ys, ylo, yhi = series(g, pol, regs, "regime", "capacity_req_s")
             if not np.isfinite(ys).any():
                 continue
+            if pol in GROUPS:
+                ax.fill_between(x, ylo, yhi, color=col, alpha=0.18, lw=0, zorder=2)
             ax.plot(x, ys, color=col, lw=1.6, ls=LINESTYLE.get(pol, "-"), marker=MARKER.get(pol, "o"), ms=7, label=label, zorder=3)
             if ref is not None and pol != "Belady-leaf (offline)":
                 # shortfall against the oracle, in percent of the oracle's capacity
@@ -248,8 +282,9 @@ def fig_t4a_capacity(df: pd.DataFrame, out: pathlib.Path, at_sessions: tuple[int
                     if np.isfinite(yi) and np.isfinite(yr) and yr > 0:
                         ax.annotate(f"{100 * (yi / yr - 1):+.0f} %", (xi, yi), xytext=(6, -3), textcoords="offset points",
                                     fontsize=6.8, color=col, va="top", ha="left")
-            for r, y in zip(regs, ys):
-                rows_out.append({"sessions": n, "regime": r, "policy": pol, "capacity_req_s": y})
+            for r, y, l_, h_ in zip(regs, ys, ylo, yhi):
+                rows_out.append({"sessions": n, "regime": r, "policy": pol, "capacity_req_s": y,
+                                 "capacity_min": l_, "capacity_max": h_})
         for pol in ("no-cache", "LRU-leaf-infinite"):
             if band:
                 for r, y in zip(regs, val(pol)):
@@ -268,6 +303,13 @@ def fig_t4a_capacity(df: pd.DataFrame, out: pathlib.Path, at_sessions: tuple[int
                       transform=axes[-1].transAxes, ha="right", va="top", fontsize=6.8, color=C["ink2"])
     h, l = axes[0].get_legend_handles_labels()
     fig.legend(h, l, fontsize=7.2, loc="lower center", ncol=2, frameon=False, bbox_to_anchor=(0.5, 0.0))
+    if declared:
+        note = ("Declared duration: the orchestrator declares each lab step's length when it dispatches it; the declaration "
+                "carries SYNTHETIC error (95 % of gaps ±10 %, 5 % ±20–50 %, uniform; scale from the Opentrons protocol-timer "
+                "validation, shape assumed; three error seeds). Coding declares exactly: no error model exists for coding tool "
+                "calls. The arm still knows when a session has ended; it knows nothing about which blocks a session will reuse.")
+        fig.text(0.08, 0.145, "\n".join(textwrap.wrap(note, int(fig.get_figwidth() * 15))), ha="left", va="top",
+                 fontsize=6.8, color=C["ink2"], linespacing=1.3, transform=fig.transFigure)
     _frame(fig, "Takeaway 4 — retention policies that misjudge the timescale lose their throughput",
            "One A100 (64 GB KV), one host, no network link: the same AgentX requests with only the tool-call gaps rescaled. "
            "GPU time per request = prefill of the tokens the cache missed (measured A100 fit) plus the measured context term "
@@ -321,7 +363,7 @@ def fig_t4d_ttft_bars(df: pd.DataFrame, out: pathlib.Path, only: tuple[str, ...]
     is the Engine's own p95 TTFT (no GPU queueing; what a request costs on an idle GPU) by
     default; `ttft_q_p95` adds the queue wait and is only meaningful on stationary rows."""
     regs = [r for r in REGIMES if r in set(df["regime"])]
-    pols = [p for p in POLICY if p in only and p in set(df["policy"])]
+    pols = [p for p in POLICY if p in only and present(p, df["policy"])]
     ns = sorted(set(df[df["policy"].isin(pols)]["sessions"])) if sessions is None else list(sessions)
     ns = [n for n in ns if not df[(df["sessions"] == n) & (df["policy"].isin(pols))].empty]
     fig, axes = plt.subplots(1, len(regs), figsize=(3.6 * len(regs) + 0.8, 5.4), sharey=True)
@@ -335,7 +377,7 @@ def fig_t4d_ttft_bars(df: pd.DataFrame, out: pathlib.Path, only: tuple[str, ...]
         g = df[df["regime"] == reg]
         vals = {}
         for i, pol in enumerate(pols):
-            ys = np.array([g[(g["sessions"] == n) & (g["policy"] == pol)][metric].mean() for n in ns])
+            ys = series(g, pol, ns, "sessions", metric)[0]
             vals[pol] = ys
             ax.bar(x + (i - (len(pols) - 1) / 2) * w, ys, width=w * 0.92, color=POLICY[pol][1], label=POLICY[pol][0], zorder=3)
             for n, y in zip(ns, ys):

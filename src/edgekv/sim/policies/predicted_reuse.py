@@ -26,6 +26,16 @@ How it maps onto this engine:
                               what a lab orchestrator that schedules the step can declare.
                               This is the "duration is known, not predicted" arm, the
                               headroom a timescale-aware retention policy has.
+                       declared (2026-10-20) the same declaration with synthetic error: at stall
+                              start the orchestrator declares d_hat = d * (1 + e), drawn ONCE per
+                              (session, stall ordinal) from `DeclaredNoise`; the policy keeps only
+                              d_hat and derives remaining time from it and the elapsed wait,
+                              exactly as `known` does from d. The true d is never stored. With
+                              `noise=None` it is `known` decision for decision (the coding regime
+                              runs it that way: no error model exists for coding tool calls).
+                              What stays oracular: a session's last request is known to be its
+                              last (gap None -> never returns), as for `known`; nothing is known
+                              about which blocks a returning session will touch.
   overdue         -> a session whose predicted return has passed is NOT "needed now". The
                      first version keyed it on its stale prediction, which sorts it before
                      every session with a future prediction, so it was never evicted and the
@@ -50,24 +60,75 @@ from .lru_leaf import LRULeafDrop
 
 import bisect
 import collections
+import random
 
 CODING_MEDIAN_GAP_S = 0.304     # calibration/tool_latency.yaml p50 per-round tool time
 EWMA_ALPHA = 0.5
 COND_MIN_SAMPLES = 3
 
 
+class DeclaredNoise:
+    """Synthetic error on a declared step duration: d_hat = d * (1 + e), one draw per
+    (session, stall ordinal), so a declaration is fixed for the life of the stall and the same
+    gap gets the same error at every session count and in every compared arm.
+
+    Mixture (seeded): 95 % of gaps e ~ U(-0.10, +0.10); 5 % of gaps a sign chosen equiprobably
+    and |e| ~ U(0.20, 0.50). Negative e declares an EARLIER return than the truth.
+    The +-10 % scale follows the Opentrons OT-2R protocol-timer validation (user manual s11.12:
+    five whole-protocol estimate/actual pairs with signed errors -3.3 %, -7.1 %, +9.5 %, -2.2 %,
+    -9.8 %); the larger tail is motivated by planned/actual workflow durations in the Digital
+    Discovery 2025 multi-robot scheduling paper (Table 2, e.g. 324 vs 252 min, 10.1039/D4DD00313F).
+    The uniform shape, the 5 % outlier rate and the 20-50 % tail are ASSUMPTIONS, not a fit: those
+    sources are whole-protocol and workflow-schedule discrepancies, not per-step ETA samples.
+
+    `fixed_e` replaces the draw by a constant (the -10 % / +10 % diagnostics)."""
+
+    def __init__(self, seed: int | None = 0, fixed_e: float | None = None,
+                 p_outlier: float = 0.05, inlier: float = 0.10, tail: tuple[float, float] = (0.20, 0.50)):
+        self.seed, self.fixed_e = seed, fixed_e
+        self.p_outlier, self.inlier, self.tail = p_outlier, inlier, tail
+
+    def e_for(self, sid, k: int) -> float:
+        if self.fixed_e is not None:
+            return self.fixed_e
+        # hash((seed, sid, k)) is stable across processes for ints (unlike str hashing).
+        rng = random.Random(hash((int(self.seed), int(sid), int(k))))
+        if rng.random() < self.p_outlier:
+            mag = rng.uniform(*self.tail)
+            return mag if rng.random() < 0.5 else -mag
+        return rng.uniform(-self.inlier, self.inlier)
+
+    def is_outlier(self, e: float) -> bool:
+        return abs(e) > self.inlier + 1e-12
+
+    def describe(self) -> str:
+        if self.fixed_e is not None:
+            return f"fixed{self.fixed_e:+.2f}"
+        return f"mixture-s{self.seed}"
+
+
 class PredictedReuseDrop(LRULeafDrop):
     """Evict the block whose session is predicted to return furthest in the future."""
 
-    def __init__(self, predictor: str = "cond", pool: int = 256, sim=None):
+    def __init__(self, predictor: str = "cond", pool: int = 256, sim=None,
+                 noise: "DeclaredNoise | None" = None, tag: str | None = None,
+                 log_evictions: bool = False):
         super().__init__(sim)
-        if predictor not in ("cond", "ewma", "known"):
+        if predictor not in ("cond", "ewma", "known", "declared"):
             raise ValueError(predictor)
+        self.noise = noise if predictor == "declared" else None
+        self.stall_ord: dict = collections.defaultdict(int)     # sid -> stalls seen so far
+        self.declared_n = 0
+        self.declared_e_sum = 0.0
+        self.declared_neg = 0
+        self.declared_outlier = 0
+        self.log_evictions = log_evictions
+        self.evict_log: list = []        # (t, block, holders, key, any holder overdue)
         self.gaps_all: list[float] = [CODING_MEDIAN_GAP_S]        # sorted, seeded like ewma
         self.gaps_s: dict = collections.defaultdict(list)       # sid -> sorted
         self._memo_t, self._memo = None, {}                      # per-select_victim key memo
         self.predictor = predictor
-        self.name = f"pred-reuse-{predictor}"
+        self.name = f"pred-reuse-{predictor}" + (f"-{tag}" if tag else "")
         self.pool = pool
         self.ewma: dict = {}             # sid -> smoothed gap
         self.stall_start: dict = {}      # sid -> t
@@ -90,6 +151,19 @@ class PredictedReuseDrop(LRULeafDrop):
             # the orchestrator knows the session is finished, so its KV is never needed.
             # The registry runs this arm with oracle_stalls=True (ORACLE_POLICIES).
             return float("inf") if expected is None else float(expected)
+        if self.predictor == "declared":
+            # The orchestrator's declaration: exact when noise is None (coding, and the
+            # zero-error check), otherwise d * (1 + e) with e fixed per (session, stall).
+            if expected is None:
+                return float("inf")          # the workflow knows it has ended (stated oracle knowledge)
+            k = self.stall_ord[sid]
+            e = 0.0 if self.noise is None else self.noise.e_for(sid, k)
+            if self.noise is not None:
+                self.declared_n += 1
+                self.declared_e_sum += e
+                self.declared_neg += e < 0
+                self.declared_outlier += self.noise.is_outlier(e)
+            return float(expected) * (1.0 + e)
         if self.predictor == "cond":
             return self._remaining(sid, 0.0)
         return self.ewma.get(sid, CODING_MEDIAN_GAP_S)
@@ -108,6 +182,7 @@ class PredictedReuseDrop(LRULeafDrop):
 
     def on_tool_call_start(self, cache, session_id, t: float, expected_duration) -> None:
         d = self._predict(session_id, expected_duration)
+        self.stall_ord[session_id] += 1
         self.stall_start[session_id] = t
         self.pred_dur[session_id] = d
         self.predicted[session_id] = t + d
@@ -178,10 +253,14 @@ class PredictedReuseDrop(LRULeafDrop):
             v = self._key(cache, b, t)
             if best_v is None or v > best_v:
                 best, best_v = b, v
-        if any(s in self.stall_start for s in cache.node[best].sess):
+        holders = cache.node[best].sess
+        if any(s in self.stall_start for s in holders):
             self.evicted_stalled += 1
         else:
             self.evicted_active += 1
+        if self.log_evictions:
+            overdue = any(s in self.stall_start and self.predicted.get(s, t) <= t for s in holders)
+            self.evict_log.append((t, best, tuple(holders), best_v, overdue))
         return best
 
     def place(self, cache, block, t: float, stack) -> Decision:
@@ -194,4 +273,10 @@ class PredictedReuseDrop(LRULeafDrop):
                 "mean_abs_factor": math.exp(self.log_ratio_abs_sum / self.n_pred) if self.n_pred else None,
                 "over": self.over, "under": self.under,
                 "victim_calls": self.victim_calls, "evicted_stalled": self.evicted_stalled,
-                "evicted_active": self.evicted_active}
+                "evicted_active": self.evicted_active,
+                **({"declared_noise": self.noise.describe() if self.noise else "none",
+                    "declared_n": self.declared_n,
+                    "declared_mean_e": (self.declared_e_sum / self.declared_n) if self.declared_n else None,
+                    "declared_frac_neg": (self.declared_neg / self.declared_n) if self.declared_n else None,
+                    "declared_frac_outlier": (self.declared_outlier / self.declared_n) if self.declared_n else None}
+                   if self.predictor == "declared" else {})}

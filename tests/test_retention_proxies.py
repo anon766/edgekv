@@ -7,7 +7,7 @@ from edgekv.sim.engine import Engine
 from edgekv.sim.policies.belady import BeladyLeaf, next_use_index
 from edgekv.sim.policies.cachettl import PinTTL
 from edgekv.sim.policies.lru_leaf import LRULeafDrop
-from edgekv.sim.policies.predicted_reuse import PredictedReuseDrop
+from edgekv.sim.policies.predicted_reuse import DeclaredNoise, PredictedReuseDrop
 
 TPB, KVB = 64, 57_344
 BLOCK = TPB * KVB
@@ -123,3 +123,70 @@ def test_registry_names_and_oracle_flag():
         assert key in ts.POLICIES
         assert ts.POLICY_NAMES[ts.POLICIES[key]([]).name] == key
     assert "pred_known" in ts.ORACLE_POLICIES and "pred_cond" not in ts.ORACLE_POLICIES
+
+
+# --- 2026-10-20: the declared-duration arm with synthetic timing error -----------------
+
+def test_declared_without_noise_is_the_known_arm_decision_for_decision():
+    ev = _three_sessions()
+    known, decl = PredictedReuseDrop("known", log_evictions=True), PredictedReuseDrop("declared", log_evictions=True)
+    rk, rd = _run(ev, known, 6, oracle_stalls=True), _run(ev, decl, 6, oracle_stalls=True)
+    assert rk.hit_rate == rd.hit_rate and rk.evictions == rd.evictions
+    assert known.evict_log == decl.evict_log and len(decl.evict_log) == rd.evictions
+    assert decl.summary()["declared_noise"] == "none" and decl.summary()["declared_n"] == 0
+
+
+def test_declared_fixed_error_scales_every_declaration_and_is_never_redrawn():
+    for e in (-0.10, +0.10):
+        pol = PredictedReuseDrop("declared", noise=DeclaredNoise(fixed_e=e))
+        pol.on_tool_call_start(None, 7, 100.0, 50.0)
+        assert pol.pred_dur[7] == 50.0 * (1 + e) and pol.predicted[7] == 100.0 + 50.0 * (1 + e)
+        # the policy keeps only the declaration; remaining time is derived from it and the clock
+        assert pol._session_key(7, 110.0) == 100.0 + 50.0 * (1 + e)
+        assert pol._session_key(7, 110.0) == pol._session_key(7, 110.0)
+        assert pol._predict(7, None) == float("inf")           # finished session: stated oracle knowledge
+    s = PredictedReuseDrop("declared", noise=DeclaredNoise(fixed_e=-0.10))
+    s.on_tool_call_start(None, 1, 0.0, 10.0)
+    s.on_tool_call_end(None, 1, 10.0)
+    assert abs(s.summary()["mean_abs_factor"] - 1 / 0.9) < 1e-9 and s.summary()["under"] == 1
+
+
+def test_declared_mixture_draws_are_bounded_stable_and_seed_dependent():
+    a, b, c = DeclaredNoise(0), DeclaredNoise(0), DeclaredNoise(1)
+    es = [a.e_for(sid, k) for sid in range(40) for k in range(50)]
+    assert all(abs(e) <= 0.10 or 0.20 <= abs(e) <= 0.50 for e in es)
+    assert all(a.e_for(sid, k) == b.e_for(sid, k) for sid in range(10) for k in range(10))
+    assert any(a.e_for(sid, k) != c.e_for(sid, k) for sid in range(10) for k in range(10))
+    assert a.e_for(3, 4) == a.e_for(3, 4)                       # repeated query: same declaration
+    frac_out = sum(abs(e) > 0.10 for e in es) / len(es)
+    frac_neg = sum(e < 0 for e in es) / len(es)
+    assert 0.02 < frac_out < 0.09 and 0.42 < frac_neg < 0.58
+
+
+def test_short_declaration_evicts_the_session_about_to_return():
+    # The pre-registered mechanism: a session declared 10 % short becomes 'overdue' during the
+    # last tenth of its real stall and is keyed as furthest away, so it is evicted right before
+    # it returns; the exact declaration evicts the session that really is away longer.
+    class FakeNode:
+        def __init__(self, sess): self.sess, self.last = sess, 0.0
+    class FakeCache:
+        def __init__(self): self.node = {1: FakeNode({"soon"}), 2: FakeNode({"later"})}
+    exact, short = PredictedReuseDrop("declared"), PredictedReuseDrop("declared", noise=DeclaredNoise(fixed_e=-0.10))
+    for pol in (exact, short):
+        pol.on_tool_call_start(None, "soon", 0.0, 100.0)      # returns at 100
+        pol.on_tool_call_start(None, "later", 0.0, 150.0)     # returns at 150
+    t = 95.0                                                 # 'soon' declared back at 90 under -10 %
+    c = FakeCache()
+    assert exact._key(c, 1, t) < exact._key(c, 2, t)         # exact: evict 'later'
+    assert short._key(c, 1, t) > short._key(c, 2, t)         # short: evict 'soon', which returns in 5 s
+
+
+def test_declared_registry_keys_and_coding_bypass():
+    for key in ("pred_declared_s0", "pred_declared_s1", "pred_declared_s2", "pred_declared_m10", "pred_declared_p10"):
+        assert key in ts.POLICIES and key in ts.ORACLE_POLICIES
+        pol = ts.POLICIES[key]([])
+        assert ts.POLICY_NAMES[pol.name] == key and pol.noise is not None
+    names = {ts.POLICIES[k]([]).name for k in ts.POLICIES}
+    assert len(names) == len(ts.POLICIES)
+    assert ts.POLICIES["pred_declared_m10"]([]).noise.describe() == "fixed-0.10"
+    assert ts.POLICIES["pred_declared_s2"]([]).noise.describe() == "mixture-s2"
