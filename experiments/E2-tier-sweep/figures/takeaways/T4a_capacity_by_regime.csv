@@ -27,6 +27,10 @@ sessions,regime,policy,capacity_req_s
 120,lab_fast,pred-reuse-known,0.1316711278031471
 120,lab_mid,pred-reuse-known,0.1158363907310318
 120,lab_slow,pred-reuse-known,0.1122551384288822
+120,coding,return-aware-leaf(drop),0.1190285606261411
+120,lab_fast,return-aware-leaf(drop),0.08811613251041872
+120,lab_mid,return-aware-leaf(drop),0.0770372661565494
+120,lab_slow,return-aware-leaf(drop),0.08065284101943232
 120,coding,no-cache,0.04629520159506155
 120,lab_fast,no-cache,0.04629520159506145
 120,lab_mid,no-cache,0.04629520159506092
@@ -91,6 +95,10 @@ sessions,regime,policy,capacity_req_s
 786,lab_fast,pin-ttl-learned,0.05566857497081998
 786,lab_mid,pin-ttl-learned,0.04993567652385323
 786,lab_slow,pin-ttl-learned,0.04973977757323251
+786,coding,pred-reuse-cond,0.08309678397692843
+786,lab_fast,pred-reuse-cond,
+786,lab_mid,pred-reuse-cond,0.05531217436358368
+786,lab_slow,pred-reuse-cond,
 786,coding,pred-reuse-known,0.09012918320416866
 786,lab_fast,pred-reuse-known,0.06591295094995295
 786,lab_mid,pred-reuse-known,0.0637642909647946

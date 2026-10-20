@@ -57,9 +57,12 @@ POLICY = {
     "pred-reuse-cond":      ("predicted reuse, remaining time from the session's gap history (CacheWise proxy)", C["violet"], "policy"),
     "pred-reuse-ewma":      ("predicted reuse, EWMA (first proxy; superseded: overdue sessions were never evicted)", C["muted"], "superseded"),
     "pred-reuse-known":     ("retention by declared step duration (oracle on the current step)", C["aqua"], "policy"),
+    "return-aware-leaf(drop)": ("return-aware, drop (Masih; absence score over exact heaps)", C["yellow"], "policy"),
+    "return-aware-leaf":    ("return-aware, demote within host (Masih)", C["yellow"], "offload"),
 }
 MARKER = {"LRU-leaf": "o", "Belady-leaf (offline)": "D", "pin-ttl-2s": "s", "pin-ttl-300s": "s",
-          "pin-ttl-learned": "s", "pred-reuse-cond": "^", "pred-reuse-ewma": "^", "pred-reuse-known": "^"}
+          "pin-ttl-learned": "s", "pred-reuse-cond": "^", "pred-reuse-ewma": "^", "pred-reuse-known": "^",
+          "return-aware-leaf(drop)": "v", "return-aware-leaf": "v"}
 LINESTYLE = {"pin-ttl-2s": (0, (4, 2)), "pin-ttl-learned": (0, (1, 1.5))}     # dashed where a proxy sits on LRU
 # Alternative data palette (Gruvbox, light-mode "faded"/"neutral" steps). Blue / yellow / red for
 # the three-policy figures is the classic colour-vision-safe triad; the rest stay distinct hues.
@@ -69,6 +72,7 @@ PALETTES = {
         "no-cache": "#928374", "LRU-leaf-infinite": "#3c3836", "LRU-leaf": "#7c6f64",
         "Belady-leaf (offline)": "#076678", "pin-ttl-2s": "#af3a03", "pin-ttl-300s": "#9d0006",
         "pin-ttl-learned": "#d79921", "pred-reuse-cond": "#9d0006", "pred-reuse-ewma": "#928374", "pred-reuse-known": "#79740e",
+        "return-aware-leaf(drop)": "#8f3f71", "return-aware-leaf": "#8f3f71",
     },
 }
 

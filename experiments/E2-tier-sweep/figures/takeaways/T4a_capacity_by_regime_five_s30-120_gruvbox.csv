@@ -1,0 +1,57 @@
+sessions,regime,policy,capacity_req_s
+30,coding,Belady-leaf (offline),1.1492181325087114
+30,lab_fast,Belady-leaf (offline),0.46828229238508007
+30,lab_mid,Belady-leaf (offline),0.30803598148539707
+30,lab_slow,Belady-leaf (offline),0.3219706571190295
+30,coding,pin-ttl-learned,0.7932396465176778
+30,lab_fast,pin-ttl-learned,0.22392591090335306
+30,lab_mid,pin-ttl-learned,0.14843921939663257
+30,lab_slow,pin-ttl-learned,0.14705930911152504
+30,coding,pred-reuse-known,0.932121900291358
+30,lab_fast,pred-reuse-known,0.35440194626112986
+30,lab_mid,pred-reuse-known,0.26820468105353246
+30,lab_slow,pred-reuse-known,0.275187226540629
+30,coding,return-aware-leaf(drop),0.23649557840974328
+30,lab_fast,return-aware-leaf(drop),0.12758930060416024
+30,lab_mid,return-aware-leaf(drop),0.1261846366099994
+30,lab_slow,return-aware-leaf(drop),0.13632123701452029
+60,coding,Belady-leaf (offline),0.654481607051866
+60,lab_fast,Belady-leaf (offline),0.17926523481641238
+60,lab_mid,Belady-leaf (offline),0.14605418757262853
+60,lab_slow,Belady-leaf (offline),0.13538139578950845
+60,coding,pin-ttl-learned,0.35226383393785865
+60,lab_fast,pin-ttl-learned,0.11487231408872074
+60,lab_mid,pin-ttl-learned,0.08255744095768174
+60,lab_slow,pin-ttl-learned,0.07006944758667386
+60,coding,pred-reuse-cond,0.35364398691107135
+60,lab_fast,pred-reuse-cond,0.12287206137149101
+60,lab_mid,pred-reuse-cond,0.08894462374341142
+60,lab_slow,pred-reuse-cond,0.08147813182042461
+60,coding,pred-reuse-known,0.4774554783191495
+60,lab_fast,pred-reuse-known,0.16185005834892738
+60,lab_mid,pred-reuse-known,0.13352265937773436
+60,lab_slow,pred-reuse-known,0.12310089018990644
+60,coding,return-aware-leaf(drop),0.1458071276475891
+60,lab_fast,return-aware-leaf(drop),0.08453835238927007
+60,lab_mid,return-aware-leaf(drop),0.07738700448978379
+60,lab_slow,return-aware-leaf(drop),0.08106420458110233
+120,coding,Belady-leaf (offline),0.3744074944085247
+120,lab_fast,Belady-leaf (offline),0.14478282908617987
+120,lab_mid,Belady-leaf (offline),0.12453975068557945
+120,lab_slow,Belady-leaf (offline),0.11923916355487864
+120,coding,pin-ttl-learned,0.19258116257939456
+120,lab_fast,pin-ttl-learned,0.10478716935426736
+120,lab_mid,pin-ttl-learned,0.07890937431609836
+120,lab_slow,pin-ttl-learned,0.07214899211190462
+120,coding,pred-reuse-cond,0.2489982559989454
+120,lab_fast,pred-reuse-cond,0.10559953825841129
+120,lab_mid,pred-reuse-cond,0.08405722016130657
+120,lab_slow,pred-reuse-cond,0.07960830482684979
+120,coding,pred-reuse-known,0.2935026188310935
+120,lab_fast,pred-reuse-known,0.1316711278031471
+120,lab_mid,pred-reuse-known,0.1158363907310318
+120,lab_slow,pred-reuse-known,0.1122551384288822
+120,coding,return-aware-leaf(drop),0.1190285606261411
+120,lab_fast,return-aware-leaf(drop),0.08811613251041872
+120,lab_mid,return-aware-leaf(drop),0.0770372661565494
+120,lab_slow,return-aware-leaf(drop),0.08065284101943232

@@ -1665,3 +1665,36 @@ proxy's docstring: a predicted-reuse policy is only as good as its handling of t
 Prediction factor (geometric mean of predicted ÷ actual) 3.0 coding, 1.7–2.4 lab. **The corrected proxy is
 above LRU everywhere**, by 17 % in coding and 3–12 % in the lab regimes; point 3 of §5b.13 rewritten
 accordingly (was "worse than recency"). 786-session cells still running (14185861).
+
+## 2026-10-19 — claude — Masih's return-aware policy ported and compared with the T4 baselines
+
+```
+source:  origin/mahmed/simulation-code d8f14dd (one commit on the PR #2 tip): ReturnAwareLeaf + hint-noise model,
+         in-engine GpuQueue, per-session/request diagnostics. Conflicts with main in engine/radix/tiers/tier_sweep.
+port:    src/edgekv/sim/policies/return_aware.py verbatim (getattr guards on burst counters, summary() alias);
+         on_session_attached hook added to base/radix; keys return_aware_drop / return_aware_local (oracle).
+identity: his branch and main give identical LRU/Belady rows on server_only lab_mid 120 and edge lab_slow 20/120,
+         and the port reproduces his policy's hit rates to 4 decimals (0.4403 / 0.9021 / 0.7616 / 0.9665).
+jobs:    his-branch cross-check 14200893 (worktree edgekv-masih, +return-time-only variant of his heaps);
+         main edge cells 14201323 (results/xcheck_main); T4 grid 14201205 (393/240 still running, slow: exact
+         heaps) and 14202069 (8-120 sessions, all regimes, 9 min).
+```
+
+**result (capacity req/s, hit, blocked inserts; one A100 64 GB, 120 resident sessions):** coding: LRU 0.212 (0.78, 0),
+Belady 0.374, declared duration 0.294, CacheWise proxy 0.249, learned TTL 0.193, **return-aware drop 0.119 (0.60,
+4,956 blocked = 28 % of requests)**; lab_mid: LRU 0.081 (0.44), Belady 0.125, declared 0.116, CacheWise 0.084, learned
+TTL 0.079, return-aware drop 0.077 (0.42, 1,269 blocked); lab_slow 0.081 vs LRU 0.078. At 30 coding sessions 0.236 vs
+LRU 0.844 (563 blocked). Edge cell (campus link, lab_slow, 120): return-aware drop 0.440 vs LRU 0.420, Belady 0.607,
+declared 0.583, CacheWise 0.425, learned TTL 0.381 (8,772 blocked); his local-demotion variant 0.902 vs LRU+demote-local
+0.957 with 2.7x the evictions. A return-time-only variant of his own heaps (score = predicted return, not return − last)
+is lower still (0.386 server lab_mid; 0.403 edge lab_slow), so the score is not the main cause.
+
+**failure points, in order of measured weight:** (1) the policy returns None when every valid candidate's owner is
+"busy" (busy from its request's arrival until its LLM call ends), and the engine then admits nothing for that request:
+15–28 % of inserts in coding/lab_fast, <1 % in lab_slow; (2) exact global heaps evict the furthest session's chain leaf
+by leaf, which at light pressure strips imminent sessions LRU would have left alone (0.76 vs LRU 0.86 at 20 edge
+sessions) and keeps dead blocks: 14.7 % of a returning session's blocks are not in its next request (trace
+measurement, 120 sessions; a quarter of consecutive requests reuse < half their chain); the 256-LRU-leaf pool the
+other oracle (`pred_known`) uses lets those age out; (3) the local-demotion gain is the tier's, not the rule's.
+Trace stat and the five-policy figures: `T4a_capacity_by_regime_five_s30-120*.png`, `T4d_*_five_*.png`;
+explainer artifact https://claude.ai/artifact/BaxzkqsQApiG2imHhqxiZv.

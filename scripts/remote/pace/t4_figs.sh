@@ -12,3 +12,7 @@ $P --capacity-sessions 2,4,8  --only-policies "$T" --suffix belady_continuum_cac
 $P --capacity-sessions 8,16,32 --only-policies "$T" --suffix belady_continuum_cachewise_s8-32_gruvbox     --bar-sessions 4,8,16,32,60 --palette gruvbox >/dev/null
 $P --capacity-sessions 8,16,32 --only-policies "$T" --suffix belady_continuum_cachewise_s8-32only_gruvbox --bar-sessions 8,16,32     --palette gruvbox >/dev/null
 echo regenerated
+F="Belady-leaf (offline),pin-ttl-learned,pred-reuse-cond,pred-reuse-known,return-aware-leaf(drop)"   # five-policy comparison (2026-10-19)
+$P --capacity-sessions 30,60,120 --only-policies "$F" --suffix five_s30-120 --bar-sessions 8,16,30,60,120 >/dev/null
+$P --capacity-sessions 30,60,120 --only-policies "$F" --suffix five_s30-120_gruvbox --bar-sessions 8,16,30,60,120 --palette gruvbox >/dev/null
+echo five-policy done

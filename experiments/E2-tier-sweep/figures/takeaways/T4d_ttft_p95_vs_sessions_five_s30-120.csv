@@ -1,0 +1,101 @@
+regime,sessions,policy,ttft_p95
+coding,8,Belady-leaf (offline),1.3773170624
+coding,16,Belady-leaf (offline),1.3773170624
+coding,30,Belady-leaf (offline),1.6143348508160003
+coding,60,Belady-leaf (offline),3.2002897856
+coding,120,Belady-leaf (offline),15.787892495104
+coding,8,pin-ttl-learned,1.403017459456
+coding,16,pin-ttl-learned,1.6687514805760002
+coding,30,pin-ttl-learned,3.0955698890240004
+coding,60,pin-ttl-learned,17.360674918144
+coding,120,pin-ttl-learned,36.079230632704004
+coding,8,pred-reuse-cond,1.5806468738560002
+coding,16,pred-reuse-cond,2.309238650624
+coding,30,pred-reuse-cond,
+coding,60,pred-reuse-cond,18.202975526656
+coding,120,pred-reuse-cond,27.6585962176
+coding,8,pred-reuse-known,1.5272619773440002
+coding,16,pred-reuse-known,1.6075774144000001
+coding,30,pred-reuse-known,2.164448752384
+coding,60,pred-reuse-known,8.4928835776
+coding,120,pred-reuse-known,23.026845688576003
+coding,8,return-aware-leaf(drop),5.5500949480960005
+coding,16,return-aware-leaf(drop),14.529096384256
+coding,30,return-aware-leaf(drop),25.678527174400003
+coding,60,return-aware-leaf(drop),44.448962849536
+coding,120,return-aware-leaf(drop),51.272933522176004
+lab_fast,8,Belady-leaf (offline),1.3773170624
+lab_fast,16,Belady-leaf (offline),1.7376651138560002
+lab_fast,30,Belady-leaf (offline),10.287187435264
+lab_fast,60,Belady-leaf (offline),35.2199847616
+lab_fast,120,Belady-leaf (offline),44.2695806656
+lab_fast,8,pin-ttl-learned,1.5472069096960002
+lab_fast,16,pin-ttl-learned,3.1129240000000005
+lab_fast,30,pin-ttl-learned,25.953721149184002
+lab_fast,60,pin-ttl-learned,56.033072105216
+lab_fast,120,pin-ttl-learned,57.927303096064
+lab_fast,8,pred-reuse-cond,1.6278794851840002
+lab_fast,16,pred-reuse-cond,5.177496657664
+lab_fast,30,pred-reuse-cond,
+lab_fast,60,pred-reuse-cond,47.831952097024
+lab_fast,120,pred-reuse-cond,54.864976151296
+lab_fast,8,pred-reuse-known,1.5806468738560002
+lab_fast,16,pred-reuse-known,2.6582914024960003
+lab_fast,30,pred-reuse-known,17.455423646464002
+lab_fast,60,pred-reuse-known,41.941023362816
+lab_fast,120,pred-reuse-known,47.862985026304
+lab_fast,8,return-aware-leaf(drop),3.4683394496
+lab_fast,16,return-aware-leaf(drop),20.209081236223998
+lab_fast,30,return-aware-leaf(drop),44.8689101504
+lab_fast,60,return-aware-leaf(drop),61.3170675136
+lab_fast,120,return-aware-leaf(drop),61.914785172224
+lab_mid,8,Belady-leaf (offline),1.3773170624
+lab_mid,16,Belady-leaf (offline),3.1827372643840004
+lab_mid,30,Belady-leaf (offline),20.3723060416
+lab_mid,60,Belady-leaf (offline),46.262427302656
+lab_mid,120,Belady-leaf (offline),49.9647902144
+lab_mid,8,pin-ttl-learned,1.560553133824
+lab_mid,16,pin-ttl-learned,14.7733514176
+lab_mid,30,pin-ttl-learned,42.3491652544
+lab_mid,60,pin-ttl-learned,64.910296414976
+lab_mid,120,pin-ttl-learned,67.092803914496
+lab_mid,8,pred-reuse-cond,2.0159073328640003
+lab_mid,16,pred-reuse-cond,15.090250710784002
+lab_mid,30,pred-reuse-cond,
+lab_mid,60,pred-reuse-cond,59.644870123264
+lab_mid,120,pred-reuse-cond,61.38723843046401
+lab_mid,8,pred-reuse-known,1.6278794851840002
+lab_mid,16,pred-reuse-known,7.895499001600001
+lab_mid,30,pred-reuse-known,22.018242834176
+lab_mid,60,pred-reuse-known,48.76725539814401
+lab_mid,120,pred-reuse-known,51.787952225024
+lab_mid,8,return-aware-leaf(drop),15.499855106816
+lab_mid,16,return-aware-leaf(drop),28.422605173504003
+lab_mid,30,return-aware-leaf(drop),41.3324563136
+lab_mid,60,return-aware-leaf(drop),63.439456710399995
+lab_mid,120,return-aware-leaf(drop),64.69400992640001
+lab_slow,8,Belady-leaf (offline),1.3773170624
+lab_slow,16,Belady-leaf (offline),3.2886476224
+lab_slow,30,Belady-leaf (offline),18.945873118976
+lab_slow,60,Belady-leaf (offline),48.673323287296
+lab_slow,120,Belady-leaf (offline),51.594522596096
+lab_slow,8,pin-ttl-learned,1.5806468738560002
+lab_slow,16,pin-ttl-learned,17.303944727296003
+lab_slow,30,pin-ttl-learned,41.274725718784005
+lab_slow,60,pin-ttl-learned,69.72157312998401
+lab_slow,120,pin-ttl-learned,68.790245872384
+lab_slow,8,pred-reuse-cond,2.247837980416
+lab_slow,16,pred-reuse-cond,14.598685126400001
+lab_slow,30,pred-reuse-cond,
+lab_slow,60,pred-reuse-cond,62.267723064064
+lab_slow,120,pred-reuse-cond,62.728025439999996
+lab_slow,8,pred-reuse-known,1.7376651138560002
+lab_slow,16,pred-reuse-known,8.574052692736
+lab_slow,30,pred-reuse-known,21.764239073024
+lab_slow,60,pred-reuse-known,52.727896758016
+lab_slow,120,pred-reuse-known,53.8405255616
+lab_slow,8,return-aware-leaf(drop),8.641966436096
+lab_slow,16,return-aware-leaf(drop),24.123884690176
+lab_slow,30,return-aware-leaf(drop),39.1947164096
+lab_slow,60,return-aware-leaf(drop),63.154408017664004
+lab_slow,120,return-aware-leaf(drop),64.047293291264
