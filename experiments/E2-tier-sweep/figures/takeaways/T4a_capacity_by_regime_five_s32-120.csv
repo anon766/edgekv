@@ -1,20 +1,24 @@
 sessions,regime,policy,capacity_req_s
-30,coding,Belady-leaf (offline),1.1492181325087114
-30,lab_fast,Belady-leaf (offline),0.46828229238508007
-30,lab_mid,Belady-leaf (offline),0.30803598148539707
-30,lab_slow,Belady-leaf (offline),0.3219706571190295
-30,coding,pin-ttl-learned,0.7932396465176778
-30,lab_fast,pin-ttl-learned,0.22392591090335306
-30,lab_mid,pin-ttl-learned,0.14843921939663257
-30,lab_slow,pin-ttl-learned,0.14705930911152504
-30,coding,pred-reuse-known,0.932121900291358
-30,lab_fast,pred-reuse-known,0.35440194626112986
-30,lab_mid,pred-reuse-known,0.26820468105353246
-30,lab_slow,pred-reuse-known,0.275187226540629
-30,coding,return-aware-leaf(drop),0.23649557840974328
-30,lab_fast,return-aware-leaf(drop),0.12758930060416024
-30,lab_mid,return-aware-leaf(drop),0.1261846366099994
-30,lab_slow,return-aware-leaf(drop),0.13632123701452029
+32,coding,Belady-leaf (offline),1.1318498241075683
+32,lab_fast,Belady-leaf (offline),0.36764111574888325
+32,lab_mid,Belady-leaf (offline),0.3002817828662914
+32,lab_slow,Belady-leaf (offline),0.3180603514367321
+32,coding,pin-ttl-learned,0.7158732638417943
+32,lab_fast,pin-ttl-learned,0.1856342040737439
+32,lab_mid,pin-ttl-learned,0.14586103426134092
+32,lab_slow,pin-ttl-learned,0.14564865702364047
+32,coding,pred-reuse-cond,0.5921801896803023
+32,lab_fast,pred-reuse-cond,0.19242711812573068
+32,lab_mid,pred-reuse-cond,0.15657171714630402
+32,lab_slow,pred-reuse-cond,0.16357177295685477
+32,coding,pred-reuse-known,0.8400486655748703
+32,lab_fast,pred-reuse-known,0.2951010411385991
+32,lab_mid,pred-reuse-known,0.25842970695615874
+32,lab_slow,pred-reuse-known,0.25920117087854627
+32,coding,return-aware-leaf(drop),0.16684780857137155
+32,lab_fast,return-aware-leaf(drop),0.12239987021944544
+32,lab_mid,return-aware-leaf(drop),0.12377389445243751
+32,lab_slow,return-aware-leaf(drop),0.1406283507913507
 60,coding,Belady-leaf (offline),0.654481607051866
 60,lab_fast,Belady-leaf (offline),0.17926523481641238
 60,lab_mid,Belady-leaf (offline),0.14605418757262853
