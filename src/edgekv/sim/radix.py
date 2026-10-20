@@ -380,8 +380,9 @@ class TieredCache:
             self.pinned = set()
         for b in chain:
             nd = self.node.get(b)
-            if nd is not None:
+            if nd is not None and sess not in nd.sess:
                 nd.sess.add(sess)
+                self.policy.on_session_attached(self, b, sess)
 
     # --- reporting ------------------------------------------------------
     def occupancy(self) -> dict[str, float]:

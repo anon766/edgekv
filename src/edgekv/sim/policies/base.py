@@ -72,6 +72,10 @@ class Policy(ABC):
     def on_tool_call_end(self, cache, session_id, t: float) -> None:
         """The stall ended; this session's KV is about to be needed again."""
 
+    def on_session_attached(self, cache, block, session_id) -> None:
+        """A session was recorded as an owner of a resident block (after its insert). Lets a
+        policy that keys on session ownership reclassify the block. (From Masih's branch.)"""
+
     # --- placement: the A1/A3 axis ----------------------------------------
     @abstractmethod
     def select_victim(self, cache, tier: str, t: float):

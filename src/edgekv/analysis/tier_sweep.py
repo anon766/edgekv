@@ -53,6 +53,7 @@ from ..sim.policies.lru_leaf import LRULeafDemote, LRULeafDrop
 from ..sim.policies.bounds import INFINITE_BYTES, InfiniteLRU, NoCache
 from ..sim.policies.cachettl import PinTTL
 from ..sim.policies.predicted_reuse import PredictedReuseDrop
+from ..sim.policies.return_aware import ReturnAwareLeaf
 from ..traces.agentx_bridge import load_events
 from ..traces.retime import retime_events
 from .footprint import load_footprint
@@ -120,10 +121,13 @@ POLICIES = {
     "pred_cond": lambda ev: PredictedReuseDrop("cond"),
     "pred_ewma": lambda ev: PredictedReuseDrop("ewma"),       # superseded 2026-10-19 (overdue bug); kept for the record
     "pred_known": lambda ev: PredictedReuseDrop("known"),
+    # 2026-10-19: Masih's return-aware policy (branch mahmed/simulation-code), ported verbatim.
+    "return_aware_drop": lambda ev: ReturnAwareLeaf(demote_local=False),
+    "return_aware_local": lambda ev: ReturnAwareLeaf(demote_local=True),
 }
 # Policies that need the true stall duration (oracle ablation). Recorded per row.
 ORACLE_POLICIES = {"stall_offload_60", "stall_offload_300", "stall_offload_amort",
-                   "stall_offload_amort_nopf", "pred_known"}
+                   "stall_offload_amort_nopf", "pred_known", "return_aware_drop", "return_aware_local"}
 
 # The committed grid of 2026-09-30 ran with these three; the default sweep keeps them
 # so `--policies` unset still means "the baseline comparison".
@@ -401,7 +405,8 @@ def main() -> None:
 
     # Expensive cells first so the tail of the run is short ones, not one straggler.
     cost_rank = {"lru_drop": 0, "belady": 0, "nocache": 0, "lru_infinite": 0,
-                 "ttl_2s": 1, "ttl_300s": 1, "ttl_learned": 2, "pred_cond": 1, "pred_ewma": 1, "pred_known": 1, "stall_offload_60": 1, "stall_offload_300": 1,
+                 "ttl_2s": 1, "ttl_300s": 1, "ttl_learned": 2, "pred_cond": 1, "pred_ewma": 1, "pred_known": 1,
+                 "return_aware_drop": 1, "return_aware_local": 2, "stall_offload_60": 1, "stall_offload_300": 1,
                  "stall_offload_amort": 1, "stall_offload_amort_nopf": 1,
                  "lru_demote_local": 2, "lru_cost_aware": 2, "lru_demote": 3,
                  "survival_drop": 1, "survival_local_pf": 2, "survival_local_nopf": 2, "survival_demote_pf": 3}
