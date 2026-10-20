@@ -563,7 +563,13 @@ def fig_t2a(df: pd.DataFrame, out: pathlib.Path, link="campus_wan_phoenix", regi
     OTHER sessions, i.e. the view in which an orchestrator never lets a session trip over its own traffic.
     Needs rows with the own-vs-other split (results/e2b_attrib); silently skipped otherwise."""
     link_desc, link_tag = T2A_LINKS.get(link, (link, link))
-    have_split = "link_queue_wait_other_s" in df.columns and df[df.policy == policy].link_queue_wait_other_s.notna().any()
+    # the own-vs-other split exists only for cells re-run after 2026-10-15; decide per link and
+    # regime, over the rows this figure draws, not over the whole frame (a global test made the
+    # other links' figures use NaN splits, i.e. a zero queue share -- 2026-10-20)
+    mine = df[(df.topology == "edge_gpu") & (df.device.isin(devices)) & (df.link == link)
+              & (df.regime == regime) & (df.policy == policy)]
+    have_split = ("link_queue_wait_other_s" in df.columns and len(mine) > 0
+                  and mine.link_queue_wait_other_s.notna().all())
     if drop_self and not have_split:
         return
     if drop_self:
@@ -603,7 +609,8 @@ def fig_t2a(df: pd.DataFrame, out: pathlib.Path, link="campus_wan_phoenix", regi
             "ttft_mean_lru": [lru.get(s, np.nan) for s in off.sessions.values],
             "device": dev, "link": link, "regime": regime})
         rows.append(per)
-        per["ttft_mean_offload_noself"] = per.ttft_mean_offload - per.queue_self_s.fillna(0)
+        if have_split:
+            per["ttft_mean_offload_noself"] = per.ttft_mean_offload - per.queue_self_s
         top, bot = axes[0, j], axes[1, j]
         if drop_self:
             top.plot(xs, per.ttft_mean_offload, color=C["red"], marker="s", ms=3, lw=0.9, alpha=0.35,

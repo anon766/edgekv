@@ -1735,3 +1735,36 @@ compute node (not visible from the login node); harmless, the sweep writes to `r
 diagnostic listing printed five evictions of the same request as five "decisions"; fixed to one per
 eviction instant and rerun. Not done: a robust (interval-tolerant) overdue rule — stated as the one design
 implication, not implemented, as the brief asked.
+
+## 2026-10-20 (evening) — claude — T2a with self-interference removed; the queue-wait attribution never ran because it was quadratic
+
+**Ask (dax):** the T2a bottom panel (share of the stall-offload policy's mean TTFT by component vs concurrent
+edge sessions, campus link, lab_mid) with the session's self-interference removed.
+
+**Found.** The committed T2a was drawn from rows without the own-vs-other queue-wait split: the split's
+attribution job of 2026-10-15 (14074350, 672 cells) was preempted at 2 h with zero rows, and today's first
+rerun of just the 14 figure cells (14231457) hit its 90-min limit with zero rows, including the one-session
+cell that normally takes a second. Cause: `LinkQueue.reserve` kept every busy segment in a deque, pruned only
+segments already finished, and scanned the rest at every reserve to split the wait by owner. On a link
+backlogged by hours nothing finishes, so the scan was O(transfers) per transfer; the 120-session cell has
+16 M link-crossing moves. Fixed in `eee125c`: one global and one per-owner busy ledger per direction (sorted
+starts/ends plus prefix sums, one bisect per query). A brute-force equivalence test on random traffic with
+single, shared and absent owners was added. The 1/5/20-session cells reproduce the committed figure's
+TTFT and queue wait to the printed digits in 1/5/45 s; the 120-session cell takes 660 s (2.5× the
+unattributed run, from the ledger appends) instead of never finishing. 14-cell rerun: job 14234394
+(`results/e2b_attrib/sweep_attrib3-j14234394_seed0.jsonl`, 48 GB node, 13 GB RSS, 30 min).
+
+**Result** (`T2a_request_wait_decomposition_vs_sessions_noself.{png,csv}`; `fig_t2a(drop_self=True)` subtracts
+the own-queue and own-upload waits from the policy's TTFT and leaves them out of the shares). Self-wait is
+the whole queue at 1 session (464 s of a 682 s mean TTFT on the A100), 73 % at 2, a third at 5–10, and
+12–17 % at 40–120. Removing it lowers the mean TTFT from 682 to 219 s at 1 session (the own fetch alone),
+from 5,656 to 3,876 s at 5, and from 363,074 to 319,845 s at 120; LRU-leaf is 0.4–12 s across the same
+points. So the open-loop self-queueing artefact explains the one- and two-session points of the old figure,
+and from five sessions up the picture is unchanged: the policy queues behind the other sessions on the link,
+and even the optimistic bound (all self-wait removed) is three orders of magnitude above recompute. The
+headline T2a is regenerated from the new rows too (same TTFT; its bottom panel now shows the orange
+own-wait / magenta other-wait split instead of one queue bar).
+
+**Caveat.** "Self-interference removed" subtracts the recorded self-wait after the fact; it does not re-simulate
+a closed loop in which the session's next request is delayed until its transfer lands, which would also move
+the other sessions' queues. It is the optimistic bound, stated in the caption.
