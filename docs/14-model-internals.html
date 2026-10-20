@@ -1,0 +1,641 @@
+<title>EdgeKV Model Internals</title>
+<style>
+  /* Layout: single reading column at ~68ch, figures and code break out wider,
+     sticky section rail on the left at desktop width. */
+  :root{
+    --paper:#FBFCFC; --surface:#F2F6F7; --sunk:#E7EEF0;
+    --ink:#10262E; --ink-2:#44606A; --ink-3:#6E868F;
+    --rule:#D6E1E4;
+    --teal:#0B7A96; --teal-soft:#E3F1F5;
+    --rust:#B5431F; --rust-soft:#FBE8E1;
+    --ok:#2F6B4F; --ok-soft:#E4F0EA;
+    --code-bg:#F2F6F7;
+    --f-head:"IBM Plex Sans","Segoe UI",system-ui,sans-serif;
+    --f-body:"IBM Plex Serif",Georgia,"Times New Roman",serif;
+    --f-mono:"IBM Plex Mono",ui-monospace,"SF Mono",Menlo,monospace;
+  }
+  @media (prefers-color-scheme:dark){ :root:not([data-theme="light"]){
+    --paper:#0C1619; --surface:#132227; --sunk:#1B2E34;
+    --ink:#E6EFF1; --ink-2:#A8C0C7; --ink-3:#7E989F;
+    --rule:#23383F;
+    --teal:#4FC2DE; --teal-soft:#10323C;
+    --rust:#F08A62; --rust-soft:#35211A;
+    --ok:#7FC9A4; --ok-soft:#142B22;
+    --code-bg:#132227;
+    color-scheme:dark;
+  }}
+  :root[data-theme="dark"]{
+    --paper:#0C1619; --surface:#132227; --sunk:#1B2E34;
+    --ink:#E6EFF1; --ink-2:#A8C0C7; --ink-3:#7E989F;
+    --rule:#23383F;
+    --teal:#4FC2DE; --teal-soft:#10323C;
+    --rust:#F08A62; --rust-soft:#35211A;
+    --ok:#7FC9A4; --ok-soft:#142B22;
+    --code-bg:#132227;
+    color-scheme:dark;
+  }
+
+  body{background:var(--paper); color:var(--ink); font-family:var(--f-body);
+       font-size:16.5px; line-height:1.62; -webkit-font-smoothing:antialiased;}
+  .wrap{padding-inline:20px; padding-block:0 72px; max-width:1180px; margin:0 auto;}
+  .cols{display:grid; grid-template-columns:200px minmax(0,1fr); gap:44px; align-items:start;}
+  @media (max-width:900px){ .cols{grid-template-columns:1fr; gap:0;} .rail{display:none;} }
+  .col{min-width:0; max-width:70ch;}
+
+  h1,h2,h3,h4{font-family:var(--f-head); text-wrap:balance; line-height:1.22; margin:0;}
+  h1{font-size:2.35rem; font-weight:600; letter-spacing:-.016em;}
+  h2{font-size:1.42rem; font-weight:600; margin-top:3.1rem; letter-spacing:-.008em;}
+  h3{font-size:1.09rem; font-weight:600; margin-top:2.1rem;}
+  h4{font-size:.95rem; font-weight:600; margin-top:1.5rem; color:var(--ink-2);}
+  p{margin:.85rem 0;} ul,ol{margin:.85rem 0; padding-left:1.25rem;} li{margin:.4rem 0;}
+  a{color:var(--teal);}
+  strong{font-weight:600;}
+  code{font-family:var(--f-mono); font-size:.855em; background:var(--code-bg);
+       padding:.1em .34em; border-radius:3px;}
+  pre{font-family:var(--f-mono); font-size:.8rem; line-height:1.56; background:var(--code-bg);
+      padding:14px 16px; border-radius:6px; overflow-x:auto; margin:1.1rem 0;}
+  pre code{background:none; padding:0; font-size:1em;}
+
+  .eyebrow{font-family:var(--f-head); font-size:.72rem; font-weight:600;
+           letter-spacing:.1em; text-transform:uppercase; color:var(--ink-3);}
+  header.top{padding-block:52px 0; border-bottom:1px solid var(--rule); margin-bottom:8px;}
+  .lede{font-size:1.09rem; color:var(--ink-2); max-width:62ch; margin-top:1rem;}
+  .meta{font-family:var(--f-head); font-size:.8rem; color:var(--ink-3);
+        margin:1.6rem 0 36px; display:flex; flex-wrap:wrap; gap:6px 22px;}
+  .meta b{font-weight:600; color:var(--ink-2);}
+
+  .rail{position:sticky; top:calc(env(safe-area-inset-top,0px) + 20px); padding-top:52px;}
+  .rail ol{list-style:none; margin:0; padding:0; font-family:var(--f-head); font-size:.82rem;}
+  .rail li{margin:.42rem 0; line-height:1.34;}
+  .rail a{color:var(--ink-3); text-decoration:none; display:block;}
+  .rail a:hover{color:var(--teal);}
+  .rail .num{color:var(--rule); font-variant-numeric:tabular-nums; margin-right:.5em;}
+
+  .note{background:var(--surface); border-radius:7px; padding:15px 18px; margin:1.3rem 0;
+        font-size:.93rem;}
+  .note p:first-child{margin-top:0;} .note p:last-child{margin-bottom:0;}
+  .defect{background:var(--rust-soft);}
+  .defect .tag{color:var(--rust);}
+  .good{background:var(--ok-soft);}
+  .tag{font-family:var(--f-head); font-size:.7rem; font-weight:600; letter-spacing:.08em;
+       text-transform:uppercase; color:var(--teal); display:block; margin-bottom:.4rem;}
+
+  table{border-collapse:collapse; width:100%; font-family:var(--f-head); font-size:.85rem;
+        margin:1.2rem 0;}
+  th,td{text-align:left; padding:8px 12px 8px 0; border-bottom:1px solid var(--rule);
+        vertical-align:top;}
+  th{font-weight:600; color:var(--ink-2); font-size:.76rem; letter-spacing:.04em;
+     text-transform:uppercase;}
+  td.num{font-variant-numeric:tabular-nums; white-space:nowrap;}
+  .scroll{overflow-x:auto;}
+
+  figure{margin:1.9rem 0;}
+  figure svg{display:block; width:100%; max-width:100%; height:auto;}
+  figcaption{font-family:var(--f-head); font-size:.81rem; color:var(--ink-3);
+             margin-top:.7rem; line-height:1.5;}
+  .wide{max-width:none;}
+
+  .path{font-family:var(--f-mono); font-size:.8rem; color:var(--ink-3);}
+  .kicker{font-family:var(--f-head); font-weight:600; font-size:.95rem; color:var(--ink);}
+  hr{border:0; border-top:1px solid var(--rule); margin:3rem 0;}
+  :focus-visible{outline:2px solid var(--teal); outline-offset:3px;}
+  @media (prefers-reduced-motion:reduce){ *{animation:none!important; transition:none!important;} }
+</style>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=IBM+Plex+Mono:wght@400;500&family=IBM+Plex+Sans:wght@400;500;600&family=IBM+Plex+Serif:ital,wght@0,400;0,600;1,400&display=swap">
+
+<div class="wrap">
+<header class="top">
+  <div class="eyebrow">EdgeKV · model internals</div>
+  <h1>How the sweep actually computes a number</h1>
+  <p class="lede">A first-principles walk through the analytical model behind the
+  autonomous-lab cache sweep: what it represents, what one request is charged, where
+  the numbers come from, and the three defects the first version shipped with.</p>
+  <div class="meta">
+    <span><b>For</b> a collaborator who will extend or challenge this</span>
+    <span><b>Model version</b> v2, branch <code>e2-analysis-cost-model</code></span>
+    <span><b>Written</b> 13 October 2026</span>
+  </div>
+</header>
+
+<div class="cols">
+<nav class="rail" aria-label="Sections">
+  <ol>
+    <li><a href="#q"><span class="num">1</span>The question</a></li>
+    <li><a href="#rep"><span class="num">2</span>What is represented</a></li>
+    <li><a href="#cache"><span class="num">3</span>The cache structure</a></li>
+    <li><a href="#cost"><span class="num">4</span>The cost model</a></li>
+    <li><a href="#link"><span class="num">5</span>The link as a queue</a></li>
+    <li><a href="#req"><span class="num">6</span>What a request pays</a></li>
+    <li><a href="#pol"><span class="num">7</span>Policies</a></li>
+    <li><a href="#out"><span class="num">8</span>What comes out</a></li>
+    <li><a href="#def"><span class="num">9</span>Three defects</a></li>
+    <li><a href="#lim"><span class="num">10</span>Limits</a></li>
+    <li><a href="#run"><span class="num">11</span>Running it</a></li>
+  </ol>
+</nav>
+
+<main class="col">
+
+<h2 id="q">1 · The question the model exists to answer</h2>
+
+<p>An LLM agent drives an autonomous laboratory. Every request it makes carries the
+whole conversation so far, and serving that request needs the conversation's
+key–value cache resident in GPU memory. Anything not cached is recomputed by
+re-running prefill over it.</p>
+
+<p>The deployment splits across two machines. A small GPU sits beside the instruments;
+a large one sits across a network link we measured at 74.7 Mb/s down, 121 Mb/s up,
+14 ms round trip. When the cache runs out of room, the manager has exactly two
+options for each block it must give up:</p>
+
+<ul>
+  <li><strong>Drop it</strong> and pay prefill again if it is ever needed.</li>
+  <li><strong>Spill it</strong> down the hierarchy — possibly across the link — and pay
+  to fetch it back.</li>
+</ul>
+
+<p>Published agent-aware managers spill. They were designed and measured where spilling
+costs a PCIe transfer. The model exists to price both options honestly in a setting
+where spilling may cost a network round trip, and to find where that changes the
+answer.</p>
+
+<div class="note">
+  <span class="tag">Scope</span>
+  <p>This is a <em>trace-driven discrete-event model</em>, not a queueing-theoretic
+  one and not a full serving simulator. It replays recorded request sequences, tracks
+  which blocks live in which tier, and charges wall-clock seconds for every byte moved
+  and every token recomputed. It does not model batching, scheduling across concurrent
+  requests inside one engine, GPU occupancy, or decode.</p>
+</div>
+
+<h2 id="rep">2 · What is represented, and in what units</h2>
+
+<h3>The trace</h3>
+<p>An event is a five-tuple, inherited unchanged from the upstream simulator we
+forked so the same traces load without translation:</p>
+
+<pre><code>(t, session_id, chain, in_tokens, api)</code></pre>
+
+<p><code>chain</code> is the ordered list of cache-block identifiers making up this
+request's prompt. <code>api</code> is the duration of the model call itself. The
+<strong>tool call is not in the tuple</strong> — it is the gap between one response
+finishing and the next request arriving:</p>
+
+<pre><code>gap_i = t_i − (t_{i−1} + api_{i−1})</code></pre>
+
+<p>Getting this backwards is the single easiest way to produce plausible nonsense:
+rescaling <code>api</code> would stretch inference time while leaving tool time at
+coding-agent speed, which is the opposite of the experiment. The retiming code
+(<span class="path">src/edgekv/traces/retime.py</span>) rescales the gap and leaves
+<code>api</code> alone.</p>
+
+<h3>Blocks and bytes</h3>
+<p>A block is a fixed run of tokens (64 in the AgentX trace) hashed to an identifier.
+Caches admit and evict whole blocks. But <strong>capacity is tracked in bytes, not
+blocks</strong>, because a block's size depends on the model's attention geometry:</p>
+
+<pre><code>block_bytes = tokens_per_block × kv_bytes_per_token
+            = 64 × 57,344                              # Qwen2.5-7B, measured on an L40S
+            = 3.67 MB</code></pre>
+
+<p>A comparable 8-billion-parameter model measured 2.3× larger per token. Counting
+blocks instead of bytes silently assumes every block costs the same to hold, which is
+false the moment tiers or models differ. <strong>A capacity figure without a named
+model is ambiguous by more than a factor of two.</strong></p>
+
+<h3>The hierarchy</h3>
+<p>A <code>TierStack</code> is an ordered list of tiers, fastest first, each with a
+byte capacity, read and write bandwidths, and a latency. Tiers carry a <code>side</code>
+— <code>edge</code> or <code>server</code> — and crossing between sides pays the link.
+Three stacks are defined:</p>
+
+<div class="scroll"><table>
+  <thead><tr><th>Topology</th><th>Tiers, fastest first</th><th>Role</th></tr></thead>
+  <tbody>
+    <tr><td><code>server_only</code></td><td>server HBM → DRAM → NVMe</td><td>the control; what every published system assumes</td></tr>
+    <tr><td><code>edge_gpu</code></td><td>edge HBM → DRAM → NVMe ⇢ server HBM → DRAM</td><td>small GPU in the lab</td></tr>
+    <tr><td><code>edge_cpu</code></td><td>edge DRAM → NVMe ⇢ server HBM → DRAM</td><td>no GPU in the lab at all</td></tr>
+  </tbody>
+</table></div>
+
+<h2 id="cache">3 · The cache structure: a tiered radix tree</h2>
+
+<p>Prefix caching works because request <em>n</em> usually begins with everything from
+request <em>n−1</em>. The cache is therefore a tree: shared prefixes are shared nodes.
+Three invariants come from the upstream implementation and are preserved exactly,
+because each is easy to get wrong and produces believable but wrong numbers when
+violated.</p>
+
+<h4>Hits are prefix-contiguous</h4>
+<p>Only the longest <em>unbroken</em> resident prefix is usable. If blocks 1–50 and
+52–100 are resident but 51 is not, the usable prefix is 50 blocks; everything past the
+gap is recomputed even though it is physically in memory. This is why a policy that
+evicts scattered blocks is far worse than its raw hit count suggests.</p>
+
+<h4>A block with resident children cannot be evicted</h4>
+<p>Removing it would break every descendant chain.</p>
+
+<h4>The in-flight chain is pinned</h4>
+<p>Otherwise a policy cannibalises the very request it is serving.</p>
+
+<div class="note defect">
+  <span class="tag">Defect found by testing, v1 → v2</span>
+  <p>The leaf rule has to be read <strong>per tier</strong>: a block is a leaf if it
+  has no resident children <em>in its own tier</em>. With a global reading, demoting a
+  leaf leaves it resident, so its parent never becomes a leaf, and a linear chain can
+  surrender exactly one block before the tier wedges. Observed directly: a three-block
+  chain in a three-block tier freed one block and then blocked.</p>
+  <p>The per-tier reading is also the physically correct one. What makes an interior
+  block unevictable is that its descendants' chain must stay contiguous <em>in the
+  memory being attended from</em>. A child that moved to DRAM is no longer part of the
+  HBM chain, so the parent genuinely is an HBM leaf. Contiguity is a property of a
+  tier, not of the cache as a whole.</p>
+</div>
+
+<p>Nodes therefore carry an explicit child set and a current tier, and tier changes
+notify the policy — movement creates eviction candidates that eviction alone would
+not.</p>
+
+<h2 id="cost">4 · The cost model</h2>
+
+<p>Every constant comes from a calibration file measured on real hardware. If a number
+appears as a literal in the cost code, that is a bug.</p>
+
+<h3>Recompute</h3>
+<p>Prefill time as a function of context length, measured on an L40S across 1k–200k
+tokens. The model fits <strong>both</strong> a power law and a quadratic and prefers
+the quadratic:</p>
+
+<div class="scroll"><table>
+  <thead><tr><th>Fit</th><th>Form</th><th>Max absolute residual</th></tr></thead>
+  <tbody>
+    <tr><td>power law</td><td><code>t = a·n^b</code></td><td class="num">26.6%</td></tr>
+    <tr><td><strong>quadratic</strong></td><td><code>t = c₀ + c₁n + c₂n²</code></td><td class="num"><strong>4.0%</strong></td></tr>
+  </tbody>
+</table></div>
+
+<p>The power law's log–log r² is 0.9926, which looks excellent and is misleading — r²
+in log space tolerates large proportional error at the ends. Residuals are the honest
+statistic. The quadratic is also the physically right shape: prefill is a linear term
+(per-token projections and feed-forward) plus a quadratic one (attention over the
+context). Its measured crossover, where attention cost equals the linear cost, is
+<strong>n = 63,460 tokens — below the trace's median input of 88,768</strong>, so the
+workload sits in the regime where the quadratic term dominates and a whole-range power
+law is least accurate.</p>
+
+<p>One guard: <code>c₀</code> is a small negative intercept, so the polynomial goes
+negative for tiny <em>n</em> below the fitted range. It is floored at the linear term.
+A negative recompute cost would make discarding a block look profitable and quietly
+corrupt every placement decision.</p>
+
+<h3>Moving bytes within a host</h3>
+<p>Source read plus destination write — except where an end-to-end path rate was
+measured, which takes precedence:</p>
+
+<pre><code>pb = path_bw.get((src, dst)) or path_bw.get((dst, src))
+if pb is not None:
+    t = max(src.latency, dst.latency) + nbytes / pb      # measured end-to-end
+else:
+    t = src.read_time(nbytes) + dst.write_time(nbytes)   # summed</code></pre>
+
+<p>The HBM↔DRAM figure (27.0 GB/s pinned) is a PCIe round number that already includes
+both the device read and the host write. Summing the tiers' own rates on top would
+double-count exactly the thing that was measured.</p>
+
+<h3>Moving bytes across the link</h3>
+<p>Bandwidth is stored in <strong>bits</strong> per second, the way <code>iperf3</code>
+reports it and the way the calibration file records it. Transfers are in
+<strong>bytes</strong>. Direction matters — a fetch (server → edge) and an offload
+(edge → server) run at 74.7 and 121 Mb/s respectively on the measured link.</p>
+
+<h2 id="link">5 · The link is a shared queue, and that turns out to be the whole story</h2>
+
+<p>The first version priced every transfer as though it had the link to itself. That
+is the natural thing to write and it is wrong in a way that inverts the headline
+result.</p>
+
+<figure class="wide">
+<svg viewBox="0 0 760 290" role="img" aria-label="Two timelines comparing an unconstrained link, where four transfers overlap and each appears to finish quickly, against a shared FIFO queue, where the same four transfers serialise and the last one finishes much later.">
+  <defs>
+    <marker id="ar" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto">
+      <path d="M0,0 L10,5 L0,10 z" fill="currentColor"/>
+    </marker>
+  </defs>
+
+  <text x="0" y="14" font-family="IBM Plex Sans, sans-serif" font-size="12.5" font-weight="600" fill="currentColor">Priced in isolation — what v1 did</text>
+  <line x1="0" y1="96" x2="700" y2="96" stroke="currentColor" stroke-width="1" opacity=".3" marker-end="url(#ar)"/>
+  <text x="704" y="100" font-family="IBM Plex Sans, sans-serif" font-size="11" fill="currentColor" opacity=".55">time</text>
+  <rect x="0" y="30" width="150" height="13" rx="2" fill="#0B7A96" opacity=".85"/>
+  <rect x="0" y="47" width="150" height="13" rx="2" fill="#0B7A96" opacity=".85"/>
+  <rect x="0" y="64" width="150" height="13" rx="2" fill="#0B7A96" opacity=".85"/>
+  <rect x="0" y="81" width="150" height="13" rx="2" fill="#0B7A96" opacity=".85"/>
+  <text x="160" y="41" font-family="IBM Plex Sans, sans-serif" font-size="11" fill="currentColor">four fetches issued at once</text>
+  <text x="160" y="58" font-family="IBM Plex Sans, sans-serif" font-size="11" fill="currentColor" opacity=".6">each charged as if the link were idle</text>
+  <text x="160" y="90" font-family="IBM Plex Mono, monospace" font-size="11" fill="#B5431F">all four “finish” by t = 150</text>
+
+  <line x1="0" y1="128" x2="760" y2="128" stroke="currentColor" stroke-width="1" opacity=".18"/>
+
+  <text x="0" y="158" font-family="IBM Plex Sans, sans-serif" font-size="12.5" font-weight="600" fill="currentColor">Shared FIFO queue — what v2 does</text>
+  <line x1="0" y1="258" x2="700" y2="258" stroke="currentColor" stroke-width="1" opacity=".3" marker-end="url(#ar)"/>
+  <text x="704" y="262" font-family="IBM Plex Sans, sans-serif" font-size="11" fill="currentColor" opacity=".55">time</text>
+  <rect x="0"   y="174" width="150" height="13" rx="2" fill="#0B7A96" opacity=".85"/>
+  <rect x="150" y="191" width="150" height="13" rx="2" fill="#0B7A96" opacity=".7"/>
+  <rect x="300" y="208" width="150" height="13" rx="2" fill="#0B7A96" opacity=".55"/>
+  <rect x="450" y="225" width="150" height="13" rx="2" fill="#B5431F" opacity=".85"/>
+  <line x1="150" y1="174" x2="150" y2="243" stroke="currentColor" stroke-width="1" stroke-dasharray="3 3" opacity=".3"/>
+  <line x1="300" y1="191" x2="300" y2="243" stroke="currentColor" stroke-width="1" stroke-dasharray="3 3" opacity=".3"/>
+  <line x1="450" y1="208" x2="450" y2="243" stroke="currentColor" stroke-width="1" stroke-dasharray="3 3" opacity=".3"/>
+  <text x="610" y="236" font-family="IBM Plex Mono, monospace" font-size="11" fill="#B5431F">finishes at t = 600</text>
+  <text x="0" y="284" font-family="IBM Plex Sans, sans-serif" font-size="11" fill="currentColor" opacity=".6">one transfer holds the link for its serialisation time; the next waits</text>
+</svg>
+<figcaption><strong>Figure 1.</strong> The same four fetches under both link models. In
+isolation every transfer looks affordable; queued, the fourth request waits four times
+as long. The sweep's conclusion flips on this: with the queue removed, offloading wins
+at 75 Mb/s and above.</figcaption>
+</figure>
+
+<p>The queue is one FIFO per direction. A transfer issued at <em>t</em> starts at</p>
+
+<pre><code>start = max(t, link_free_at[direction], not_before)</code></pre>
+
+<p>and holds the link for its serialisation time. <code>not_before</code> is when the
+data finished arriving at its source — a block queued for upload cannot be fetched back
+before it has actually got there. Round-trip time is paid once per transfer, not once
+per block.</p>
+
+<div class="note good">
+  <span class="tag">Why this matters more than the per-transfer price</span>
+  <p>The sweep ran an ablation with the queue disabled and everything else identical.
+  <strong>Without the queue, offload-based mechanisms win at 75 Mb/s and above; with it
+  they lose in every edge cell.</strong> So the collapse is <em>aggregate link capacity
+  under burst</em>, not the price of any single transfer. A mechanism can be right about
+  every individual decision and still be wrong, because it reasons per session about a
+  resource that is shared.</p>
+</div>
+
+<h2 id="req">6 · What one request pays</h2>
+
+<p>This is the core loop. For each event in trace order:</p>
+
+<figure class="wide">
+<svg viewBox="0 0 760 330" role="img" aria-label="Flow of one request through the model: an infeasibility check, then promotion of the resident prefix, recompute of the missing suffix, admission of new blocks with a write-back wait, and finally opening the next tool-call stall.">
+  <defs>
+    <marker id="ar2" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto">
+      <path d="M0,0 L10,5 L0,10 z" fill="currentColor"/>
+    </marker>
+  </defs>
+
+  <rect x="0" y="22" width="150" height="46" rx="5" fill="none" stroke="currentColor" stroke-width="1.2" opacity=".55"/>
+  <text x="75" y="42" text-anchor="middle" font-family="IBM Plex Sans, sans-serif" font-size="11.5" font-weight="600" fill="currentColor">request arrives</text>
+  <text x="75" y="58" text-anchor="middle" font-family="IBM Plex Mono, monospace" font-size="10" fill="currentColor" opacity=".6">chain of n blocks</text>
+
+  <line x1="150" y1="45" x2="196" y2="45" stroke="currentColor" stroke-width="1.2" marker-end="url(#ar2)"/>
+
+  <rect x="200" y="22" width="168" height="46" rx="5" fill="#FBE8E1" stroke="#B5431F" stroke-width="1.2"/>
+  <text x="284" y="42" text-anchor="middle" font-family="IBM Plex Sans, sans-serif" font-size="11.5" font-weight="600" fill="#B5431F">does it even fit?</text>
+  <text x="284" y="58" text-anchor="middle" font-family="IBM Plex Mono, monospace" font-size="10" fill="#B5431F">n · block_bytes &gt; fast tier</text>
+
+  <line x1="368" y1="45" x2="414" y2="45" stroke="#B5431F" stroke-width="1.2" marker-end="url(#ar2)"/>
+  <rect x="418" y="22" width="200" height="46" rx="5" fill="none" stroke="#B5431F" stroke-width="1.2" opacity=".7"/>
+  <text x="518" y="42" text-anchor="middle" font-family="IBM Plex Sans, sans-serif" font-size="11.5" fill="#B5431F">full prefill, cache nothing</text>
+  <text x="518" y="58" text-anchor="middle" font-family="IBM Plex Mono, monospace" font-size="10" fill="#B5431F">counted as blocked</text>
+
+  <line x1="284" y1="68" x2="284" y2="104" stroke="currentColor" stroke-width="1.2" marker-end="url(#ar2)"/>
+  <text x="294" y="90" font-family="IBM Plex Sans, sans-serif" font-size="10.5" fill="currentColor" opacity=".6">fits</text>
+
+  <rect x="0" y="108" width="618" height="44" rx="5" fill="#E3F1F5" stroke="#0B7A96" stroke-width="1.2"/>
+  <text x="14" y="127" font-family="IBM Plex Sans, sans-serif" font-size="11.5" font-weight="600" fill="#0B7A96">a · promote the resident prefix into the fast tier</text>
+  <text x="14" y="143" font-family="IBM Plex Mono, monospace" font-size="10" fill="#0B7A96">one pipelined fetch per source tier · RTT once · waits on the link queue</text>
+
+  <rect x="0" y="160" width="618" height="44" rx="5" fill="#E3F1F5" stroke="#0B7A96" stroke-width="1.2"/>
+  <text x="14" y="179" font-family="IBM Plex Sans, sans-serif" font-size="11.5" font-weight="600" fill="#0B7A96">b · recompute the missing suffix</text>
+  <text x="14" y="195" font-family="IBM Plex Mono, monospace" font-size="10" fill="#0B7A96">quadratic prefill fit × recompute_scale</text>
+
+  <rect x="0" y="212" width="618" height="44" rx="5" fill="#E3F1F5" stroke="#0B7A96" stroke-width="1.2"/>
+  <text x="14" y="231" font-family="IBM Plex Sans, sans-serif" font-size="11.5" font-weight="600" fill="#0B7A96">c · admit the new suffix, and wait for any write-back to leave</text>
+  <text x="14" y="247" font-family="IBM Plex Mono, monospace" font-size="10" fill="#0B7A96">freed space is not usable until its bytes have gone</text>
+
+  <line x1="309" y1="256" x2="309" y2="282" stroke="currentColor" stroke-width="1.2" marker-end="url(#ar2)"/>
+  <rect x="0" y="286" width="618" height="38" rx="5" fill="none" stroke="currentColor" stroke-width="1.2" opacity=".55"/>
+  <text x="14" y="310" font-family="IBM Plex Sans, sans-serif" font-size="11.5" fill="currentColor">open the next stall · <tspan font-family="IBM Plex Mono, monospace" font-size="10">time to first token = a + b + c</tspan></text>
+
+  <text x="636" y="134" font-family="IBM Plex Mono, monospace" font-size="10" fill="currentColor" opacity=".55">transfer_s</text>
+  <text x="636" y="186" font-family="IBM Plex Mono, monospace" font-size="10" fill="currentColor" opacity=".55">recompute_s</text>
+  <text x="636" y="238" font-family="IBM Plex Mono, monospace" font-size="10" fill="currentColor" opacity=".55">evict_wait</text>
+</svg>
+<figcaption><strong>Figure 2.</strong> The three charges that make up time to first
+token, plus the infeasibility branch that precedes them. Each charge maps to a field in
+the result record, so a slow cell can be attributed to moving bytes, recomputing
+tokens, or waiting for space.</figcaption>
+</figure>
+
+<h3>The infeasibility branch</h3>
+<p>If the chain's KV exceeds the fast tier even when empty, no eviction decision can
+help — there is nothing to evict that would make room. The request is charged full
+prefill, caches nothing, and is counted as <code>blocked</code>. This is not a corner
+case: at the measured geometry, <strong>69% of requests in the coding trace do not fit
+an 8 GB edge board at all</strong>, and 31% do not fit a 24 GB desktop GPU. Cells
+dominated by <code>blocked</code> are a statement about capacity, not about policy, and
+must be read that way.</p>
+
+<h3>Why a hit still costs something</h3>
+<p>A block counts as resident wherever it lives, but it cannot be attended over from a
+slow tier — real engines need the KV in device memory. So a hit on a demoted block is
+charged a promotion to the fast tier. <strong>This is the mechanism by which the
+central hypothesis shows up as latency:</strong> on the measured link, promoting a
+large prefix costs more than re-prefilling it, so a policy that demoted it has made
+things worse, and the model charges it for that.</p>
+
+<h3>Stalls</h3>
+<p>A session's tool call is the gap between its response ending and its next request
+arriving. The engine emits <code>on_tool_call_start</code> when a response ends and
+<code>on_tool_call_end</code> when the session returns, so a policy can act during the
+stall. Without this, the entire class of offload-during-stalls mechanisms cannot be
+expressed at all, let alone falsified.</p>
+
+<h2 id="pol">7 · Policies: two decisions, not one</h2>
+
+<p>Upstream has a single <code>evict()</code> returning a boolean. The model splits it
+into two, because the mechanisms being studied split it too — one scheduler picks the
+victim, another decides what happens to it:</p>
+
+<pre><code>select_victim(cache, tier, t)  ->  block | None     # which block in this tier
+place(cache, block, t, stack)  ->  Decision          # keep | demote(tier) | drop</code></pre>
+
+<p><code>Decision("drop")</code> is a first-class choice, not a failure. Every published
+system treats eviction as loss to be minimised; the claim under test is that at the
+edge, dropping is sometimes correct.</p>
+
+<h3>The roster</h3>
+<div class="scroll"><table>
+  <thead><tr><th>Policy</th><th>What it does</th><th>Role</th></tr></thead>
+  <tbody>
+    <tr><td><code>lru_drop</code></td><td>evict the least recently used leaf</td><td>the baseline every result is measured against; what production ships</td></tr>
+    <tr><td><code>lru_demote</code></td><td>spill to the next tier down, drop only from the bottom</td><td>the obvious tiering baseline</td></tr>
+    <tr><td><code>lru_demote_local</code></td><td>spill within the host; drop at the link boundary</td><td>cheapest possible edge-aware rule</td></tr>
+    <tr><td><code>lru_cost_aware</code></td><td>cross the link only when offload + fetch beats recompute, given live queue backlog</td><td>the rule the link measurement implies</td></tr>
+    <tr><td><code>stall_offload(T)</code></td><td>push a stalled session's KV across the link when the stall exceeds T</td><td>proxy for offload-during-stalls</td></tr>
+    <tr><td><code>stall_offload_amort</code></td><td>offload only when the stall is ≥ k× the round trip, then prefetch just in time</td><td>the most favourable form of that mechanism</td></tr>
+    <tr><td><code>belady</code></td><td>evict the leaf whose next use is furthest away</td><td>offline bound; says how much is winnable at all</td></tr>
+  </tbody>
+</table></div>
+
+<div class="note">
+  <span class="tag">A naming discipline worth preserving</span>
+  <p>None of these is called TokenCake, CacheScout or CacheTTL. The project's control
+  gate says a reimplementation may not carry a paper's name until it reproduces that
+  paper's headline number in <code>server_only</code>. These classes isolate one
+  <em>mechanism</em> each, so a failure can be attributed to the mechanism rather than
+  to our reading of someone's prose. Two of those three papers released no code at
+  all.</p>
+  <p>The stall-offload variants run with <strong>oracle stall durations</strong> — they
+  are told exactly how long the wait will be. That is deliberately the most favourable
+  case: if the mechanism still loses, the loss is not an artefact of bad prediction.</p>
+</div>
+
+<h2 id="out">8 · What comes out</h2>
+
+<p>One JSON row per sweep cell. Beyond the usual hit rate and latency percentiles,
+three groups of fields exist because the server-only literature never has to report
+them:</p>
+
+<div class="scroll"><table>
+  <thead><tr><th>Field</th><th>Meaning</th></tr></thead>
+  <tbody>
+    <tr><td><code>link_up_bytes</code> / <code>link_down_bytes</code></td><td>bytes crossing the host boundary, by direction</td></tr>
+    <tr><td><code>link_busy_up_s</code> / <code>link_busy_down_s</code></td><td>seconds the link was actually occupied — the capacity check</td></tr>
+    <tr><td><code>link_backlog_max_s</code></td><td>worst queue depth, in seconds of waiting</td></tr>
+    <tr><td><code>evict_wait_seconds</code></td><td>time requests spent waiting for freed space to actually leave</td></tr>
+    <tr><td><code>stall_held_byte_seconds</code></td><td>device KV <em>retained</em> through a stall, bucketed by stall length</td></tr>
+    <tr><td><code>stall_demand_byte_seconds</code></td><td>device KV <em>held at stall start</em> × stall length</td></tr>
+    <tr><td><code>blocked</code></td><td>requests whose chain exceeded the device entirely</td></tr>
+  </tbody>
+</table></div>
+
+<p>The two stall fields are deliberately different quantities. <em>Retained</em> counts
+only blocks still on the device when the session returns — what a reclaiming policy
+could actually have freed. <em>Demand</em> counts what the session held when it left,
+which plain LRU may have evicted meanwhile. Reporting only one of them answers the
+wrong question.</p>
+
+<h2 id="def">9 · Three defects the first version shipped with</h2>
+
+<p>All three were in a committed grid of 3,240 cells before anyone looked at the
+numbers closely. They are recorded here because a collaborator should know what kind
+of mistake this model is prone to.</p>
+
+<div class="note defect">
+  <span class="tag">1 · Bits read as bytes</span>
+  <p>Bandwidth is stored in bits per second; transfers are in bytes. The first version
+  divided bytes by bits per second, making <strong>every link transfer eight times too
+  cheap</strong>. Nothing in the code or the output looked wrong.</p>
+</div>
+
+<div class="note defect">
+  <span class="tag">2 · The link had infinite capacity</span>
+  <p>Each transfer was priced in isolation. The committed grid shipped
+  <strong>6.7–11 TB per run across a 75 Mb/s link</strong> whose capacity over the
+  simulated span is about 1.7 TB — physically impossible, and invisible because nothing
+  tracked when the link was busy. This is the defect that inverts the headline
+  conclusion.</p>
+</div>
+
+<div class="note defect">
+  <span class="tag">3 · Idle-KV accounting measured neither thing it was named for</span>
+  <p>The figure multiplied the whole fast tier by the LLM call duration. It should have
+  been per session, over the session's actual stall, counting only KV still resident
+  when the session returned. The old number was neither the demand nor the retained
+  quantity.</p>
+</div>
+
+<p>A fourth, smaller one: the cascade bound in <code>_make_room</code> was a fixed 64
+iterations, so a bulk promotion of 1,500 blocks into a full tier could never be
+drained, and every subsequent insert was reported as <code>blocked</code>. It is now
+bounded by how far over capacity the tier is.</p>
+
+<div class="note">
+  <span class="tag">How they were caught, and the general lesson</span>
+  <p>Not by review. The units bug surfaced when a consistency check on total bytes
+  moved was finally run; the queue bug surfaced from the same check. A later corruption
+  — three jobs appending to one file on shared storage, which is not atomic — was
+  caught because a drop-only oracle row reported 56 TB of link traffic.</p>
+  <p><strong>Row-level consistency checks are worth automating.</strong> Every one of
+  these was a physically impossible number sitting in a committed file, and in each
+  case the thing that found it was someone asking whether a total made sense.</p>
+</div>
+
+<p>The corrected model keeps a <code>legacy</code> mode that reproduces the old
+arithmetic exactly, so the superseded grid can be regenerated and the two compared
+rather than simply discarded. A pinned test asserts it still does.</p>
+
+<h2 id="lim">10 · What the model deliberately does not do</h2>
+
+<ul>
+  <li><strong>No batching or intra-engine scheduling.</strong> Requests are replayed in
+  trace order; the model does not simulate continuous batching, so it cannot speak to
+  throughput under contention inside one engine.</li>
+  <li><strong>No decode.</strong> Only prefill and data movement are priced. Given the
+  trace's 236-to-1 input-to-output ratio this is a small omission, but it is an
+  omission.</li>
+  <li><strong>Link loss is loaded but not modelled.</strong> <code>availability</code>
+  and <code>outage_mean_s</code> are parsed and ignored. No system in the survey handles
+  losing its link, which makes it a cheap place to find a real difference — and it is
+  not yet implemented.</li>
+  <li><strong>Request rate is confounded with tool-call duration.</strong> Retiming
+  stretches session lifetimes while the request count stays fixed, so system-wide
+  request rate falls as gaps grow. The residual confound was measured at roughly 21
+  points of hit rate. Until request rate is an explicit axis, no conclusion should be
+  stated over tool-call duration alone.</li>
+  <li><strong>One agent's KV geometry.</strong> Everything is Qwen2.5-7B at
+  57,344 bytes per token. A comparable model measured 2.3× larger.</li>
+</ul>
+
+<h2 id="run">11 · Running and extending it</h2>
+
+<pre><code># one cell, directly
+from edgekv.sim.cost import load_stack
+from edgekv.sim.engine import Engine
+from edgekv.sim.policies.lru_leaf import LRULeafDrop
+
+stack = load_stack("edge_gpu", ["thinkpad_cpu_edge", "pace_gpu"],
+                   link_profile="campus_wan_phoenix",
+                   capacity_overrides={"edge_hbm": 4e9},
+                   allow_uncalibrated=["edge_hbm"])
+result = Engine(events, stack, LRULeafDrop(), 64, 57344, calib).run()
+
+# the grid
+python -m edgekv.analysis.tier_sweep --topologies edge_gpu --sessions 120 --seed 0</code></pre>
+
+<h4>If you add a policy</h4>
+<p>Subclass <code>Policy</code>, implement <code>select_victim</code> and
+<code>place</code>, register it in the sweep's policy table. If it needs the cost model
+to make its decision, give it a <code>bind()</code> method — the engine will hand it the
+stack, calibration and block size. If it needs the true stall duration, add it to the
+oracle set so every row records that it had oracle access.</p>
+
+<h4>If you change the cost model</h4>
+<p>Three things must still hold. The baseline in <code>server_only</code> must
+reproduce the measured miss-ratio curve exactly, on hit rate <em>and</em> eviction
+count, at three capacities — that bridge is what proves a change left the baseline
+alone. The Belady bound must stay above every policy on every run. And
+<code>legacy</code> mode must still regenerate the superseded grid.</p>
+
+<h4>The first thing worth building</h4>
+<p>Automated row-level consistency checks: bytes moved against link capacity over the
+simulated span, link busy seconds against wall-clock span, blocked count against the
+fraction of chains that exceed the device. All three defects above would have been
+caught at write time by a handful of assertions.</p>
+
+<hr>
+
+<p class="path">Model source: <code>src/edgekv/sim/{tiers,cost,radix,engine}.py</code>,
+<code>src/edgekv/sim/policies/</code>. Sweep driver:
+<code>src/edgekv/analysis/tier_sweep.py</code>. Invariants:
+<code>tests/test_sim.py</code>, <code>tests/test_cost_model_v2.py</code>.
+Version 2 lives on branch <code>e2-analysis-cost-model</code> and is not yet merged to
+<code>main</code>; <code>main</code> still carries the version with the three defects
+above, and the grid in <code>results/e2/</code> was produced by it.</p>
+
+</main>
+</div>
+</div>

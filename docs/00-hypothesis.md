@@ -15,7 +15,7 @@ without numbers costs" below. It is not a licence to grade our own homework late
 
 | # | status |
 |---|---|
-| F-1 SOTA matrix | **STILL OWED.** Not a freeze blocker any more; it is an *attribution* blocker. See cost #3 above |
+| F-1 SOTA matrix | **FILLED 2026-10-13** from each paper's own evaluation setup — `docs/02-sota-matrix.md`, reasoning in `docs/15-sota-assumptions.html`. This closes the attribution block *by argument*, not by measurement: no named system has been reimplemented or passed its control gate, so a failure we observe still may not be reported as that system's failure. See cost #3 |
 | F-2 capacity axis | DONE — `experiments/F2-working-set/` |
 | F-3 tool-duration axis | DONE, with sensitivity sweep — `experiments/F3-retimed-gaps/` |
 | F-4 link axis | DONE — Phoenix + ICE in `calibration/link_profiles.yaml` |
