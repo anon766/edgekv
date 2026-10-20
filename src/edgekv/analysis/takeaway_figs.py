@@ -556,10 +556,22 @@ T2A_LINKS = {   # profile -> (plain-English description with its source, filenam
 
 
 def fig_t2a(df: pd.DataFrame, out: pathlib.Path, link="campus_wan_phoenix", regime="lab_mid",
-            devices=("a100_80g", "jetson_agx_64g"), policy=STALL):
+            devices=("a100_80g", "jetson_agx_64g"), policy=STALL, drop_self: bool = False):
+    """`drop_self` (2026-10-20, dax): the same figure with the session's SELF-interference taken out of the
+    policy's TTFT: the time a request spent queued behind its own session's earlier transfers and the time
+    it waited for its own upload to land. What remains is the cost of the link itself plus contention with
+    OTHER sessions, i.e. the view in which an orchestrator never lets a session trip over its own traffic.
+    Needs rows with the own-vs-other split (results/e2b_attrib); silently skipped otherwise."""
     link_desc, link_tag = T2A_LINKS.get(link, (link, link))
     have_split = "link_queue_wait_other_s" in df.columns and df[df.policy == policy].link_queue_wait_other_s.notna().any()
-    if have_split:
+    if drop_self and not have_split:
+        return
+    if drop_self:
+        comps = [("recompute_s", "recompute the missed prefix (also paid by LRU-leaf)", C["yellow"]),
+                 ("fetch_own_s", "this request's own fetch: RTT + bytes ÷ bandwidth, link to itself", C["blue"]),
+                 ("queue_other_s", "waiting behind OTHER sessions' transfers on the link", C["magenta"]),
+                 ("evict_wait_s", "waiting for its own evictions' write-back to leave the host", C["red"])]
+    elif have_split:
         comps = [("recompute_s", "recompute the missed prefix (also paid by LRU-leaf)", C["yellow"]),
                  ("fetch_own_s", "this request's own fetch: RTT + bytes ÷ bandwidth, link to itself", C["blue"]),
                  ("queue_self_s", "waiting on ITS OWN earlier transfers (upload not yet landed, or queued behind itself)", C["orange"]),
@@ -591,9 +603,16 @@ def fig_t2a(df: pd.DataFrame, out: pathlib.Path, link="campus_wan_phoenix", regi
             "ttft_mean_lru": [lru.get(s, np.nan) for s in off.sessions.values],
             "device": dev, "link": link, "regime": regime})
         rows.append(per)
+        per["ttft_mean_offload_noself"] = per.ttft_mean_offload - per.queue_self_s.fillna(0)
         top, bot = axes[0, j], axes[1, j]
-        top.plot(xs, per.ttft_mean_offload, color=C["red"], marker="s", ms=4, lw=1.6,
-                 label="stall-offload 300 s: ship a session's KV to the server when its tool call will exceed 5 min")
+        if drop_self:
+            top.plot(xs, per.ttft_mean_offload, color=C["red"], marker="s", ms=3, lw=0.9, alpha=0.35,
+                     label="stall-offload 300 s as simulated (open-loop: a session can queue behind its own transfers)")
+            top.plot(xs, per.ttft_mean_offload_noself, color=C["red"], marker="s", ms=4, lw=1.6,
+                     label="stall-offload 300 s with self-interference removed (own-queue and own-upload waits taken out)")
+        else:
+            top.plot(xs, per.ttft_mean_offload, color=C["red"], marker="s", ms=4, lw=1.6,
+                     label="stall-offload 300 s: ship a session's KV to the server when its tool call will exceed 5 min")
         top.plot(xs, per.ttft_mean_lru, color=C["ink2"], marker="o", ms=4, lw=1.6, label="LRU-leaf (drop + recompute)")
         top.plot(xs, per.fetch_own_s + per.recompute_s, color=C["blue"], ls="--", lw=1.1,
                  label="the same policy if every transfer had the link to itself (own fetch + recompute)")
@@ -619,12 +638,23 @@ def fig_t2a(df: pd.DataFrame, out: pathlib.Path, link="campus_wan_phoenix", regi
     if have_split:
         link_desc += ("; the queue wait is split into time behind the session's OWN earlier transfers (including an upload "
                       "that had not landed when it returned) and time behind other sessions'")
-    worst = (allrows.ttft_mean_offload / allrows.ttft_mean_lru).max()
-    if qshare < 0.2 and worst < 20:
+    worst = ((allrows.ttft_mean_offload_noself if drop_self else allrows.ttft_mean_offload) / allrows.ttft_mean_lru).max()
+    if drop_self:
+        other_share = (allrows.queue_other_s / (allrows.recompute_s + allrows.fetch_own_s + allrows.queue_other_s + allrows.evict_wait_s)).max()
+        title = (f"Self-interference removed, the stall offload is still {worst:,.0f}× LRU-leaf at worst ({link_tag}): "
+                 f"the link's own serialisation does it, before any contention"
+                 if other_share < 0.5 else
+                 f"Self-interference removed, the stall offload still queues behind the other sessions on the link ({link_tag})")
+    elif qshare < 0.2 and worst < 20:
         title = (f"On this path the stall offload prices honestly: the link never queues up to 120 sessions ({link_tag}); "
                  "it still trails recompute until the device itself is contended")
     else:
         title = f"Priced one transfer at a time the stall offload is minutes; on the shared link it queues for hours, from one session ({link_tag})"
+    if drop_self:
+        link_desc += ("; SELF-INTERFERENCE REMOVED: the time a request waited behind its own session's earlier transfers, and the "
+                      "time it waited for its own upload to land, are subtracted from the policy's TTFT and left out of the shares. "
+                      "The replay is open-loop (a session's next request arrives at its trace time even if its last transfer has "
+                      "not finished), so that self-wait is partly an artefact; removing all of it is the optimistic bound")
     _frame(fig, title,
            "Top: simulated mean time-to-first-token of the stall-offload policy (TokenCake's mechanism given the TRUE stall length) vs "
            f"plain LRU-leaf as the number of concurrent edge sessions grows, over {link_desc}, "
@@ -632,6 +662,8 @@ def fig_t2a(df: pd.DataFrame, out: pathlib.Path, link="campus_wan_phoenix", regi
            "40/120 from the main grid and link sweeps; 1 TB edge NVMe, full server). Dashed: what it would cost if each transfer had the "
            "link to itself. Bottom: where the waiting goes. The link is private to this lab; the only competition is the lab's own transfers.", top=0.98)
     name = "T2a_request_wait_decomposition_vs_sessions" if link == "campus_wan_phoenix" else f"T2a_{link_tag}_request_wait_vs_sessions"
+    if drop_self:
+        name += "_noself"
     fig.savefig(out / f"{name}.png")
     plt.close(fig)
     pd.concat(rows).to_csv(out / f"{name}.csv", index=False)
@@ -867,6 +899,7 @@ def main():
     for lk in T2A_LINKS:
         if (df.link == lk).any():
             fig_t2a(df, out, link=lk)
+            fig_t2a(df, out, link=lk, drop_self=True)      # only drawn where the own-vs-other split exists
     fig_t2b(df, out, df_small)
     fig_t3a(out, lab_gap)
     fig_t3b(df, out, lab_tool)

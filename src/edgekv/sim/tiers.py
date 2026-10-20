@@ -19,7 +19,7 @@ measurable.
 """
 from __future__ import annotations
 
-import collections
+import bisect
 
 from dataclasses import dataclass, field
 
@@ -109,13 +109,22 @@ class LinkQueue:
         self.busy_s = {"up": 0.0, "down": 0.0}
         self.bytes = {"up": 0.0, "down": 0.0}
         self.max_backlog_s = {"up": 0.0, "down": 0.0}
-        # Busy segments (start, end, owner) still relevant to future waits, per direction,
-        # so a transfer's wait can be attributed to WHOSE earlier transfers were ahead of
-        # it (2026-10-15: "is a lone session queueing behind itself?"). Pruned on reserve.
-        self.segments = {"up": collections.deque(), "down": collections.deque()}
+        # Busy-time ledgers so a transfer's wait can be attributed to WHOSE earlier transfers
+        # were ahead of it (2026-10-15: "is a lone session queueing behind itself?"): one
+        # global ledger per direction and one per owning session. A ledger is the sorted
+        # segment starts/ends with a prefix sum of busy time, so "busy time at or after t"
+        # is one bisect. The first version kept a deque of segments and scanned the ones
+        # not yet finished at every reserve; with a backlog of hours nothing is ever
+        # finished, the scan is O(transfers) per transfer, and the T2a attribution jobs
+        # (14074350, 14231457) never completed a single cell (2026-10-20).
+        self._ledger = {"up": _BusyLedger(), "down": _BusyLedger()}
+        self._owner_ledger = {"up": {}, "down": {}}
         # Attribution of the most recent reserve(): seconds of its wait spent behind the
         # same owner's transfers, behind other owners' transfers, and waiting for its own
-        # data to land (`not_before`, i.e. an upload that had not finished).
+        # data to land (`not_before`, i.e. an upload that had not finished). Exact when the
+        # owner is one session (the fetch path, which is what the engine records); for a
+        # set owner (a shared block's write-back) the self share is the members' sum,
+        # capped at the total.
         self.last_wait_self = 0.0
         self.last_wait_other = 0.0
         self.last_wait_avail = 0.0
@@ -128,22 +137,17 @@ class LinkQueue:
         """Queue a transfer. Returns (start, end) in wall-clock seconds, where `end`
         includes one RTT. Advances the per-direction free time. `owner` (a session id,
         or a set of them) is used only to attribute the wait; see last_wait_*."""
-        segs = self.segments[direction]
-        while segs and segs[0][1] <= t:
-            segs.popleft()
         free = self.free_at[direction]
         start = max(t, not_before, free)
-        # wait behind traffic already on the link: the busy segments overlapping [t, free)
+        # wait behind traffic already on the link: busy time in [t, free). Every recorded
+        # segment ends by `free`, so that is the ledger's busy time at or after t.
         self_s = other_s = 0.0
         if free > t:
-            for s0, s1, o in segs:
-                ov = min(s1, free) - max(s0, t)
-                if ov <= 0:
-                    continue
-                if _same_owner(o, owner):
-                    self_s += ov
-                else:
-                    other_s += ov
+            total = self._ledger[direction].busy_after(t)
+            owners = self._owner_ledger[direction]
+            members = () if owner is None else (tuple(owner) if isinstance(owner, (set, frozenset)) else (owner,))
+            self_s = min(total, sum(owners[m].busy_after(t) for m in members if m in owners))
+            other_s = max(0.0, total - self_s)
         self.last_wait_self, self.last_wait_other = self_s, other_s
         self.last_wait_avail = max(0.0, not_before - max(t, free))
         ser = self.link.serialisation_time(nbytes, direction)
@@ -152,8 +156,34 @@ class LinkQueue:
         self.bytes[direction] += nbytes
         self.max_backlog_s[direction] = max(self.max_backlog_s[direction],
                                             self.free_at[direction] - t)
-        segs.append((start, start + ser, owner))
+        self._ledger[direction].add(start, start + ser)
+        if owner is not None:
+            for m in (tuple(owner) if isinstance(owner, (set, frozenset)) else (owner,)):
+                self._owner_ledger[direction].setdefault(m, _BusyLedger()).add(start, start + ser)
         return start, start + ser + self.link.rtt_s
+
+
+class _BusyLedger:
+    """Non-overlapping busy segments in start order with a prefix sum of their durations.
+    `busy_after(t)` = busy time at or after t, in one bisect: whole segments starting at or
+    after t plus the tail of the one that straddles t."""
+
+    __slots__ = ("starts", "ends", "cum")
+
+    def __init__(self):
+        self.starts, self.ends, self.cum = [], [], [0.0]
+
+    def add(self, start: float, end: float) -> None:
+        self.starts.append(start)
+        self.ends.append(end)
+        self.cum.append(self.cum[-1] + (end - start))
+
+    def busy_after(self, t: float) -> float:
+        i = bisect.bisect_right(self.starts, t)
+        tot = self.cum[-1] - self.cum[i]
+        if i > 0 and self.ends[i - 1] > t:
+            tot += self.ends[i - 1] - t
+        return tot
 
 
 def _same_owner(a, b) -> bool:
