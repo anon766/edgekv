@@ -1,0 +1,1032 @@
+<title>Why Datacenter KV Managers Invert</title>
+<style>
+  :root{
+    --paper:#FBFCFC; --surface:#F2F6F7; --sunk:#E7EEF0;
+    --ink:#10262E; --ink-2:#44606A; --ink-3:#6E868F;
+    --rule:#D6E1E4;
+    --teal:#0B7A96; --teal-soft:#E3F1F5;
+    --rust:#B5431F; --rust-soft:#FBE8E1;
+    --ok:#2F6B4F; --ok-soft:#E4F0EA;
+    --code-bg:#F2F6F7;
+    --f-head:"IBM Plex Sans","Segoe UI",system-ui,sans-serif;
+    --f-body:"IBM Plex Serif",Georgia,"Times New Roman",serif;
+    --f-mono:"IBM Plex Mono",ui-monospace,"SF Mono",Menlo,monospace;
+  }
+  @media (prefers-color-scheme:dark){ :root:not([data-theme="light"]){
+    --paper:#0C1619; --surface:#132227; --sunk:#1B2E34;
+    --ink:#E6EFF1; --ink-2:#A8C0C7; --ink-3:#7E989F;
+    --rule:#23383F;
+    --teal:#4FC2DE; --teal-soft:#10323C;
+    --rust:#F08A62; --rust-soft:#35211A;
+    --ok:#7FC9A4; --ok-soft:#142B22;
+    --code-bg:#132227;
+    color-scheme:dark;
+  }}
+  :root[data-theme="dark"]{
+    --paper:#0C1619; --surface:#132227; --sunk:#1B2E34;
+    --ink:#E6EFF1; --ink-2:#A8C0C7; --ink-3:#7E989F;
+    --rule:#23383F;
+    --teal:#4FC2DE; --teal-soft:#10323C;
+    --rust:#F08A62; --rust-soft:#35211A;
+    --ok:#7FC9A4; --ok-soft:#142B22;
+    --code-bg:#132227;
+    color-scheme:dark;
+  }
+
+  body{background:var(--paper); color:var(--ink); font-family:var(--f-body);
+       font-size:16.5px; line-height:1.62; -webkit-font-smoothing:antialiased;}
+  .wrap{padding-inline:20px; padding-block:0 72px; max-width:1180px; margin:0 auto;}
+  .cols{display:grid; grid-template-columns:206px minmax(0,1fr); gap:44px; align-items:start;}
+  @media (max-width:900px){ .cols{grid-template-columns:1fr; gap:0;} .rail{display:none;} }
+  .col{min-width:0; max-width:70ch;}
+
+  h1,h2,h3,h4{font-family:var(--f-head); text-wrap:balance; line-height:1.22; margin:0;}
+  h1{font-size:2.3rem; font-weight:600; letter-spacing:-.016em;}
+  h2{font-size:1.42rem; font-weight:600; margin-top:3.1rem; letter-spacing:-.008em;}
+  h3{font-size:1.09rem; font-weight:600; margin-top:2.2rem;}
+  h4{font-size:.93rem; font-weight:600; margin-top:1.5rem; color:var(--ink-2);}
+  p{margin:.85rem 0;} ul,ol{margin:.85rem 0; padding-left:1.25rem;} li{margin:.45rem 0;}
+  a{color:var(--teal);}
+  strong{font-weight:600;}
+  code{font-family:var(--f-mono); font-size:.855em; background:var(--code-bg);
+       padding:.1em .34em; border-radius:3px;}
+  pre{font-family:var(--f-mono); font-size:.8rem; line-height:1.56; background:var(--code-bg);
+      padding:14px 16px; border-radius:6px; overflow-x:auto; margin:1.1rem 0;}
+  pre code{background:none; padding:0; font-size:1em;}
+
+  .eyebrow{font-family:var(--f-head); font-size:.72rem; font-weight:600;
+           letter-spacing:.1em; text-transform:uppercase; color:var(--ink-3);}
+  header.top{padding-block:52px 0; border-bottom:1px solid var(--rule); margin-bottom:8px;}
+  .lede{font-size:1.09rem; color:var(--ink-2); max-width:62ch; margin-top:1rem;}
+  .meta{font-family:var(--f-head); font-size:.8rem; color:var(--ink-3);
+        margin:1.6rem 0 36px; display:flex; flex-wrap:wrap; gap:6px 22px;}
+  .meta b{font-weight:600; color:var(--ink-2);}
+
+  .rail{position:sticky; top:calc(env(safe-area-inset-top,0px) + 20px); padding-top:52px;}
+  .rail ol{list-style:none; margin:0; padding:0; font-family:var(--f-head); font-size:.82rem;}
+  .rail li{margin:.42rem 0; line-height:1.34;}
+  .rail a{color:var(--ink-3); text-decoration:none; display:block;}
+  .rail a:hover{color:var(--teal);}
+  .rail .num{color:var(--rule); font-variant-numeric:tabular-nums; margin-right:.5em;}
+
+  .note{background:var(--surface); border-radius:7px; padding:15px 18px; margin:1.3rem 0;
+        font-size:.93rem;}
+  .note p:first-child{margin-top:0;} .note p:last-child{margin-bottom:0;}
+  .defect{background:var(--rust-soft);}
+  .defect .tag{color:var(--rust);}
+  .good{background:var(--ok-soft);}
+  .good .tag{color:var(--ok);}
+  .tag{font-family:var(--f-head); font-size:.7rem; font-weight:600; letter-spacing:.08em;
+       text-transform:uppercase; color:var(--teal); display:block; margin-bottom:.4rem;}
+
+  table{border-collapse:collapse; width:100%; font-family:var(--f-head); font-size:.85rem;
+        margin:1.2rem 0;}
+  th,td{text-align:left; padding:8px 12px 8px 0; border-bottom:1px solid var(--rule);
+        vertical-align:top;}
+  th{font-weight:600; color:var(--ink-2); font-size:.76rem; letter-spacing:.04em;
+     text-transform:uppercase;}
+  td.num{font-variant-numeric:tabular-nums; white-space:nowrap;}
+  .scroll{overflow-x:auto;}
+
+  figure{margin:1.9rem 0;}
+  figure svg{display:block; width:100%; max-width:100%; height:auto;}
+  figcaption{font-family:var(--f-head); font-size:.81rem; color:var(--ink-3);
+             margin-top:.7rem; line-height:1.5;}
+  .wide{max-width:none;}
+
+  /* system cards */
+  .sys{border-top:2px solid var(--ink); padding-top:14px; margin-top:2.6rem;}
+  .sys .cite{font-family:var(--f-head); font-size:.78rem; color:var(--ink-3); margin:.3rem 0 0;}
+  .sys h3{margin-top:.1rem;}
+  .badge{font-family:var(--f-head); font-size:.68rem; font-weight:600; letter-spacing:.07em;
+         text-transform:uppercase; padding:3px 7px; border-radius:3px; white-space:nowrap;}
+  .b-none{background:var(--rust-soft); color:var(--rust);}
+  .b-some{background:var(--teal-soft); color:var(--teal);}
+  .rowline{display:flex; flex-wrap:wrap; gap:8px; align-items:center; margin:.6rem 0 0;}
+
+  .path{font-family:var(--f-mono); font-size:.8rem; color:var(--ink-3);}
+  .kicker{font-family:var(--f-head); font-weight:600; font-size:.95rem; color:var(--ink);}
+  hr{border:0; border-top:1px solid var(--rule); margin:3rem 0;}
+  :focus-visible{outline:2px solid var(--teal); outline-offset:3px;}
+</style>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=IBM+Plex+Mono:wght@400;500&family=IBM+Plex+Sans:wght@400;500;600&family=IBM+Plex+Serif:ital,wght@0,400;0,600;1,400&display=swap">
+
+<div class="wrap">
+<header class="top">
+  <div class="eyebrow">EdgeKV · literature attribution</div>
+  <h1>Five published KV managers, and the two constants they were calibrated on</h1>
+  <p class="lede">Every agent-aware KV-cache manager published so far rests on two
+  numbers measured inside a single datacenter host: the bandwidth to the place it
+  spills, and the length of a tool call. This document gives each paper's own value for
+  both, puts our measured values beside them, and derives which mechanism inverts and
+  why — separating the inversion that is a matter of degree from the one that no
+  re-tuning can fix.</p>
+  <p class="meta">
+    <span><b>For</b> the course TA and long-term collaborators</span>
+    <span><b>Written</b> 2026-10-13</span>
+    <span><b>Companion to</b> <span class="path">docs/14-model-internals.html</span></span>
+    <span><b>Closes</b> freeze item F-1</span>
+  </p>
+</header>
+
+<div class="cols">
+<nav class="rail" aria-label="Contents">
+  <ol>
+    <li><a href="#s1"><span class="num">1</span>What this is, and is not</a></li>
+    <li><a href="#s2"><span class="num">2</span>The two calibration constants</a></li>
+    <li><a href="#s3"><span class="num">3</span>The five systems</a></li>
+    <li><a href="#s4"><span class="num">4</span>Failure A: price inversion</a></li>
+    <li><a href="#s5"><span class="num">5</span>Failure B: the shared link</a></li>
+    <li><a href="#s6"><span class="num">6</span>Failure C: steps are not time</a></li>
+    <li><a href="#s7"><span class="num">7</span>What survives</a></li>
+    <li><a href="#s8"><span class="num">8</span>Coverage and gaps</a></li>
+    <li><a href="#s9"><span class="num">9</span>What we may not claim</a></li>
+    <li><a href="#s10"><span class="num">10</span>How to check this</a></li>
+  </ol>
+</nav>
+
+<main class="col">
+
+<h2 id="s1">1 · What this document is, and what it is not</h2>
+
+<p>Our hypothesis names three assumptions we believe published agent-aware KV-cache
+managers depend on, and claims each fails in an edge-server autonomous-lab deployment.
+Until now those three assumptions were <em>our</em> reading of the literature rather than
+anything the papers say about themselves. This document fixes that: for each system it
+quotes the constant the paper actually measured, locates the sentence where the paper
+states the assumption, and only then argues about failure.</p>
+
+<p>That ordering matters. There are two very different claims one can make about a
+published system, and we are entitled to only one of them:</p>
+
+<ul>
+  <li><strong>Entitled:</strong> “this paper's mechanism rests on a quantity it measured
+  at <em>X</em>; we measure that quantity at <em>Y</em>; here is the arithmetic of what
+  changes at <em>Y</em>, and here is what our simulator does when we run a proxy for that
+  mechanism.” Everything below is of this form.</li>
+  <li><strong>Not entitled:</strong> “TokenCake loses to LRU by 10<sup>4</sup>×.” We have
+  not reimplemented any named system, and none has passed its control gate — the rule
+  that a reimplementation must first reproduce its own paper's headline number in the
+  datacenter topology before we are allowed to run it in ours. Without that gate,
+  “their system fails in our setting” is indistinguishable from “we implemented it
+  wrong.” See §9.</li>
+</ul>
+
+<div class="note">
+  <span class="tag">Naming</span>
+  <p>The system is <strong>TokenCake</strong> (a cake, not a cache — the pun is
+  deliberate in the paper). <strong>CacheTTL</strong> is how our docs refer to it; the
+  paper calls the system <strong>Continuum</strong>. Both names appear below so that
+  either one leads a reader to the same place.</p>
+</div>
+
+<h2 id="s2">2 · The two constants everything turns on</h2>
+
+<p>Strip the five systems down and each is a rule for answering one question: <em>when a
+session stops consuming its KV cache because the agent is waiting on a tool, should the
+cache stay on the device, move somewhere cheaper, or be thrown away and rebuilt?</em>
+Any such rule needs exactly two inputs:</p>
+
+<ol>
+  <li><strong>How expensive is “somewhere cheaper”?</strong> — the bandwidth and latency
+  to the spill target, and how its cost compares with re-running prefill.</li>
+  <li><strong>How long is the wait?</strong> — because that is the window the move has to
+  amortise over, and the horizon any prediction must reach.</li>
+</ol>
+
+<p>Both are measured in the papers. Both are measured by us. They disagree by about
+three orders of magnitude each, in opposite directions, and that is the whole story.</p>
+
+<h3>2.1 The spill target</h3>
+
+<p>TokenCake is the most useful paper here because it validates the assumption
+explicitly rather than assuming it. Its §7.6 states that TokenCake assumes preserving a
+stalled agent's KV cache in CPU memory is cheaper than discarding and recomputing it,
+and then measures it on the A100 PCIe platform: at 4,096 tokens (256 blocks of 3 MiB in
+bfloat16) device-to-host takes 32.0 ms and host-to-device 31.7 ms, a 63.7 ms round trip,
+against 1,815 ms to recompute — <strong>recomputation is 28.5× slower</strong>, and
+26.8–37.5× slower across every length they measured. The paper reserves
+<strong>100 GB of CPU memory</strong> as the offload destination.</p>
+
+<p>Those numbers imply an effective path of about <strong>25 GB/s</strong>, which is what
+PCIe gen-4 ×16 should give. Our measured edge↔server path, by iperf-style transfer
+between a home-network edge host and a PACE login node over the GT VPN, is
+<strong>74.7 Mb/s downstream</strong> — the direction a KV <em>fetch</em> uses — and
+121.2 Mb/s upstream, at 14.4 ms RTT. That is <strong>9.33 MB/s</strong>, or about
+<strong>2,700× slower</strong> than the path TokenCake validated on.</p>
+
+<div class="note">
+  <span class="tag">The arithmetic, done carefully</span>
+  <p>It would be easy and wrong to attribute the inversion to our contexts being larger
+  than theirs. Transfer time is linear in tokens; prefill is super-linear. So longer
+  contexts favour <em>migration</em>, not recomputation — context length works
+  <em>against</em> our claim.</p>
+  <p>Check it at our own geometry. Our median agent context is 88,768 tokens, 5.09 GB at
+  the measured 57,344 B/token, and prefills in 15.2 s. On a 25 GB/s PCIe path that
+  context round-trips in <strong>0.40 s</strong>, so recomputation would be
+  <strong>37.6× dearer</strong> — the top of TokenCake's own 26.8–37.5× band. Their
+  conclusion holds at our context size on their hardware.</p>
+  <p>On the measured link the same round trip is 336 s up plus 546 s down =
+  <strong>14.7 min</strong>, so the round trip is <strong>58× dearer</strong> than
+  recomputing. The ratio swings by a factor of about <strong>2,200</strong>, and that
+  factor is exactly the bandwidth ratio, because both sides of the comparison are linear
+  in bytes. <strong>The destination is the entire cause.</strong></p>
+</div>
+
+<figure class="wide">
+<svg viewBox="0 0 880 300" role="img" aria-label="One 5.09 GB agent context and four possible destinations, drawn on a logarithmic time axis: edge NVMe at 3.8 seconds, host DRAM over PCIe at 0.2 seconds, re-running prefill at 15.2 seconds, and the measured edge-to-server link at 9.1 minutes. Recomputation sits between the local tiers and the link.">
+  <defs>
+    <marker id="ar" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+      <path d="M0,1 L9,5 L0,9 z" fill="currentColor"/>
+    </marker>
+    <marker id="arr" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+      <path d="M0,1 L9,5 L0,9 z" fill="#B5431F"/>
+    </marker>
+  </defs>
+  <g font-family="IBM Plex Sans, system-ui, sans-serif" fill="currentColor">
+
+    <!-- the context -->
+    <rect x="18" y="104" width="128" height="62" rx="5" fill="none" stroke="currentColor" stroke-width="1.5"/>
+    <text x="82" y="128" font-size="12.5" font-weight="600" text-anchor="middle">one session's KV</text>
+    <text x="82" y="145" font-size="11" text-anchor="middle" opacity=".72">88,768 tok · 5.09 GB</text>
+    <text x="82" y="159" font-size="10.5" text-anchor="middle" opacity=".55">median, measured</text>
+
+    <!-- log axis -->
+    <line x1="210" y1="248" x2="846" y2="248" stroke="currentColor" stroke-width="1"/>
+    <g font-size="10" opacity=".6" text-anchor="middle">
+      <line x1="232" y1="244" x2="232" y2="252" stroke="currentColor"/><text x="232" y="266">0.1 s</text>
+      <line x1="347" y1="244" x2="347" y2="252" stroke="currentColor"/><text x="347" y="266">1 s</text>
+      <line x1="462" y1="244" x2="462" y2="252" stroke="currentColor"/><text x="462" y="266">10 s</text>
+      <line x1="577" y1="244" x2="577" y2="252" stroke="currentColor"/><text x="577" y="266">100 s</text>
+      <line x1="692" y1="244" x2="692" y2="252" stroke="currentColor"/><text x="692" y="266">1,000 s</text>
+      <line x1="807" y1="244" x2="807" y2="252" stroke="currentColor"/><text x="807" y="266">10,000 s</text>
+    </g>
+    <text x="528" y="287" font-size="10.5" opacity=".6" text-anchor="middle">time to make this context available again (log scale)</text>
+
+    <!-- rows: y, x_end, label, sub -->
+    <!-- host DRAM over PCIe: 0.2s -> x = 347 + 115*log10(0.202) = 347 - 79.8 = 267 -->
+    <line x1="210" y1="44" x2="267" y2="44" stroke="currentColor" stroke-width="2.5" marker-end="url(#ar)"/>
+    <circle cx="267" cy="44" r="3.5" fill="currentColor"/>
+    <text x="280" y="40" font-size="12" font-weight="600">host DRAM over PCIe — 0.20 s</text>
+    <text x="280" y="55" font-size="10.5" opacity=".62">25 GB/s. Every paper in §3 spills here. 100 GB of it, reserved.</text>
+
+    <!-- edge NVMe 3.8s -> 347 + 115*log10(3.77)=347+66.3=413 -->
+    <line x1="210" y1="92" x2="413" y2="92" stroke="currentColor" stroke-width="2.5" marker-end="url(#ar)"/>
+    <circle cx="413" cy="92" r="3.5" fill="currentColor"/>
+    <text x="426" y="88" font-size="12" font-weight="600">edge NVMe — 3.8 s</text>
+    <text x="426" y="103" font-size="10.5" opacity=".62">1.35 GB/s measured. Local to the edge host; never touches the link.</text>
+
+    <!-- recompute 15.2s -> 347+115*log10(15.2)=347+136=483 -->
+    <line x1="210" y1="140" x2="483" y2="140" stroke="#0B7A96" stroke-width="3"/>
+    <circle cx="483" cy="140" r="4" fill="#0B7A96"/>
+    <text x="496" y="136" font-size="12.5" font-weight="600" fill="#0B7A96">throw it away and re-prefill — 15.2 s</text>
+    <text x="496" y="151" font-size="10.5" fill="#0B7A96" opacity=".85">The loss every paper in §3 is designed to avoid.</text>
+
+    <!-- link 546s -> 347+115*log10(545.6)=347+314.6=662 -->
+    <line x1="210" y1="188" x2="662" y2="188" stroke="#B5431F" stroke-width="3" marker-end="url(#arr)"/>
+    <circle cx="662" cy="188" r="4" fill="#B5431F"/>
+    <text x="675" y="184" font-size="12.5" font-weight="600" fill="#B5431F">fetch over the link — 9.1 min</text>
+    <text x="675" y="199" font-size="10.5" fill="#B5431F" opacity=".85">74.7 Mb/s measured, one way.</text>
+
+    <!-- origin ticks -->
+    <line x1="146" y1="135" x2="210" y2="44" stroke="currentColor" stroke-width="1" opacity=".3"/>
+    <line x1="146" y1="135" x2="210" y2="92" stroke="currentColor" stroke-width="1" opacity=".3"/>
+    <line x1="146" y1="135" x2="210" y2="140" stroke="currentColor" stroke-width="1" opacity=".3"/>
+    <line x1="146" y1="135" x2="210" y2="188" stroke="currentColor" stroke-width="1" opacity=".3"/>
+  </g>
+</svg>
+<figcaption><strong>Figure 1 — the inversion, on one axis.</strong> The same measured
+context, four ways to have it ready when the agent returns. In a datacenter the spill
+target sits 76× to the <em>left</em> of recomputation, so spilling is obviously right and
+every published mechanism spills. Move the target across a measured campus link and it
+lands 36× to the <em>right</em>, so recomputation becomes the cheap option and spilling
+the expensive one. Note where the edge NVMe sits: still left of recomputation. The
+boundary that matters is not device-versus-elsewhere, it is <em>host</em>-versus-link.</figcaption>
+</figure>
+
+<h3>2.2 The length of the wait</h3>
+
+<p>The second constant is how long the agent is away. Here the papers and our workloads
+disagree by three to four orders of magnitude — and, unlike the bandwidth, the papers'
+value is not an artefact of their testbed. It is a correct measurement of coding agents,
+which is what they set out to serve.</p>
+
+<div class="scroll">
+<table>
+  <thead><tr><th>Source</th><th>Tool-call / stall duration</th><th>Status</th></tr></thead>
+  <tbody>
+    <tr><td>Continuum's stated premise</td><td>Many tool calls finish faster than a human reply in a chatbot</td><td>paper's framing</td></tr>
+    <tr><td>Continuum's TTL, as a third party set it</td><td class="num">0.3 s</td><td>CacheScout's reproduction, following observed AutoGen inter-turn latency</td></tr>
+    <tr><td>CacheWise, measured <code>bash</code> P50</td><td class="num">0.1 s – 22 s</td><td>their Table 3, by command pattern</td></tr>
+    <tr><td>CacheWise, measured <code>bash</code> P99</td><td class="num">97 s – 182 s</td><td>same table; <code>mypy</code> is the 182 s</td></tr>
+    <tr><td>CacheWise, longest single example</td><td class="num">83 s</td><td><code>pytest</code>, their Figure 9</td></tr>
+    <tr><td>TokenCake's validated context range</td><td class="num">1,024 – 5,120 tok · 15.8 – 79.8 ms round trip</td><td>their §7.6</td></tr>
+    <tr><td><strong>Ours: TraceLab per-round tool time</strong></td><td class="num">P50 0.304 s · P90 15 s · P99 188.4 s</td><td>measured, 734,105 tool calls</td></tr>
+    <tr><td><code>lab_fast</code> — liquid handling, plate transfer</td><td class="num">30 – 120 s</td><td>retimed, from UniLabOS + LIRA</td></tr>
+    <tr><td><code>lab_mid</code> — imaging, chromatography</td><td class="num">2 – 20 min</td><td>retimed</td></tr>
+    <tr><td><code>lab_slow</code> — a synthesis step</td><td class="num">20 min – 4 h</td><td>retimed</td></tr>
+  </tbody>
+</table>
+</div>
+
+<div class="note good">
+  <span class="tag">An independent cross-check worth noticing</span>
+  <p>Our human-pause threshold — the boundary above which an inter-request gap is more
+  likely a person than a round of tool calls — is <strong>188.4 s</strong>, derived as the
+  P99 of per-round tool time in TraceLab. CacheWise, on a different trace collection from
+  different users, reports its longest tool P99 at <strong>182 s</strong>. Two independent
+  measurements of where coding-agent tool calls top out, 3% apart. That is good evidence
+  the coding regime really does end around three minutes, and therefore that the lab
+  regimes are not a modelling flourish but a different part of the space.</p>
+</div>
+
+<h2 id="s3">3 · The five systems, each on its own terms</h2>
+
+<p>Each card gives the mechanism, the constant the paper measured, the assumption that
+constant underwrites, and the proxy we ran. The proxies are deliberately generous: they
+are given <em>oracle</em> knowledge wherever the published system would need a predictor,
+so that a loss cannot be blamed on bad prediction.</p>
+
+<!-- ============ TokenCake ============ -->
+<div class="sys">
+<h3>TokenCake — offload during the stall, upload before the return</h3>
+<p class="cite">Bian, Wu, Li, Ma, Zhuo · Peking University + Alibaba Group · arXiv 2510.18586</p>
+<p class="rowline"><span class="badge b-none">no code released</span>
+  <span class="badge b-some">assumption validated in-paper</span></p>
+
+<h4>Mechanism</h4>
+<p>Two schedulers. The <em>Temporal Scheduler</em> is event-driven: a
+<code>call_start</code> event fires when an agent emits a function call, an opportunistic
+policy decides whether to offload that agent's KV to CPU memory, and a predictive upload
+starts as the forecast completion time approaches so the transfer hides behind other
+work. A <code>call_finish</code> event resumes the agent; if the tool returns early an
+immediate upload is triggered. Function-call duration is forecast per function type by an
+exponentially weighted moving average, seeded from a user-supplied estimate. The
+<em>Spatial Scheduler</em> partitions GPU memory dynamically, reserving it for
+critical-path agents using a priority metric that blends graph structure with runtime
+state.</p>
+
+<h4>The gate, which is the part that matters</h4>
+<p>TokenCake does not always offload. Its Algorithm 1 applies four hard rejections before
+scoring: insufficient CPU capacity, a predicted stall shorter than the transfer time, no
+waiting request that fits the freed blocks, and GPU memory pressure below a threshold.
+The transfer estimate is linear in the request's block count, calibrated from measured
+per-block constants on the target platform.</p>
+<pre><code>T_transfer  ← EstimateTransferTime(req.blocks)
+T_stall     ← PredictFCDuration(req.FC)
+if T_stall ≤ T_transfer: reject          # "stall too short"
+window      ← T_stall − T_transfer
+capacity    ← window × decode_throughput
+return FindFirstFitRequest(...) is not null</code></pre>
+
+<h4>Assumption and where the paper states it</h4>
+<p>A1, and §7.6 says it outright: the paper assumes preserving a stalled agent's KV in CPU
+memory is cheaper than discarding and recomputing it, then measures 26.8–37.5× in favour
+of migration. The offload destination is 100 GB of reserved host DRAM, reached over PCIe,
+on a single A100 (80 GB HBM) or H20 (96 GB); the paper's Discussion notes the evaluation
+is single-GPU and suggests a neighbouring GPU over NVLink as a <em>faster</em> alternative
+destination — the hierarchy it contemplates extends toward lower latency, not across a
+network.</p>
+
+<h4>What happens in our regime</h4>
+<p>The gate is not naive — it already rejects offloads whose stall is too short, which is
+the failure a careless reader would predict. The problem is the opposite. In the lab
+regime <code>T_stall</code> is 30 s to 4 h while <code>T_transfer</code> is 14.7 min, so a
+large fraction of stalls comfortably clears the bar and the gate <strong>approves</strong>.
+It approves correctly by its own arithmetic and catastrophically in aggregate, because
+every term in the inequality is per-request and nothing in it mentions the other
+121 sessions that are also clearing the bar. That is §5, and it is the failure we think is
+structural rather than parametric.</p>
+
+<p>The other two rejection clauses are worth flagging because they bind in the opposite
+direction. “Insufficient CPU capacity” is evaluated against 100 GB in the paper; a
+CPU-only edge node has 8–16 GB shared with the tool executor. “No waiting request fits
+the freed blocks” presumes a queue of waiting work; the deployment we target has a
+handful of sessions per edge node, so below about 5 sessions this clause rejects
+everything and TokenCake's temporal scheduler becomes a no-op. Our low-session sweep
+agrees that there is nothing to win there — plain LRU-leaf holds 95–96% hit rate and
+0.4–0.6 s TTFT at 1–10 sessions, and every candidate policy is 1.00× LRU up to 5
+sessions.</p>
+
+<h4>Proxy we ran</h4>
+<p><code>stall-offload(T)</code> implements Algorithm 1 lines 2–7 with the
+<em>true</em> stall length substituted for <code>PredictFCDuration</code>, and
+<code>stall-offload(amortised)</code> adds the amortisation test — offload only if the
+stall is at least twice the round-trip time for those bytes — plus just-in-time prefetch
+with oracle return times. Perfect forecasting, in other words. At 120 sessions in
+<code>edge_gpu</code> every variant loses to LRU-leaf in every seed, device, link and
+regime (300 s threshold: 60/60 cells; amortised: 40/40; amortised with oracle prefetch:
+36/40). Oracle prefetch changes the amortised variant by under 4%. In
+<code>server_only</code>, where the spill target is local DRAM at 27 GB/s, the same code
+beats LRU-leaf in every cell (amortised 0.13×, 300 s threshold 0.83×, 60 s 0.20×).</p>
+</div>
+
+<!-- ============ Continuum ============ -->
+<div class="sys">
+<h3>Continuum / “CacheTTL” — pin the cache, give it a deadline</h3>
+<p class="cite">Li, He, Mang, Zhang, Mao, Chen, Zhou, Zhang, Cheung, Gonzalez, Stoica ·
+arXiv 2511.02230 · preview implementation at <code>Hanchenli/vllm-continuum</code></p>
+<p class="rowline"><span class="badge b-some">preview code released</span></p>
+
+<h4>Mechanism</h4>
+<p>When a request emits a tool call, its KV is <em>pinned</em> in GPU memory rather than
+evicted, and assigned a time-to-live computed from the reload cost and the benefit of
+preserving ordering. If the TTL expires the cache is evicted, which bounds the damage
+when a tool call runs long. Paired with program-level first-come-first-serve scheduling.
+Evaluated on SWE-Bench, BFCL and OpenHands with Llama-3.1 8B/70B, Gemma-3 12B and
+GLM-4.5 355B; the current version reports over 8× better average job completion time.</p>
+
+<h4>Assumption and where the paper states it</h4>
+<p>A2, and the paper's own motivation is the clearest statement of it in the literature:
+the opportunity exists <em>because</em> many tool calls finish faster than a human reply
+in a chatbot. The TTL is the guard against the case where that is false. So Continuum
+does not merely assume short stalls — it explicitly knows long ones exist and handles
+them by giving up on them.</p>
+
+<h4>What happens in our regime</h4>
+<p>This is the one mechanism whose failure mode is not a cost inversion but a
+<em>degeneracy at both ends</em>, and we have measurements of both ends.</p>
+<ul>
+  <li><strong>In the coding regime the TTL never fires at all.</strong> The upstream study
+  we replicated found a 5-minute TTL produced byte-identical results to LRU on 68k AgentX
+  requests, because under capacity pressure LRU always freed memory first. The mechanism
+  is inert, not wrong.</li>
+  <li><strong>In the lab regime the TTL fires on essentially everything.</strong> The
+  share of recompute falling past a 5-minute TTL rises from 9.0% in the coding regime to
+  64.7–92.6% in the lab regimes — and that measurement involves no network model at all,
+  only the retimed gap distribution. It moves by at most 5.4 points across a five-point
+  threshold sweep, so it is not an artefact of where we put the threshold.</li>
+</ul>
+<p>The consequence is specific: Continuum pays the pin — it holds device memory through
+the early part of the stall, displacing other sessions — and then evicts anyway when the
+TTL expires, so it collects none of the benefit. It is strictly worse than evicting
+immediately. Raising the TTL to lab timescales does not fix it either, because a TTL long
+enough to cover a 4-hour synthesis is a TTL that never evicts, which is the unbounded
+waiting the TTL exists to prevent. <strong>There is no setting of this one knob that works
+across the lab regimes</strong>, which is a cleaner statement than “its default is wrong.”</p>
+
+<h4>Proxy we ran</h4>
+<p>None in the corrected sweep, honestly. The TTL-never-fires result is from the
+replication, and the past-5-minute recompute share is workload characterisation. Rebuilding
+Continuum behind our policy interface and putting it through its control gate is the
+cheapest named-system test available to us — it has readable source — and it has been owed
+since 7 October.</p>
+</div>
+
+<!-- ============ CacheWise ============ -->
+<div class="sys">
+<h3>CacheWise — predict when each session comes back, evict the furthest</h3>
+<p class="cite">arXiv 2606.16824 · University of Washington + University of Virginia ·
+traces released, system not</p>
+<p class="rowline"><span class="badge b-none">traces only, and no LICENSE</span></p>
+
+<h4>Mechanism</h4>
+<p>Prefix-aware scheduling plus reuse-aware eviction driven by a lightweight predictor.
+For each session it predicts the expected <em>remaining</em> time until that session's
+next KV reuse, conditioned on the tool call currently running. Features are the tool name
+and its arguments, TF-IDF encoded and KMeans-clustered; historical samples are matched on
+characteristics such as the same user or project; training is offline on a random 80% of
+sessions. Blocks sit in a heap keyed by predicted reuse time and the furthest-predicted
+block is evicted first — an explicit approximation of Belady's rule. Predictions refresh
+every three engine iterations. Evaluated on 2× H200 (282 GB total) with
+Qwen2.5-Coder-32B-Instruct; reports up to 2–2.6× fewer evictions and up to ~3.5× better
+session completion time. Its released trace repository ships the predictor, and its README
+states the inference module is integrated into vLLM's KV-cache manager.</p>
+
+<h4>Assumption and where the paper states it</h4>
+<p>Primarily A3, with a weaker dependence on A1. CacheWise's main experiments evict and
+recompute; offload to CPU DRAM over PCIe appears only as a separate experiment. So unlike
+TokenCake it is <em>not</em> betting on a cheap spill target — which is exactly why it is
+the most interesting of the five for us. Its A3 dependence is that it runs per inference
+node, on a single serving instance, with a load balancer doing prefix-match routing so
+that a session's requests land on the same node. Residency is binary: on this node or
+recompute. There is no notion of “resident, but on the other host, 9 minutes away.”</p>
+
+<h4>What happens in our regime</h4>
+<p>Two things, and they pull in opposite directions, which is why this card is the longest.</p>
+<p><strong>The ordering rule is right, and we can measure how right.</strong> CacheWise
+with a perfect predictor <em>is</em> Belady-leaf, and in our sweep Belady-leaf runs at
+0.66× LRU-leaf's mean TTFT and beats it in 116 of 130 cells. The oracle's hit-rate margin
+over LRU widens from 8.3 points in the coding regime to 15.2–18.4 points in the lab
+regimes on an A100. That widening is not an artefact of compressed arrivals: with the
+arrival window widened 16×, LRU recovers 78→94% in the coding regime but stays at 42–50%
+in <code>lab_mid</code>/<code>lab_slow</code>. So the prize CacheWise is reaching for
+<em>grows</em> at lab timescales. Of the five systems, this is the only mechanism our own
+data endorses.</p>
+<p><strong>The predictor's feature basis does not transfer.</strong> CacheWise predicts
+duration from a tool name and TF-IDF'd arguments, which works because a coding agent's
+tool call <em>is</em> a shell command whose text largely determines its runtime —
+<code>git status</code> is 0.1 s, <code>docker compose</code> is 22 s. In an autonomous
+lab, duration is set by the instrument protocol and the physical process, not by the call
+string: the same <code>run_protocol</code> invocation is 40 s or 6 hours depending on
+what is in the vial. Worse, the predictor is trained offline on 80% of a trace
+collection whose longest P99 is 182 s; there is no cluster in that training set within two
+orders of magnitude of a synthesis step. The feature it needs is available, but from a
+different source — the lab orchestrator's step plan, which knows the protocol and its
+expected duration. That is a redesign of the input, not a retrain.</p>
+<p>The second-order consequence is that its horizon assumption breaks too. A heap keyed by
+predicted reuse time refreshed every three engine iterations is a sensible cadence when
+reuse is seconds away. When reuse is four hours away, the ranking is stable for hours and
+the refresh is wasted work — and, more importantly, the quantity being ranked is now
+dominated by prediction error on a distribution the predictor has never seen.</p>
+
+<h4>Proxy we ran</h4>
+<p><code>Belady-leaf</code>, which is CacheWise's eviction rule with a perfect predictor,
+giving the ceiling quoted above. We have run nothing with an imperfect predictor, so we
+cannot say how much of the 8–18 points a real CacheWise would capture — only that the
+ceiling is high and the published predictor's inputs do not exist in our setting.</p>
+
+<div class="note defect">
+  <span class="tag">Licensing — this one has a hard constraint</span>
+  <p><code>cachewise-coding-traces</code> ships <strong>no LICENSE file</strong> (checked
+  on clone, 2026-09-14, still absent). Nothing derived from those traces may appear in
+  anything we publish or submit until the authors add one. Asking them to is outreach
+  item 8 and has been the highest-urgency unsent item for a month. Numbers quoted from
+  the <em>paper</em> are fine; numbers computed from the <em>traces</em> are not.</p>
+</div>
+</div>
+
+<!-- ============ CacheScout ============ -->
+<div class="sys">
+<h3>CacheScout — learn what the agent does next, and warm it up</h3>
+<p class="cite">Zhang et al., incl. Hu and Jiang · UC Santa Cruz, U. Washington,
+U. Chicago · arXiv 2608.14624, “Learning Agent Execution for KV-Cache Management in
+Agentic Serving”</p>
+<p class="rowline"><span class="badge b-none">no code released yet</span>
+  <span class="badge b-some">authors state it will be open-sourced</span></p>
+
+<h4>Mechanism</h4>
+<p>An agent-aware runtime layer on vLLM. Its thesis is that future reuse is governed by
+agent execution semantics rather than recency alone, so it learns agent execution
+transitions <em>online</em> — no predefined workflow graph, no offline training — and uses
+the learned model to drive both eviction and proactive prefetch, off the serving critical
+path. Reports 10–18 points of hit rate (reaching 81–85%), 18–45% lower mean TTFT, 29–38%
+lower per-turn latency, and up to 57% higher peak throughput, on 8× RTX PRO 6000 Blackwell
+(96 GB each) with Llama-3.1-8B-Instruct, plus a model-scale study on Qwen3-235B-A22B-FP8
+across 4× H200 over NVLink.</p>
+
+<h4>The detail that changes the analysis</h4>
+<p><strong>CacheScout's prefetch is a recomputation, not a transfer.</strong> The
+coordinator issues a warmup request through the normal prefill path, so the KV is rebuilt
+rather than copied in; the paper notes it also reloads from external KV pools when present,
+and the implementation reuses LMCache and CPU offloading. Warmup runs during idle periods
+between requests and targets the single most likely next agent.</p>
+<p>That matters for us because it means CacheScout is the one published system that does
+<strong>not</strong> depend on A1. It never ships bytes. Our own frozen prediction P5 says a
+policy allowed to discard and recompute should beat every policy restricted to offloading
+across the link, so CacheScout's warmup is pointed in the direction we think is correct —
+for a reason its own paper never needs to claim, since on its hardware the choice between
+recompute and PCIe transfer is nearly free either way.</p>
+
+<h4>Assumption and where it binds</h4>
+<p>A2, but through timing rather than cost, and A3 through placement.</p>
+<ul>
+  <li><strong>It predicts <em>which</em>, not <em>when</em>.</strong> Learned execution
+  transitions answer “which agent runs next.” At 0.3 s inter-turn latency that is
+  sufficient, because “next” and “now” are the same moment and the idle period is the
+  whole window. At 20 minutes to 4 hours, “which” and “when” are independent questions and
+  only the second one tells you when to start a warmup.</li>
+  <li><strong>Prefetch value decays with lead time, and warmed blocks are resident
+  blocks.</strong> Warm a prefix at the start of a 4-hour synthesis and it occupies device
+  memory for four hours with no decode in between — which is precisely the occupancy whose
+  eviction the warmup was meant to avoid. Our idle-KV measurement is the relevant number
+  here: LRU already frees roughly three quarters of what stalled sessions held (demand
+  61–69% of device byte-seconds against 15–18% retained on an A100), so holding a warmed
+  prefix across a lab-scale stall competes against everything the device is actually
+  serving.</li>
+  <li><strong>Warmup is prefill, and prefill has a location.</strong> On eight co-located
+  GPUs, “issue a warmup” is unambiguous. In an edge-server split it is the question our
+  harness cannot yet answer: does the warmup run on the small edge GPU, consuming the
+  compute the agent needs, or on the shared server GPU, after which the result has to cross
+  the link anyway?</li>
+</ul>
+
+<h4>Proxy we ran</h4>
+<p><strong>None, and we cannot run one yet.</strong> Our engine always re-prefills at the
+edge and models the server as an idle, dedicated spill target with no compute queue and no
+other tenants. Warmup-by-recompute is not expressible until prefill placement and a
+server-side load model exist — the first item on the current work list. This is the
+honest gap in the whole document and the most important one, because it is the published
+mechanism closest to where our evidence points.</p>
+</div>
+
+<!-- ============ KVFlow ============ -->
+<div class="sys">
+<h3>KVFlow — rank agents by how many steps until they run</h3>
+<p class="cite">NeurIPS 2025 · arXiv 2507.07400</p>
+<p class="rowline"><span class="badge b-some">published at NeurIPS</span></p>
+
+<h4>Mechanism</h4>
+<p>Abstracts the agent schedule as an <em>Agent Step Graph</em> and assigns every agent a
+<strong>steps-to-execution</strong> value estimating temporal proximity to its next
+activation, propagated across the graph by step-aggregation functions and supporting
+conditional branching and synchronisation barriers. Eviction prefers agents with large
+steps-to-execution, applied at KV-node granularity so shared prefixes in the radix tree
+are handled correctly. A fully overlapped prefetch loads the next step's tensors from CPU
+to GPU in background threads. Against SGLang's hierarchical radix cache: up to 1.83× for
+a single workflow with large prompts, 2.19× with many concurrent workflows.</p>
+
+<h4>Assumption and where it binds</h4>
+<p>A2, in the most direct form of any of the five, and it is worth stating precisely
+because it is a modelling choice rather than a constant: <strong>steps-to-execution is
+counted in steps.</strong> That is a valid proxy for time only when step durations are
+roughly uniform, which in a datacenter workflow they approximately are. Our measured
+distribution says they are not uniform even in the coding regime — P50 0.304 s against P99
+188.4 s is nearly three orders of magnitude within one trace — and in a lab they are
+wildly not. KVFlow would rank an agent one step away whose step is a 4-hour synthesis as
+more urgent than an agent three steps away whose steps are three 30 s pipetting
+operations, and it would be wrong by a factor of 160. The fix is not a new constant; it is
+replacing a step count with a duration estimate, which requires the duration source that
+§7 argues for.</p>
+<p>Its prefetch is the familiar CPU→GPU-over-PCIe move, so it carries A1 as well.</p>
+
+<h4>Proxy we ran</h4>
+<p>None. Steps-to-execution ranking is not implemented, and our traces carry no agent step
+graph to compute it over — which is itself a finding about the harness: evaluating KVFlow
+would require the lab orchestrator's workflow structure, which is the same interface
+CacheWise's predictor and our own component 3 need.</p>
+</div>
+
+<h2 id="s4">4 · Failure A — the price inversion (a matter of degree)</h2>
+
+<p>This is the failure the hypothesis predicted and it is real, but it is the
+<em>less</em> interesting of the two, because it is parametric. It says: these mechanisms
+are priced for a 25 GB/s destination and your destination is 9.33 MB/s, so re-price them
+and the sign of the decision flips. A fast enough link would restore the published
+behaviour, and we measured where:</p>
+
+<ul>
+  <li>Offload-by-default crosses 1.0× LRU-leaf at roughly <strong>8–16× the measured
+  link</strong> — about 0.6–1.2 Gb/s down, 1–2 Gb/s up, i.e. a wired lab LAN — and only
+  reaches the value of local spill at a 10 GbE-class path.</li>
+  <li>Stall-offload needs <strong>32–128× the measured link</strong> to break even, and
+  never beats LRU-leaf by more than 6% anywhere in the sweep. Its amortised-plus-prefetch
+  form is worst at exactly the campus and business-line speeds a lab is most likely to
+  have.</li>
+  <li><strong>RTT is irrelevant.</strong> 1 ms versus 14 ms changes nothing; bandwidth is
+  the whole story. Worth knowing, because “high-latency link” is the intuitive framing and
+  it is the wrong one.</li>
+  <li>On cellular, satellite, vessel and business lines, every link-crossing policy loses
+  by 10<sup>4</sup>–10<sup>5</sup>×, while local spill stays at 0.2× because it never uses
+  the link.</li>
+</ul>
+
+<p>So Failure A is honest but bounded, and a reviewer can reasonably answer it with “then
+put the GPU on a fast link.” For a Science DMZ deployment that answer is correct. Our link
+survey found that <em>no self-driving-laboratory paper reports its own link</em>, and the
+plausible deployment classes span 5–30 Mb/s upload (cellular, satellite, business line) to
+10–100 Gb/s (Science DMZ). Our measured campus point sits at the low end of the middle
+class. Failure A therefore tells a lab which class it needs to be in, which is useful
+engineering guidance and not a research result.</p>
+
+<h2 id="s5">5 · Failure B — the link is a shared resource no gate can see (structural)</h2>
+
+<p>This is the one that cannot be fixed by re-tuning, and it is the project's sharpest
+result. The argument has three steps.</p>
+
+<p><strong>Step 1: each individual decision is correct.</strong> Price every transfer
+properly — correct byte units, write-back charged, round trip included — but evaluate each
+one in isolation, and offload-by-default <em>wins</em> at and above the measured link:
+2.1 s mean TTFT against LRU-leaf's 4.3–4.6 s. That is precisely what TokenCake's
+amortisation gate predicts, and it is right.</p>
+
+<p><strong>Step 2: the decisions do not fit together.</strong> The same policy asks the
+link for 3.2 TB per run, almost all of it during the hours when 120 sessions are active.
+Average upstream utilisation over the 154-hour simulated span is about 40%; peak backlog
+is tens of hours. A 121 Mb/s upstream carries 15 MB/s; one evicted 64-token block is
+3.67 MB; the policy evicts about 900,000 blocks across the link per run. Once the link is
+a finite shared resource with a queue, every eviction waits behind the write-backs ahead
+of it.</p>
+
+<p><strong>Step 3: the magnitude of the difference.</strong> Same policy, same trace, same
+link speed — only the link model changes.</p>
+
+<div class="scroll">
+<table>
+  <thead><tr><th>Link model</th><th class="num">10 Mb/s</th><th class="num">75 Mb/s (measured)</th><th class="num">500 Mb/s</th><th class="num">1 Gb/s</th></tr></thead>
+  <tbody>
+    <tr><td>Each transfer priced in isolation, no queue</td><td class="num">10.1 s</td><td class="num"><strong>2.1 s</strong></td><td class="num">1.2 s</td><td class="num">1.1 s</td></tr>
+    <tr><td>Per-direction FIFO; eviction waits for write-back</td><td class="num">~10<sup>6</sup> s</td><td class="num"><strong>~10<sup>4</sup> s</strong></td><td class="num">~10<sup>3</sup> s</td><td class="num">~10<sup>2</sup> s</td></tr>
+    <tr><td><em>LRU-leaf, for reference</em></td><td class="num">4.3–4.6 s</td><td class="num"><em>4.3–4.6 s</em></td><td class="num">4.3–4.6 s</td><td class="num">4.3–4.6 s</td></tr>
+  </tbody>
+</table>
+</div>
+
+<p>A100, 120 sessions, coding regime, mean TTFT of offload-by-default. The difference
+between the two rows is not a constant, a calibration or a tuning choice. It is whether
+the model represents the link as a resource with a queue or as a price per transfer. Every
+published gate above is of the second kind.</p>
+
+<figure class="wide">
+<svg viewBox="0 0 880 330" role="img" aria-label="Two link models side by side. On the left, four per-session gates each independently compare their stall length to their own transfer time, all approve, and each transfer is priced as if alone, finishing quickly. On the right, the same four approved transfers enter one shared per-direction FIFO queue, so the fourth transfer completes only after the first three have drained, and the request that triggered the fourth eviction waits for it.">
+  <defs>
+    <marker id="a2" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+      <path d="M0,1 L9,5 L0,9 z" fill="currentColor"/>
+    </marker>
+    <marker id="a3" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+      <path d="M0,1 L9,5 L0,9 z" fill="#B5431F"/>
+    </marker>
+  </defs>
+  <g font-family="IBM Plex Sans, system-ui, sans-serif" fill="currentColor">
+
+    <!-- divider -->
+    <line x1="440" y1="12" x2="440" y2="318" stroke="currentColor" stroke-width="1" opacity=".22" stroke-dasharray="3 4"/>
+
+    <!-- ========== LEFT: per-transfer pricing ========== -->
+    <text x="18" y="26" font-size="12.5" font-weight="600">What the published gate computes</text>
+    <text x="18" y="43" font-size="10.5" opacity=".65">each session asks: is my stall longer than my transfer?</text>
+
+    <g font-size="10.5">
+      <!-- 4 sessions -->
+      <rect x="18" y="58" width="74" height="26" rx="4" fill="none" stroke="currentColor" stroke-width="1.2"/>
+      <text x="55" y="75" text-anchor="middle">session 1</text>
+      <rect x="18" y="94" width="74" height="26" rx="4" fill="none" stroke="currentColor" stroke-width="1.2"/>
+      <text x="55" y="111" text-anchor="middle">session 2</text>
+      <rect x="18" y="130" width="74" height="26" rx="4" fill="none" stroke="currentColor" stroke-width="1.2"/>
+      <text x="55" y="147" text-anchor="middle">session 3</text>
+      <rect x="18" y="166" width="74" height="26" rx="4" fill="none" stroke="currentColor" stroke-width="1.2"/>
+      <text x="55" y="183" text-anchor="middle">session 4</text>
+
+      <!-- gates -->
+      <g>
+        <rect x="112" y="58" width="104" height="26" rx="4" fill="none" stroke="currentColor" stroke-width="1" opacity=".55"/>
+        <text x="164" y="75" text-anchor="middle" font-size="9.5" opacity=".8">stall &gt; transfer ✓</text>
+        <rect x="112" y="94" width="104" height="26" rx="4" fill="none" stroke="currentColor" stroke-width="1" opacity=".55"/>
+        <text x="164" y="111" text-anchor="middle" font-size="9.5" opacity=".8">stall &gt; transfer ✓</text>
+        <rect x="112" y="130" width="104" height="26" rx="4" fill="none" stroke="currentColor" stroke-width="1" opacity=".55"/>
+        <text x="164" y="147" text-anchor="middle" font-size="9.5" opacity=".8">stall &gt; transfer ✓</text>
+        <rect x="112" y="166" width="104" height="26" rx="4" fill="none" stroke="currentColor" stroke-width="1" opacity=".55"/>
+        <text x="164" y="183" text-anchor="middle" font-size="9.5" opacity=".8">stall &gt; transfer ✓</text>
+      </g>
+      <line x1="92" y1="71" x2="110" y2="71" stroke="currentColor" stroke-width="1.2" marker-end="url(#a2)"/>
+      <line x1="92" y1="107" x2="110" y2="107" stroke="currentColor" stroke-width="1.2" marker-end="url(#a2)"/>
+      <line x1="92" y1="143" x2="110" y2="143" stroke="currentColor" stroke-width="1.2" marker-end="url(#a2)"/>
+      <line x1="92" y1="179" x2="110" y2="179" stroke="currentColor" stroke-width="1.2" marker-end="url(#a2)"/>
+
+      <!-- each own private pipe -->
+      <g>
+        <rect x="238" y="62" width="58" height="18" rx="2" fill="#0B7A96" opacity=".78"/>
+        <rect x="238" y="98" width="58" height="18" rx="2" fill="#0B7A96" opacity=".78"/>
+        <rect x="238" y="134" width="58" height="18" rx="2" fill="#0B7A96" opacity=".78"/>
+        <rect x="238" y="170" width="58" height="18" rx="2" fill="#0B7A96" opacity=".78"/>
+      </g>
+      <line x1="216" y1="71" x2="236" y2="71" stroke="currentColor" stroke-width="1.2" marker-end="url(#a2)"/>
+      <line x1="216" y1="107" x2="236" y2="107" stroke="currentColor" stroke-width="1.2" marker-end="url(#a2)"/>
+      <line x1="216" y1="143" x2="236" y2="143" stroke="currentColor" stroke-width="1.2" marker-end="url(#a2)"/>
+      <line x1="216" y1="179" x2="236" y2="179" stroke="currentColor" stroke-width="1.2" marker-end="url(#a2)"/>
+
+      <text x="308" y="76" font-size="10.5" opacity=".8">done</text>
+      <text x="308" y="112" font-size="10.5" opacity=".8">done</text>
+      <text x="308" y="148" font-size="10.5" opacity=".8">done</text>
+      <text x="308" y="184" font-size="10.5" opacity=".8">done</text>
+    </g>
+
+    <text x="18" y="226" font-size="10.5" opacity=".7">Four private pipes. No term in the gate</text>
+    <text x="18" y="241" font-size="10.5" opacity=".7">names any other session.</text>
+    <rect x="18" y="258" width="290" height="46" rx="5" fill="#E3F1F5"/>
+    <text x="32" y="277" font-size="11" font-weight="600" fill="#0B7A96">2.1 s mean TTFT</text>
+    <text x="32" y="293" font-size="10" fill="#0B7A96">beats LRU-leaf at the measured link</text>
+
+    <!-- ========== RIGHT: one FIFO ========== -->
+    <text x="464" y="26" font-size="12.5" font-weight="600">What the link actually is</text>
+    <text x="464" y="43" font-size="10.5" opacity=".65">one per-direction FIFO at 15 MB/s upstream</text>
+
+    <g font-size="10.5">
+      <rect x="464" y="58" width="68" height="26" rx="4" fill="none" stroke="currentColor" stroke-width="1.2"/>
+      <text x="498" y="75" text-anchor="middle">approved 1</text>
+      <rect x="464" y="94" width="68" height="26" rx="4" fill="none" stroke="currentColor" stroke-width="1.2"/>
+      <text x="498" y="111" text-anchor="middle">approved 2</text>
+      <rect x="464" y="130" width="68" height="26" rx="4" fill="none" stroke="currentColor" stroke-width="1.2"/>
+      <text x="498" y="147" text-anchor="middle">approved 3</text>
+      <rect x="464" y="166" width="68" height="26" rx="4" fill="none" stroke="currentColor" stroke-width="1.2"/>
+      <text x="498" y="183" text-anchor="middle">approved 4</text>
+
+      <!-- converge -->
+      <path d="M532,71 L556,71 L556,122" fill="none" stroke="currentColor" stroke-width="1.2"/>
+      <path d="M532,107 L556,107" fill="none" stroke="currentColor" stroke-width="1.2"/>
+      <path d="M532,143 L556,143 L556,126" fill="none" stroke="currentColor" stroke-width="1.2"/>
+      <path d="M532,179 L556,179 L556,148" fill="none" stroke="currentColor" stroke-width="1.2"/>
+      <line x1="556" y1="124" x2="578" y2="124" stroke="currentColor" stroke-width="1.6" marker-end="url(#a2)"/>
+
+      <!-- serialised blocks -->
+      <rect x="582" y="114" width="52" height="20" rx="2" fill="#B5431F" opacity=".82"/>
+      <rect x="636" y="114" width="52" height="20" rx="2" fill="#B5431F" opacity=".66"/>
+      <rect x="690" y="114" width="52" height="20" rx="2" fill="#B5431F" opacity=".5"/>
+      <rect x="744" y="114" width="52" height="20" rx="2" fill="#B5431F" opacity=".34"/>
+      <text x="608" y="128" font-size="9.5" text-anchor="middle" fill="#FFF">1</text>
+      <text x="662" y="128" font-size="9.5" text-anchor="middle" fill="#FFF">2</text>
+      <text x="716" y="128" font-size="9.5" text-anchor="middle" fill="#FFF">3</text>
+      <text x="770" y="128" font-size="9.5" text-anchor="middle" fill="#FFF">4</text>
+
+      <!-- wait bracket -->
+      <path d="M582,146 L582,154 L796,154 L796,146" fill="none" stroke="#B5431F" stroke-width="1.2"/>
+      <text x="689" y="170" font-size="10.5" text-anchor="middle" fill="#B5431F" font-weight="600">transfer 4 finishes only now</text>
+      <text x="689" y="185" font-size="10" text-anchor="middle" fill="#B5431F" opacity=".85">and the request that forced eviction 4 waits for it</text>
+    </g>
+
+    <text x="464" y="226" font-size="10.5" opacity=".7">3.2 TB asked of the link per run. Average</text>
+    <text x="464" y="241" font-size="10.5" opacity=".7">upstream utilisation ~40%; peak backlog tens of hours.</text>
+    <rect x="464" y="258" width="332" height="46" rx="5" fill="#FBE8E1"/>
+    <text x="478" y="277" font-size="11" font-weight="600" fill="#B5431F">~10,000 s mean TTFT</text>
+    <text x="478" y="293" font-size="10" fill="#B5431F">loses to LRU-leaf by about 10,000×, same decisions</text>
+  </g>
+</svg>
+<figcaption><strong>Figure 2 — the same approvals, two link models.</strong> Nothing
+differs between the panels except whether the link has a queue. Left is how every
+published gate reasons: each session compares its own stall against its own transfer time
+and approves. Right is what the hardware does: the approvals serialise, so transfer 4
+completes after 1–3 drain, and the request whose eviction forced transfer 4 waits on it.
+A mechanism can be right about every individual decision and wrong by four orders of
+magnitude in aggregate, because it reasons per session about a resource that is
+shared.</figcaption>
+</figure>
+
+<p>The reason no published system meets this is visible in their own setups. A datacenter
+spill path simply cannot be oversubscribed by an eviction policy: host DRAM at 27 GB/s is
+about <strong>1,800× faster</strong> than the measured upstream — the direction an
+offload uses — so it drains faster than any
+policy can fill it and a queue never forms. CacheWise runs on a single serving
+instance. CacheScout's only interconnect is NVLink. KVFlow prefetches over PCIe in
+background threads. In none of these is the spill path a resource worth scheduling, so
+none of them schedules it, and that is a correct engineering decision on their hardware.</p>
+
+<div class="note">
+  <span class="tag">How much of the magnitude to believe</span>
+  <p>The <em>direction</em> is established — three seeds, in every seed, offload loses at
+  the measured link and 120 sessions while the same code wins in the datacenter topology.
+  The <em>size</em> depends on one modelling choice: that an evicting request waits for the
+  write-back it forced. A real system with a bounded staging buffer either stalls the
+  evicting request (what we model) or drops the block (which is the cost-aware policy, and
+  the cheaper outcome). The ordering offload &lt; drop at the measured link holds under
+  both variants. We isolated this with an explicit ablation rather than arguing about it,
+  and the honest statement is that “10<sup>4</sup>×” is model-derived while “offload loses”
+  is established.</p>
+  <p>There is also a confound we have not removed: our regimes were generated by stretching
+  tool-call durations, which changes the request <em>rate</em> as a side effect. Widening
+  the arrival window 16× bounds it — offload still loses by 7–30,000× at the measured link
+  — but request rate is not yet a full axis across three seeds, so the clean statement
+  “tool-call duration alone flips the ranking” is not yet available.</p>
+</div>
+
+<h2 id="s6">6 · Failure C — a step count is not a duration</h2>
+
+<p>Failures A and B are about the spill target. This third one is about the predictor, it
+applies to KVFlow most directly and to CacheWise's horizon secondarily, and it is worth
+separating because the fix is different.</p>
+
+<p>Every one of these systems needs to know <em>when</em> a session comes back, and each
+obtains it differently: TokenCake forecasts per function type with an EWMA seeded by a
+user estimate; CacheWise regresses on tool name and arguments; KVFlow counts graph steps;
+CacheScout predicts the next agent and treats the idle period as the window. Three of
+those four are proxies for duration that only work because, in their workloads, duration
+has low variance and a short mean. Our measured coding trace already has P50 0.304 s
+against P99 188.4 s — a 620× spread within a single workload — and the lab regimes add
+another two orders of magnitude on top.</p>
+
+<p>The useful consequence is that the missing input is <em>identifiable and obtainable</em>.
+An autonomous lab does not have to predict how long a synthesis takes from a call string,
+because the orchestrator scheduled it: UniLabOS-style step plans carry the next instrument
+action and its expected duration. That is a signal no datacenter manager has access to, and
+it is the one Phase II is built around. It is also the interface KVFlow's step graph and
+CacheWise's predictor would both need, which is a point in its favour — three independent
+designs converging on the same missing input.</p>
+
+<h2 id="s7">7 · What survives, and what it tells us to build</h2>
+
+<p>This document is not an argument that the literature is wrong. Four of the five systems
+are correct on their own hardware, and we reproduced the datacenter result with our own
+code — the same proxies that lose by 10<sup>4</sup>× across the link beat LRU-leaf in every
+<code>server_only</code> cell. What transfers and what does not:</p>
+
+<div class="scroll">
+<table>
+  <thead><tr><th>Idea</th><th>From</th><th>Transfers to the edge?</th></tr></thead>
+  <tbody>
+    <tr><td>Evict by predicted time-to-next-reuse, furthest first</td><td>CacheWise</td>
+        <td><strong>Yes — and the prize grows.</strong> Oracle margin over LRU widens 8.3 → 15.2–18.4 points from coding to lab regimes. Needs a different duration source.</td></tr>
+    <tr><td>Rebuild rather than move</td><td>CacheScout's warmup</td>
+        <td><strong>Yes, in direction.</strong> Recomputation is the cheap side of the inversion. Needs prefill placement to evaluate at all.</td></tr>
+    <tr><td>Use the stall as the opportunity window</td><td>TokenCake, Continuum</td>
+        <td><strong>Only for retention, not for movement.</strong> Given true stall lengths and just-in-time prefetch, offloading during stalls still loses.</td></tr>
+    <tr><td>Keep KV below the device, on the same host</td><td>LMCache-style tiering</td>
+        <td><strong>Yes, strongly.</strong> Local spill beats LRU-leaf in all 120 three-seed edge cells, 0.21× mean TTFT, zero link bytes.</td></tr>
+    <tr><td>Price the link inside each eviction decision</td><td>the obvious fix</td>
+        <td><strong>No — measured negative result.</strong> A per-block rule under-prices the backlog it is about to create. Budget the link; do not price it per request.</td></tr>
+    <tr><td>Rank by steps-to-execution</td><td>KVFlow</td>
+        <td><strong>No, as a step count.</strong> Replace with a duration estimate from the orchestrator.</td></tr>
+    <tr><td>A single time-to-live</td><td>Continuum</td>
+        <td><strong>No setting works.</strong> Short enough to bound waiting means it always fires; long enough to cover a synthesis means it never does.</td></tr>
+  </tbody>
+</table>
+</div>
+
+<p>Read down the right-hand column and the design falls out: keep the cache on the edge
+<em>host</em> and treat the host boundary as where KV is dropped rather than shipped; give
+one component ownership of the link as a budgeted resource instead of a price in every
+decision; drive retention from the orchestrator's knowledge of the next step and its
+duration rather than from recency or a timer; reduce footprint first on devices that cannot
+hold one request; and decide where each prefill runs. That is a service around two serving
+engines, not an eviction rule inside one — which is why the deliverable was reframed from a
+policy subclass to a system on 12 October.</p>
+
+<h2 id="s8">8 · Coverage: which mechanism has been tested how</h2>
+
+<p>The single most useful table for a collaborator, because it says where the evidence is
+thin.</p>
+
+<div class="scroll">
+<table>
+  <thead><tr><th>Mechanism</th><th>Proxy run</th><th>Oracle given</th><th>Status</th></tr></thead>
+  <tbody>
+    <tr><td>Offload-by-default on eviction</td><td><code>LRU-leaf+demote</code></td><td>—</td><td>swept, 3 seeds, 3,120 cells</td></tr>
+    <tr><td>TokenCake temporal scheduler</td><td><code>stall-offload(300 s)</code>, <code>(60 s)</code></td><td>true stall lengths</td><td>swept, 3 seeds</td></tr>
+    <tr><td>TokenCake with amortisation gate</td><td><code>stall-offload(amortised)</code></td><td>true stalls + JIT prefetch</td><td>swept, 3 seeds</td></tr>
+    <tr><td>CacheWise eviction ordering</td><td><code>Belady-leaf</code></td><td>perfect predictor</td><td>ceiling only; no imperfect-predictor run</td></tr>
+    <tr><td>Per-decision link pricing</td><td><code>LRU-leaf+cost-aware</code></td><td>—</td><td>swept; negative result characterised</td></tr>
+    <tr><td>Local-host tiering</td><td><code>LRU-leaf+demote-local</code></td><td>—</td><td>swept, 3 seeds</td></tr>
+    <tr><td>Continuum TTL</td><td><em>none in the corrected sweep</em></td><td>—</td><td>replication (never fired) + gap characterisation only</td></tr>
+    <tr><td>CacheScout warmup-by-recompute</td><td><strong>none</strong></td><td>—</td><td><strong>not expressible</strong> — engine has no prefill placement</td></tr>
+    <tr><td>TokenCake spatial scheduler</td><td><strong>none</strong></td><td>—</td><td>not attempted</td></tr>
+    <tr><td>KVFlow steps-to-execution</td><td><strong>none</strong></td><td>—</td><td>traces carry no step graph</td></tr>
+  </tbody>
+</table>
+</div>
+
+<p>Four of the ten rows have no proxy at all, and two of those four — CacheScout's warmup
+and prefill placement generally — are where our own evidence says the answer probably
+lives. That is the main thing this document discovered about our own work.</p>
+
+<h2 id="s9">9 · What we are not entitled to claim</h2>
+
+<div class="note defect">
+  <span class="tag">Read this before quoting any number above</span>
+  <ul>
+    <li><strong>No named system is implemented.</strong> Not one of TokenCake, CacheScout,
+    Continuum, CacheWise or KVFlow has been reimplemented behind our policy interface, and
+    none has passed its control gate. Every quantitative result above belongs to a
+    <em>mechanism proxy</em> — a policy that captures one published idea in isolation — not
+    to a published system. Sentences of the form “TokenCake loses by N×” are not available
+    to us and should be corrected wherever they appear.</li>
+    <li><strong>Attribution to A1/A2/A3 is an argument, not a measurement.</strong> This
+    document is the argument: it quotes each paper's own constant and derives the
+    consequence. That is as far as reading can take it. Turning it into a measurement
+    requires reimplementation plus the control gate, and the cheapest first step is
+    Continuum, which has readable source.</li>
+    <li><strong>CacheWise's traces are unlicensed.</strong> Paper numbers quoted here are
+    fine. Nothing computed from the trace files may be published until a LICENSE exists.</li>
+    <li><strong>The link measurement is a lower bound.</strong> 74.7 Mb/s was measured over
+    an SSH transfer through the GT VPN and is cipher-limited; the VPN tunnel is the
+    remaining suspect for the unusual downstream-slower-than-upstream asymmetry, after
+    login-node load and local crypto were both ruled out. Re-measuring from campus off-VPN
+    is a ten-minute job that would move every crossover point in §4.</li>
+    <li><strong>One regime axis is confounded.</strong> Our lab regimes were produced by
+    stretching tool-call durations, which changed the request rate too. The 16× arrival-window
+    widening bounds the confound but does not remove it.</li>
+    <li><strong>Our lab trace does not yet accumulate context.</strong> The agent-generated
+    Grignard workload has correct lab timescales but its context does not grow across
+    rounds, so it cannot exercise a prefix cache. A fix exists on an unmerged branch.</li>
+  </ul>
+</div>
+
+<h2 id="s10">10 · How to check any of this</h2>
+
+<div class="scroll">
+<table>
+  <thead><tr><th>Claim</th><th>Where it comes from</th></tr></thead>
+  <tbody>
+    <tr><td>TokenCake's 63.7 ms round trip, 28.5×, 100 GB destination</td><td>arXiv 2510.18586 §7.1, §7.6, Fig. 17; PDF in <span class="path">docs/literature/</span></td></tr>
+    <tr><td>Measured link: 74.7 / 121.2 Mb/s, 14.4 ms</td><td><span class="path">calibration/link_profiles.yaml</span> → <code>campus_wan_phoenix</code></td></tr>
+    <tr><td>57,344 B/token; 15.2 s prefill at 88,768 tokens</td><td><span class="path">experiments/E1-calibration/result.md</span></td></tr>
+    <tr><td>Tool-time P50/P90/P99</td><td><span class="path">calibration/tool_latency.yaml</span>, measured by <code>edgekv.calib.tool_latency</code></td></tr>
+    <tr><td>Lab regime bounds and their sources</td><td><code>REGIMES</code> in <span class="path">src/edgekv/traces/retime.py</span></td></tr>
+    <tr><td>Past-5-minute recompute share, 9.0% → 64.7–92.6%</td><td><span class="path">experiments/F3-retimed-gaps/result.md</span></td></tr>
+    <tr><td>Oracle margin, offload collapse, the queue ablation</td><td><span class="path">experiments/E2-tier-sweep/result.md</span> §5b, branch <code>e2-analysis-cost-model</code></td></tr>
+    <tr><td>TTL never fired; LRU beat every agentic variant</td><td><span class="path">experiments/E0-replication/result.md</span></td></tr>
+    <tr><td>Link deployment classes for real labs</td><td><span class="path">docs/14-autolab-link-survey.md</span> (branch)</td></tr>
+    <tr><td>How the simulator turns all this into a number</td><td><span class="path">docs/14-model-internals.html</span></td></tr>
+  </tbody>
+</table>
+</div>
+
+<p>The corrected cost model and the E2b grid live on branch
+<code>e2-analysis-cost-model</code> and are <strong>not merged to <code>main</code></strong>.
+<code>main</code> still carries the model with three known defects and the
+<span class="path">results/e2/</span> grid it produced. Read the branch.</p>
+
+<div class="note">
+  <span class="tag">One methodological note worth carrying forward</span>
+  <p>Every quantitative error this project has caught was found the same way: someone asked
+  whether a total made physical sense. A policy shipping 6.7–11 TB across a link whose
+  capacity over the simulated span is 1.7 TB. A drop-only oracle reporting 56 TB of link
+  traffic. An NVMe benchmark reporting DRAM speed. In each case the number was sitting in a
+  committed file and the label was plausible. Row-level consistency checks on results are
+  worth automating, and they are not yet.</p>
+</div>
+
+<hr>
+<p class="path">docs/15-sota-assumptions.html · companion to docs/14-model-internals.html ·
+closes freeze item F-1 by argument; the control gate still owes the measurement</p>
+
+</main>
+</div>
+</div>
