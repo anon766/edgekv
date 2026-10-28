@@ -343,6 +343,21 @@ def grid(set_name: str) -> list[dict]:
                 cells += _cells("agentx", ["similar"], [4, 8, 12, 16], ["sim", "stagger600"], ["lab_mid"], [0], ["rtx3090_24g"],
                                 ["campus_wan_phoenix", "campus_x8"], [False], arms, disciplines=("fifo",), slowdown=slow, kv_scale=kvs)
         return cells
+    if set_name == "literature":
+        # the link classes of docs/14-autolab-link-survey.md, ordered by UPLOAD speed (the offload
+        # direction): field cellular, GEO VSAT vessel, Starlink, business broadband, UMass commodity
+        # campus (Xu et al. SC17), our measured campus VPN, lab LAN 1 GbE, UMass Science DMZ (Xu et al.
+        # SC17), lab LAN 10 GbE
+        links = ["cellular_field", "vessel_vsat", "starlink", "broadband_business", "umass_campus",
+                 "campus_wan_phoenix", "lan_1g", "umass_dmz", "lan_10g"]
+        arms = [("retain", "lru_drop"), ("retain", "pred_known"), ("retain", "belady_approx"),
+                ("pressure_cheapest", "lru_drop"), ("pressure_offload", "lru_drop"), ("offload_amort", "lru_drop"),
+                ("offload_now_300_jit", "lru_drop"), ("retain", "lru_demote")]
+        cells = []
+        for slow in (1.0, 4.0, 10.0, 30.0):
+            cells += _cells("agentx", ["similar"], [8, 12, 16], ["sim", "stagger600"], ["lab_mid"], [0], ["rtx3090_24g"],
+                            links, [False], arms, disciplines=("fifo",), slowdown=slow)
+        return cells
     if set_name == "many":
         # the session ladder past 8 on the main setting and on the two settings where offload pays
         cells = _cells("agentx", ["similar"], [8, 12, 16, 24, 32], ["sim", "stagger600"], ["lab_mid"], [0], ["rtx3090_24g"],
@@ -591,7 +606,7 @@ def main(argv=None):
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     sub = ap.add_subparsers(dest="cmd", required=True)
     g = sub.add_parser("grid")
-    g.add_argument("--set", default="core", choices=["smoke", "core", "expand", "crossover", "many"])
+    g.add_argument("--set", default="core", choices=["smoke", "core", "expand", "crossover", "many", "literature"])
     g.add_argument("--out", default=str(RESULTS))
     g.add_argument("--tag", default=os.environ.get("E5_TAG", git_sha()))
     g.add_argument("--jobs", type=int, default=max(1, (os.cpu_count() or 2) - 1))

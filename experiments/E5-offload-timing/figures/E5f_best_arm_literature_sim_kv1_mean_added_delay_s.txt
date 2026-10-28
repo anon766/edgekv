@@ -1,0 +1,22 @@
+best arm by mean_added_delay_s, launch sim, KV x1 (gain over retain LRU-leaf, %)
+
+8 sessions:
+  slowdown \ link | cellular_field | vessel_vsat | starlink | broadband_business | umass_campus | campus_wan_phoenix | lan_1g | umass_dmz | lan_10g
+  x1 | retain:belady_approx +15% | retain:belady_approx +15% | retain:belady_approx +15% | retain:belady_approx +15% | retain:belady_approx +15% | retain:belady_approx +15% | offload_now_300_jit: +18% | pressure_cheapest: +28% | pressure_cheapest: +28%
+  x4 | retain:belady_approx +16% | retain:belady_approx +16% | retain:belady_approx +16% | retain:belady_approx +16% | retain:belady_approx +16% | retain:belady_approx +16% | pressure_offload: +23% | pressure_cheapest: +28% | pressure_cheapest: +28%
+  x10 | retain:belady_approx +4% | retain:belady_approx +4% | retain:belady_approx +4% | offload_amort: +7% | retain:belady_approx +4% | retain:belady_approx +4% | pressure_offload: +24% | retain:lru_demote +26% | retain:lru_demote +26%
+  x30 | retain:belady_approx +23% | retain:belady_approx +23% | retain:belady_approx +23% | retain:belady_approx +23% | retain:belady_approx +23% | retain:belady_approx +23% | retain:lru_demote +54% | retain:lru_demote +56% | retain:lru_demote +56%
+
+12 sessions:
+  slowdown \ link | cellular_field | vessel_vsat | starlink | broadband_business | umass_campus | campus_wan_phoenix | lan_1g | umass_dmz | lan_10g
+  x1 | retain:belady_approx +16% | retain:belady_approx +16% | retain:belady_approx +16% | retain:belady_approx +16% | retain:belady_approx +16% | retain:belady_approx +16% | offload_now_300_jit: +18% | pressure_offload: +29% | pressure_offload: +29%
+  x4 | retain:pred_known +9% | retain:pred_known +9% | retain:pred_known +9% | retain:pred_known +9% | retain:pred_known +9% | retain:pred_known +9% | offload_amort: +24% | retain:lru_demote +31% | retain:lru_demote +32%
+  x10 | retain:pred_known +6% | retain:pred_known +6% | retain:pred_known +6% | retain:pred_known +6% | retain:pred_known +6% | retain:pred_known +6% | offload_amort: +40% | retain:lru_demote +44% | retain:lru_demote +44%
+  x30 | offload_amort: +6% | offload_amort: +6% | retain:belady_approx +4% | offload_now_300_jit: +16% | retain:lru_demote +29% | retain:lru_demote +30% | retain:lru_demote +62% | retain:lru_demote +63% | retain:lru_demote +63%
+
+16 sessions:
+  slowdown \ link | cellular_field | vessel_vsat | starlink | broadband_business | umass_campus | campus_wan_phoenix | lan_1g | umass_dmz | lan_10g
+  x1 | retain:belady_approx +8% | retain:belady_approx +8% | retain:belady_approx +8% | retain:belady_approx +8% | retain:belady_approx +8% | retain:belady_approx +8% | offload_now_300_jit: +10% | offload_amort: +27% | pressure_offload: +27%
+  x4 | retain:pred_known +10% | retain:pred_known +10% | retain:pred_known +10% | retain:pred_known +10% | retain:pred_known +10% | retain:pred_known +10% | pressure_offload: +28% | offload_amort: +39% | pressure_offload: +39%
+  x10 | retain:pred_known +2% | retain:pred_known +2% | retain:pred_known +2% | offload_amort: +7% | retain:pred_known +2% | offload_amort: +7% | retain:lru_demote +60% | retain:lru_demote +67% | retain:lru_demote +67%
+  x30 | offload_amort: +3% | retain:pred_known +1% | offload_amort: +2% | offload_now_300_jit: +16% | retain:lru_demote +38% | retain:lru_demote +44% | retain:lru_demote +51% | retain:lru_demote +50% | retain:lru_demote +50%

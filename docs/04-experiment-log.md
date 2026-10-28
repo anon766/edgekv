@@ -1814,3 +1814,10 @@ changes with load: pressure-gated JIT offload to 12 sessions (−20…−35 %), 
 (−55 % at 16, −54 % at 24, −27 % at 32) because the proactive prefetches collide. Crossover: offloading pays once
 prefill_slowdown × link_speedup ≳ 10–20 (8 sessions) or ≳ 5–10 (16 sessions); staggered launch moves the boundary one
 step towards offloading; int4 KV removes the pressure instead (every arm identical to 16 sessions). result.md §5.10.
+
+**2026-10-28 (night) — E5 addendum 2 — survey link classes** (job 14560888, 1,728 cells; `E5f_*_literature.*`).
+Pressure-aware offload+JIT vs retain at ×1 prefill, 8 sessions: cellular/VSAT/Starlink 0 % (the amortisation test
+never fires, the rule degrades to retention), UMass commodity campus −67 %, GT VPN −96 %, lab LAN 1 Gb/s +2 %,
+UMass Science DMZ and 10 GbE +28 %. At ×10 prefill the LAN/DMZ columns reach +24…+66 %, the campus paths −11…+7 %,
+the slow links stay at 0–2 %. The commodity campus paths are the worst place in the survey to offload; 1 Gb/s is the
+boundary; above it the link stops mattering. result.md §5.11.

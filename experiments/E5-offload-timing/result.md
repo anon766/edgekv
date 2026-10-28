@@ -430,6 +430,62 @@ with session count alone; a Jetson-class prefill (×10–30) with the campus ×8
 staggered lab schedule, puts the system inside it, and there the rule changes with load: proactive
 pressure-gated JIT offload below ~12 sessions, lazy write-back-on-eviction above.
 
+### 5.11 The link classes of the survey (added 2026-10-28, night)
+
+Dax asked for the link speeds the literature reports rather than multiples of our VPN
+measurement. `grid --set literature` (1,728 cells) runs the crossover on the nine profiles of
+`docs/14-autolab-link-survey.md`, ordered by upload speed (the offload direction); figures
+`E5f_crossover_*_literature.png`, best-arm maps `E5f_best_arm_literature_*.txt`.
+
+| profile | down / up | RTT | class, source |
+|---|---|---|---|
+| `cellular_field` | 30 / 5 Mb/s | 60 ms | D, field cellular (UAV connectivity study, Ookla mobile upload median 13 Mb/s) |
+| `vessel_vsat` | 20 / 20 Mb/s | 600 ms | E, research vessel on GEO VSAT (2023 UNOLS/ONR trial) |
+| `starlink` | 100 / 15 Mb/s | 40 ms | E, LEO (RIPE/arXiv Starlink measurements) |
+| `broadband_business` | 300 / 30 Mb/s | 20 ms | D, business fibre/cable |
+| `umass_campus` | 96 / 96 Mb/s | 5.4 ms | B, UMass host → MGHPCC over the commodity path (Xu et al., SC17) |
+| `campus_wan_phoenix` | 75 / 121 Mb/s | 14 ms | B, **our measurement** over the GT VPN |
+| `lan_1g` | 1 / 1 Gb/s | 1 ms | A, lab LAN, the campus desk-port norm |
+| `umass_dmz` | 9.4 / 9.4 Gb/s | 3.5 ms | B, UMass Science-DMZ DTN → MGHPCC (Xu et al., SC17) |
+| `lan_10g` | 10 / 10 Gb/s | 0.5 ms | A, 10 GbE research-building port |
+
+Gain of pressure-aware offload+JIT over retain (LRU-leaf), mean added delay, simultaneous launch:
+
+| prefill | cellular | VSAT | Starlink | business | UMass campus | GT VPN | lab LAN 1G | UMass DMZ | lab LAN 10G |
+|---|---|---|---|---|---|---|---|---|---|
+| ×1, 8 sessions | 0 % | 0 % | +2 % | 0 % | **−67 %** | **−96 %** | +2 % | +28 % | +28 % |
+| ×1, 16 sessions | −43 % | 0 % | 0 % | −14 % | **−70 %** | **−244 %** | 0 % | +27 % | +27 % |
+| ×4, 8 sessions | −2 % | −2 % | 0 % | +4 % | −9 % | −30 % | +23 % | +28 % | +28 % |
+| ×10, 8 sessions | +1 % | +1 % | +1 % | +7 % | −2 % | −11 % | +24 % | +23 % | +23 % |
+| ×10, 16 sessions | +2 % | 0 % | +2 % | +7 % | +2 % | +7 % | +58 % | +66 % | +66 % |
+| ×30, 8 sessions | 0 % | 0 % | +5 % | +14 % | +6 % | +4 % | +53 % | +54 % | +54 % |
+
+- **The slowest links are harmless, not harmful.** On cellular, VSAT and Starlink a 3 GB round
+  trip takes 30–90 minutes, so the amortisation test never passes for a `lab_mid` stall, the
+  rule degrades to retention, and the gain is 0 ± 2 %. The naive rules do fire there and lose
+  as badly as ever (offload-now(300 s)+JIT on the measured link is −1,600 % at 8 sessions).
+- **The two commodity campus paths are the worst place in the survey to offload** — the GT VPN
+  we measured and the UMass commodity path Xu et al. measured (−67 to −244 % at ×1 prefill,
+  still −9 to −30 % at ×4). They are fast enough for a 3 GB reload to look amortised against a
+  10-minute stall and too slow for eight of them not to collide. This is exactly where E2's
+  open-loop sweep sat, and the closed loop confirms its sign.
+- **The lab LAN (1 Gb/s) is the boundary.** At ×1 prefill offloading breaks even there (+2 %,
+  0 %, −0 %); at ×4 it gains 23–28 %; at ×10 it gains 24 % (8 sessions) to 58 % (16 sessions).
+- **Science-DMZ / 10 GbE paths pay at every prefill speed**: +27–29 % at ×1 (the drop-or-offload
+  rule), +39 % at ×4, and at ×10–×30 the lazy write-back-on-eviction rule wins by 44–80 %, as in
+  §5.10. Above 1 Gb/s the two LAN/DMZ columns are indistinguishable: the link stops being the
+  bottleneck and the 15 ms of RTT difference between them never shows.
+- **Staggered launch** (`…_stagger600_…`) moves the GT-VPN and UMass columns to break-even at
+  ×10 prefill (+31 / +32 % with the pressure-aware arm, equal to the eviction-order arm) and
+  leaves the slow links at 0 % and the LAN/DMZ columns at +30–80 %.
+
+**Reading for the deployment classes of the survey:** a field, vessel or satellite lab (D/E)
+should retain and recompute, and nothing is lost by running the pressure-gated rule there; a
+campus lab on the commodity path (B) must not offload across it at 3090-class prefill speed and
+gains only with a Jetson-class GPU and staggered sessions; a lab with a 1 Gb/s desk port (A) is
+at the crossover and the decision depends on the edge GPU; a lab on a Science-DMZ or 10 GbE path
+(A/B) should offload, lazily at high session counts.
+
 ## 6. What this means
 
 **When should offload happen?** On the measured campus link with a 3090-class edge GPU: never —

@@ -361,6 +361,12 @@ def main():
                 txt = fig_best_arm_map(df, out, schedule=sch, kv_scale=kvs)
                 if txt:
                     print(txt)
+            for arm_ in ("pressure_offload/lru_drop", "offload_amort/lru_drop", "retain/lru_demote", "retain/belady_approx"):
+                made.append(fig_crossover(df, out, arm=arm_, schedule=sch, sessions=(8, 12, 16), links=LIT_ORDER, labels=LIT_LABEL, suffix="_literature"))
+            made.append(fig_crossover(df, out, schedule=sch, sessions=(8, 12, 16), links=LIT_ORDER, labels=LIT_LABEL, suffix="_literature", metric="makespan_s"))
+            txt = fig_best_arm_map(df, out, schedule=sch, sessions=(8, 12, 16), links=LIT_ORDER, tag="_literature")
+            if txt:
+                print(txt)
             made.append(fig_arms_vs_sessions(df, out, schedule=sch, suffix="_ladder"))
             made.append(fig_arms_vs_sessions(df, out, schedule=sch, link="campus_x8", suffix="_ladder_x10_x8"))
             made.append(fig_arms_vs_sessions(df, out, schedule=sch, device="jetson_agx_64g", suffix="_ladder"))
@@ -388,17 +394,26 @@ def main():
 # --- E5f: crossover map (where does offloading start to pay?) ----------------------------------
 LINK_ORDER = ["campus_wan_phoenix", "campus_x2", "campus_x4", "campus_x8", "campus_x32"]
 LINK_LABEL = {"campus_wan_phoenix": "measured\n75/121 Mb/s", "campus_x2": "×2", "campus_x4": "×4", "campus_x8": "×8", "campus_x32": "×32"}
+# literature link classes (docs/14-autolab-link-survey.md), by upload speed; label = down / up, RTT
+LIT_ORDER = ["cellular_field", "vessel_vsat", "starlink", "broadband_business", "umass_campus",
+             "campus_wan_phoenix", "lan_1g", "umass_dmz", "lan_10g"]
+LIT_LABEL = {"cellular_field": "field cellular\n30/5 Mb/s, 60 ms", "vessel_vsat": "vessel VSAT\n20/20 Mb/s, 600 ms",
+             "starlink": "Starlink\n100/15 Mb/s, 40 ms", "broadband_business": "business line\n300/30 Mb/s, 20 ms",
+             "umass_campus": "UMass campus\n96/96 Mb/s, 5 ms", "campus_wan_phoenix": "GT campus VPN\n75/121 Mb/s, 14 ms (measured)",
+             "lan_1g": "lab LAN\n1/1 Gb/s, 1 ms", "umass_dmz": "UMass Science DMZ\n9.4/9.4 Gb/s, 3.5 ms", "lan_10g": "lab LAN\n10/10 Gb/s, 0.5 ms"}
 
 
 def fig_crossover(df, out, arm="pressure_offload/lru_drop", base="retain/lru_drop", schedule="sim", kv_scale=1.0,
-                  sessions=(4, 8, 12, 16), metric="mean_added_delay_s", suffix=""):
+                  sessions=(4, 8, 12, 16), metric="mean_added_delay_s", suffix="", links=None, labels=None):
+    LINK_ORDER = links or globals()["LINK_ORDER"]
+    LINK_LABEL = labels or globals()["LINK_LABEL"]
     d = _sel(df, workload="agentx", pool="similar", regime="lab_mid", device="rtx3090_24g", seed=0, local_spill=False,
              gpu="fifo", discipline="fifo", schedule=schedule, kv_scale=kv_scale)
     d = d[d["link"].isin(LINK_ORDER)]
     if d.empty:
         return None
     slows = sorted(d["slowdown"].unique())
-    fig, axes = plt.subplots(1, len(sessions), figsize=(4.2 * len(sessions), 4.0), squeeze=False)
+    fig, axes = plt.subplots(1, len(sessions), figsize=((4.2 + 0.45 * len(LINK_ORDER)) * len(sessions) / 1.5, 4.4), squeeze=False)
     vmax = 60.0
     for ax, n in zip(axes[0], sessions):
         m = np.full((len(slows), len(LINK_ORDER)), np.nan)
@@ -416,7 +431,8 @@ def fig_crossover(df, out, arm="pressure_offload/lru_drop", base="retain/lru_dro
                     ax.text(j, i, f"{m[i, j]:+.0f}%", ha="center", va="center", fontsize=8,
                             color="white" if abs(m[i, j]) > 35 else "black")
         ax.set_xticks(range(len(LINK_ORDER)))
-        ax.set_xticklabels([LINK_LABEL[l] for l in LINK_ORDER], fontsize=8)
+        ax.set_xticklabels([LINK_LABEL[l] for l in LINK_ORDER], fontsize=6.5 if len(LINK_ORDER) > 5 else 8,
+                           rotation=45 if len(LINK_ORDER) > 5 else 0, ha="right" if len(LINK_ORDER) > 5 else "center")
         ax.set_yticks(range(len(slows)))
         ax.set_yticklabels([f"×{s:g}" for s in slows])
         ax.set_xlabel("link speed")
@@ -441,8 +457,10 @@ def fig_crossover(df, out, arm="pressure_offload/lru_drop", base="retain/lru_dro
     return name
 
 
-def fig_best_arm_map(df, out, schedule="sim", kv_scale=1.0, sessions=(4, 8, 12, 16), metric="mean_added_delay_s"):
+def fig_best_arm_map(df, out, schedule="sim", kv_scale=1.0, sessions=(4, 8, 12, 16), metric="mean_added_delay_s",
+                     links=None, tag=""):
     """Which arm is best in each (slowdown, link) cell, and by how much over retain."""
+    LINK_ORDER = links or globals()["LINK_ORDER"]
     d = _sel(df, workload="agentx", pool="similar", regime="lab_mid", device="rtx3090_24g", seed=0, local_spill=False,
              gpu="fifo", discipline="fifo", schedule=schedule, kv_scale=kv_scale)
     d = d[d["link"].isin(LINK_ORDER)]
@@ -465,7 +483,7 @@ def fig_best_arm_map(df, out, schedule="sim", kv_scale=1.0, sessions=(4, 8, 12, 
                 cells.append(f"{b['arm'].split('/')[0]}:{b['policy'] if b['rule']=='retain' else ''} {100*(vb-b[metric])/vb:+.0f}%")
             lines.append(f"  x{sl:g} | " + " | ".join(cells))
         lines.append("")
-    (out / f"E5f_best_arm_{schedule}_kv{kv_scale:g}_{metric}.txt").write_text("\n".join(lines))
+    (out / f"E5f_best_arm{tag}_{schedule}_kv{kv_scale:g}_{metric}.txt").write_text("\n".join(lines))
     return "\n".join(lines)
 
 
