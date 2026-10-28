@@ -87,3 +87,25 @@ def next_use_index(events) -> dict[int, list[int]]:
         for b in ev[2]:
             idx[b].append(step)
     return idx
+
+
+class BeladyLeafTraceOrder(BeladyLeaf):
+    """Belady over a NOMINAL event order, for the closed-loop engine (E5, 2026-10-28).
+
+    In a closed loop the realised order of requests depends on the policy's own decisions, so no
+    static `next_uses` is the true future, and `BeladyLeaf._next_use`'s advancing pointer would
+    skip real uses when `cache.step` goes backwards. This variant looks the next use up with a
+    stateless bisect against the schedule's nominal order (every TTFT zero). It is an
+    APPROXIMATE furthest-next-use reference, labelled as such everywhere -- not a bound on either
+    completion objective (it minimises misses in a different order, and it never offloads).
+    """
+
+    name = "Belady-leaf (trace order, approx)"
+
+    def _next_use(self, b, step: int) -> float:
+        import bisect
+        lst = self.nxt.get(b)
+        if not lst:
+            return INF
+        i = bisect.bisect_right(lst, step)
+        return lst[i] if i < len(lst) else INF

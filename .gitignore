@@ -34,3 +34,6 @@ build/
 
 # written to the cwd by the Continuum fork's recorder (M5 runs); per-run copies live in results/raw
 continuum_exp/
+results/e5/timelines/
+results/e5_smoke/
+results/e5_respmax/timelines/

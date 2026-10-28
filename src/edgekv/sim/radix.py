@@ -369,7 +369,12 @@ class TieredCache:
     def insert(self, chain, start: int, t: float, sess) -> None:
         """Admit chain[start:] into the fastest tier, pinning the whole chain."""
         self.last_chain[sess] = chain
-        self.pinned = set(chain)
+        # Union with whatever is already pinned, and restore it afterwards. The open-loop
+        # Engine always enters with an empty pin set (a request is atomic there), so this
+        # is a no-op for it; the closed-loop engine (sim/closed_loop.py) keeps every
+        # in-flight session's chain pinned across other sessions' inserts (2026-10-28).
+        prev = self.pinned
+        self.pinned = prev | set(chain)
         try:
             for i in range(start, len(chain)):
                 if not self._make_room(self.tier_names[0], t, need=self.block_bytes):
@@ -377,7 +382,7 @@ class TieredCache:
                     return
                 self._add(chain[i], chain[i - 1] if i else None, i, t, self.tier_names[0])
         finally:
-            self.pinned = set()
+            self.pinned = prev
         for b in chain:
             nd = self.node.get(b)
             if nd is not None and sess not in nd.sess:

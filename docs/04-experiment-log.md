@@ -1768,3 +1768,41 @@ own-wait / magenta other-wait split instead of one queue bar).
 **Caveat.** "Self-interference removed" subtracts the recorded self-wait after the fact; it does not re-simulate
 a closed loop in which the session's next request is delayed until its transfer lands, which would also move
 the other sessions' queues. It is the optimistic bound, stated in the caption.
+
+## 2026-10-28 — claude (autonomous) — E5-offload-timing — when should KV offload happen with 3–8 sessions on a congestible link? (closed loop)
+
+```
+config:       experiments/E5-offload-timing/config.yaml
+git_sha:      (this commit; built on 2dc8a8e)
+calibration:  pace_gpu.yaml (prefill fit, TTFT context term, KV geometry) + thinkpad_cpu_edge.yaml + literature_defaults (edge_hbm, server_hbm, server_nvme) — UNCALIBRATED for the edge device
+ran on:       PACE embers, cpu-small/medium. core grid 14554572 (2,016 cells, 36 s), expand 14554574 (3,768 cells, 50 s),
+              searches 14554575–14554590, tables/figures 14554783/14554868+. First run under gpu_queue's response
+              convention: 14554313/14554347/14554315–23 -> results/e5_respmax/ (kept as the sensitivity).
+```
+
+**what:** new closed-loop DES engine `sim/closed_loop.py` (request k+1 arrives at response_end_k + gap_k; one FIFO GPU;
+`LinkServer` with demand/background classes, fifo|priority), timing rules `sim/policies/timing.py`, runner
+`analysis/offload_timing.py` (AgentX session PREFIXES as pools — AgentX has no short sessions; the battery recording's
+last 12 cycles; launch schedules), offline schedule search, figures and tables. `radix.insert` now unions pins (2 lines;
+suite 149 pass). 15 new tests.
+
+**result:** on the measured campus link with a 3090-class GPU no offload timing beats retention: retain 14–31 s added
+delay per session at 3–8 sessions (similar pool, lab_mid, 8 GB), amortised+JIT 14–61 s, offload-now(300 s)+JIT 67–490 s,
+offload every stall 1,398–3,966 s (149 GB, 6.6 h of demand-fetch queueing at 8 sessions); best arm is a better eviction
+order (approx. Belady / known return) by 1–5 s. Offline search (exhaustive 15,625/6,561 tables on 4-request prefixes;
+coordinate descent on 16–24 stalls): best found = all-retain or retain-plus-one-move, ≤ 2 s better. Battery recording,
+8 GB: known-return retention 11–15 s vs LRU 22–31 s at 7–8 channels; offloading every stall +1,500–2,030 s. Offloading
+wins only when reload < recompute: ×10 slower prefill with the ×8 link (pressure-aware offload+JIT −16…−29 %), or ×10
+prefill on the measured link with a 600 s staggered launch (−12…−31 %); the first stall of a simultaneous launch should
+never be offloaded (+100–165 s marginal). Priority link discipline: no effect on the rules worth running. Controls: 40 GB
+device — all retain-class arms identical.
+
+**verdict:** NULL for coordinated offload timing on the measured link (P5-consistent: drop/recompute beats offload);
+POSITIVE for a pressure gate + cost test (candidate rule in result.md §6).
+
+**notes:** (1) the first full run used gpu_queue's `response_end = prefill_start + max(service, api)`, which hides a 15 s
+recompute behind a 20 s recorded call while a fetch wait stays visible — it decided retain-vs-drop by construction;
+switched to `prefill_start + service + api` (`response_model="add"`) and kept the old rows as `results/e5_respmax/`.
+(2) AgentX has no sessions under 27 requests / 95k peak tokens; pools are prefixes. (3) The battery recording's first
+cycles hold 0.1 GB of KV; the last 12 hold 1.2–1.35 GB. (4) A report job read stale bytecode once (4,632 rows instead of
+5,784) — rerun with `python -B`. (5) Timelines (215 MB) are gitignored; the PNGs are in experiments/.
