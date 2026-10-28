@@ -63,4 +63,8 @@ oracle_search:
 sets:
   smoke: similar x4, sim, lab_mid, 8 GB, all arms (24 cells)
   core: 2,016 cells (see grid('core'))
-  expand: 2,616 cells (see grid('expand'))
+  expand: 3,768 cells (see grid('expand'))
+  crossover: 1,792 cells — similar pool, sessions [4, 8, 12, 16], sim + stagger600, prefill slowdown [1, 4, 10, 30] x links
+             [measured, x2, x4, x8, x32], 8 arms, fifo; plus kv_scale [0.5, 0.25] at slowdown [1, 10] on measured and x8
+  many: 450 cells — sessions [8, 12, 16, 24, 32] on the main setting, on x10 prefill + x8 link, and on the 40 GB device
+kv_scale: 1.0 (fp16), 0.5 (int8), 0.25 (int4) — scales every transfer's bytes and the device's block count, not the prefill

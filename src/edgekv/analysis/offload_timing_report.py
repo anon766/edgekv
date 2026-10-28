@@ -122,7 +122,7 @@ def priority_block(df) -> str:
     d = df[df["rule"].isin(BG) & (df["slowdown"] == 1.0)]
     if d.empty:
         return ""
-    key = ["workload", "pool", "sessions", "schedule", "regime", "seed", "device", "link", "local_spill", "gpu", "rule", "policy", "max_req"]
+    key = ["workload", "pool", "sessions", "schedule", "regime", "seed", "device", "link", "local_spill", "gpu", "rule", "policy", "max_req", "kv_scale"]
     f = d[d["discipline"] == "fifo"].set_index(key)
     p = d[d["discipline"] == "priority"].set_index(key)
     j = f.join(p, lsuffix="_f", rsuffix="_p", how="inner").reset_index()

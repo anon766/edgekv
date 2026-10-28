@@ -1806,3 +1806,11 @@ switched to `prefill_start + service + api` (`response_model="add"`) and kept th
 (2) AgentX has no sessions under 27 requests / 95k peak tokens; pools are prefixes. (3) The battery recording's first
 cycles hold 0.1 GB of KV; the last 12 hold 1.2–1.35 GB. (4) A report job read stale bytecode once (4,632 rows instead of
 5,784) — rerun with `python -B`. (5) Timelines (215 MB) are gitignored; the PNGs are in experiments/.
+
+**2026-10-28 (evening) — E5 addendum — more sessions / crossover grids** (jobs 14557241 crossover 1,792 cells, 14557242
+session ladder 450 cells; figures E5f_*, E5a_*_ladder*). On the measured link, 8 → 32 sessions makes every offloading arm
+worse faster than retain (retain 31 → 119 s; amortised+JIT 61 → 754 s). With ×10 prefill on the ×8 link the best arm
+changes with load: pressure-gated JIT offload to 12 sessions (−20…−35 %), lazy write-back-on-eviction (LRU+demote) from 16
+(−55 % at 16, −54 % at 24, −27 % at 32) because the proactive prefetches collide. Crossover: offloading pays once
+prefill_slowdown × link_speedup ≳ 10–20 (8 sessions) or ≳ 5–10 (16 sessions); staggered launch moves the boundary one
+step towards offloading; int4 KV removes the pressure instead (every arm identical to 16 sessions). result.md §5.10.

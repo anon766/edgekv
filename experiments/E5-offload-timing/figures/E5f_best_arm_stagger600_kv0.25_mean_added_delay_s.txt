@@ -1,0 +1,21 @@
+best arm by mean_added_delay_s, launch stagger600, KV x0.25 (gain over retain LRU-leaf, %)
+
+4 sessions:
+  slowdown \ link | campus_wan_phoenix | campus_x2 | campus_x4 | campus_x8 | campus_x32
+  x1 | retain:lru_drop +0% | - | - | retain:lru_drop +0% | -
+  x10 | retain:lru_drop +0% | - | - | retain:lru_drop +0% | -
+
+8 sessions:
+  slowdown \ link | campus_wan_phoenix | campus_x2 | campus_x4 | campus_x8 | campus_x32
+  x1 | retain:lru_drop +0% | - | - | retain:lru_drop +0% | -
+  x10 | retain:lru_drop +0% | - | - | retain:lru_drop +0% | -
+
+12 sessions:
+  slowdown \ link | campus_wan_phoenix | campus_x2 | campus_x4 | campus_x8 | campus_x32
+  x1 | retain:lru_drop +0% | - | - | retain:lru_drop +0% | -
+  x10 | retain:lru_drop +0% | - | - | retain:lru_drop +0% | -
+
+16 sessions:
+  slowdown \ link | campus_wan_phoenix | campus_x2 | campus_x4 | campus_x8 | campus_x32
+  x1 | retain:lru_drop +0% | - | - | retain:lru_drop +0% | -
+  x10 | retain:lru_drop +0% | - | - | retain:lru_drop +0% | -

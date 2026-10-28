@@ -97,7 +97,7 @@ BG_RULES = {"offload_now_60", "offload_now_300", "offload_now_300_jit", "offload
             "offload_idle", "pressure_offload", "pressure_cheapest", "drop_or_offload", "schedule"}
 
 CELL_KEY = ("workload", "pool", "sessions", "schedule", "regime", "seed", "device", "device_bytes", "link",
-            "local_spill", "discipline", "rule", "policy", "gpu", "max_req", "slowdown", "resp")
+            "local_spill", "discipline", "rule", "policy", "gpu", "max_req", "slowdown", "resp", "kv_scale")
 
 
 def git_sha() -> str:
@@ -249,7 +249,9 @@ def build_stack(device_bytes: float, link: str, local_spill: bool):
 
 def run_one(cell: dict, sessions: dict, arrivals: dict, timing=None, keep_records: bool = False) -> dict:
     calib, _sha = load_calibration("pace_gpu")
-    kvb = int(calib["models"][MODEL]["kv_bytes_per_token"])
+    # kv_scale < 1 models a quantised KV (0.5 = int8, 0.25 = int4) against the measured fp16 geometry:
+    # it changes every transfer's bytes and the device's block count, not the prefill (tier_sweep's axis)
+    kvb = int(round(calib["models"][MODEL]["kv_bytes_per_token"] * float(cell.get("kv_scale", 1.0))))
     stack = build_stack(cell["device_bytes"], cell["link"], cell["local_spill"])
     ev, nidx = nominal_order(sessions, arrivals)
     policy = POLICIES[cell["policy"]](ev)
@@ -275,7 +277,7 @@ def cell_key(c: dict) -> tuple:
 
 # --- grids --------------------------------------------------------------------------------
 def _cells(workload, pools, sessions, schedules, regimes, seeds, devices, links, local_spills,
-           arms, disciplines=("fifo", "priority"), gpu="fifo", max_req=None, slowdown=1.0, resp="add"):
+           arms, disciplines=("fifo", "priority"), gpu="fifo", max_req=None, slowdown=1.0, resp="add", kv_scale=1.0):
     out = []
     for pool, n, sch, reg, seed, dev, link, spill in itertools.product(
             pools, sessions, schedules, regimes, seeds, devices, links, local_spills):
@@ -286,7 +288,7 @@ def _cells(workload, pools, sessions, schedules, regimes, seeds, devices, links,
                 out.append({"workload": workload, "pool": pool, "sessions": n, "schedule": sch, "regime": reg,
                             "seed": seed, "device": dev, "device_bytes": DEVICES[dev], "link": link,
                             "local_spill": spill, "discipline": disc, "rule": rule, "policy": pol, "gpu": gpu,
-                            "max_req": max_req, "slowdown": slowdown, "resp": resp})
+                            "max_req": max_req, "slowdown": slowdown, "resp": resp, "kv_scale": kv_scale})
     return out
 
 
@@ -323,6 +325,32 @@ def grid(set_name: str) -> list[dict]:
         for slow in (4.0, 10.0):
             cells += _cells("agentx", ["similar"], S, ["sim", "stagger600"], ["lab_mid"], [0],
                             ["rtx3090_24g"], ["campus_wan_phoenix", "campus_x8"], [False], ARMS, slowdown=slow)
+        return cells
+    if set_name == "crossover":
+        # where does offloading start to pay? reload/recompute ratio swept through link speed and
+        # edge prefill speed, at four session counts; the arms that matter, fifo only
+        arms = [("retain", "lru_drop"), ("retain", "pred_known"), ("retain", "belady_approx"),
+                ("pressure_cheapest", "lru_drop"), ("pressure_offload", "lru_drop"), ("offload_amort", "lru_drop"),
+                ("offload_now_300_jit", "lru_drop"), ("retain", "lru_demote")]
+        cells = []
+        for slow in (1.0, 4.0, 10.0, 30.0):
+            cells += _cells("agentx", ["similar"], [4, 8, 12, 16], ["sim", "stagger600"], ["lab_mid"], [0], ["rtx3090_24g"],
+                            ["campus_wan_phoenix", "campus_x2", "campus_x4", "campus_x8", "campus_x32"], [False], arms,
+                            disciplines=("fifo",), slowdown=slow)
+        # quantised KV: int8 and int4 make every transfer 2x / 4x cheaper, recompute unchanged
+        for kvs in (0.5, 0.25):
+            for slow in (1.0, 10.0):
+                cells += _cells("agentx", ["similar"], [4, 8, 12, 16], ["sim", "stagger600"], ["lab_mid"], [0], ["rtx3090_24g"],
+                                ["campus_wan_phoenix", "campus_x8"], [False], arms, disciplines=("fifo",), slowdown=slow, kv_scale=kvs)
+        return cells
+    if set_name == "many":
+        # the session ladder past 8 on the main setting and on the two settings where offload pays
+        cells = _cells("agentx", ["similar"], [8, 12, 16, 24, 32], ["sim", "stagger600"], ["lab_mid"], [0], ["rtx3090_24g"],
+                       ["campus_wan_phoenix"], [False], ARMS, disciplines=("fifo",))
+        cells += _cells("agentx", ["similar"], [8, 12, 16, 24, 32], ["sim", "stagger600"], ["lab_mid"], [0], ["rtx3090_24g"],
+                        ["campus_x8"], [False], ARMS, disciplines=("fifo",), slowdown=10.0)
+        cells += _cells("agentx", ["similar"], [8, 12, 16, 24, 32], ["sim", "stagger600"], ["lab_mid"], [0], ["jetson_agx_64g"],
+                        ["campus_wan_phoenix"], [False], ARMS, disciplines=("fifo",))
         return cells
     raise KeyError(set_name)
 
@@ -426,7 +454,7 @@ def cmd_search(a):
     cell = {"workload": a.workload, "pool": a.pool, "sessions": a.sessions, "schedule": a.schedule,
             "regime": a.regime, "seed": a.seed, "device": a.device, "device_bytes": DEVICES[a.device],
             "link": a.link, "local_spill": False, "discipline": a.discipline, "rule": "schedule",
-            "policy": a.policy, "gpu": a.gpu, "max_req": a.max_req, "slowdown": a.slowdown, "resp": a.resp}
+            "policy": a.policy, "gpu": a.gpu, "max_req": a.max_req, "slowdown": a.slowdown, "resp": a.resp, "kv_scale": 1.0}
     sessions, arrivals, meta = build_workload(cell)
     stalls = decided_stalls(sessions, a.min_gap)
     menu = list(DECISIONS) if a.menu == "all" else ["retain", "drop", "offload_jit"]
@@ -563,7 +591,7 @@ def main(argv=None):
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     sub = ap.add_subparsers(dest="cmd", required=True)
     g = sub.add_parser("grid")
-    g.add_argument("--set", default="core", choices=["smoke", "core", "expand"])
+    g.add_argument("--set", default="core", choices=["smoke", "core", "expand", "crossover", "many"])
     g.add_argument("--out", default=str(RESULTS))
     g.add_argument("--tag", default=os.environ.get("E5_TAG", git_sha()))
     g.add_argument("--jobs", type=int, default=max(1, (os.cpu_count() or 2) - 1))

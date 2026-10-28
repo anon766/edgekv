@@ -69,10 +69,13 @@ def load_rows(root) -> pd.DataFrame:
     if "slowdown" not in df.columns:
         df["slowdown"] = 1.0
     df["slowdown"] = df["slowdown"].fillna(1.0)
+    if "kv_scale" not in df.columns:
+        df["kv_scale"] = 1.0
+    df["kv_scale"] = df["kv_scale"].fillna(1.0)
     df["arm"] = df.apply(arm, axis=1)
     df["arm_disc"] = df["arm"] + "/" + df["discipline"]
     key = ["workload", "pool", "sessions", "schedule", "regime", "seed", "device", "link", "local_spill",
-           "discipline", "rule", "policy", "gpu", "max_req", "slowdown", "resp"]
+           "discipline", "rule", "policy", "gpu", "max_req", "slowdown", "resp", "kv_scale"]
     df = df.drop_duplicates(subset=key, keep="last").reset_index(drop=True)
     return df
 
@@ -96,9 +99,11 @@ def _hours(ax):
 # --- E5a: policy comparison vs session count ----------------------------------------------
 def fig_arms_vs_sessions(df, out, workload="agentx", pool="similar", schedule="sim", regime="lab_mid",
                          device="rtx3090_24g", link="campus_wan_phoenix", seed=0, local_spill=False,
-                         discipline="fifo", gpu="fifo", arms=None, suffix=""):
+                         discipline="fifo", gpu="fifo", arms=None, suffix="", slowdown=None, kv_scale=1.0):
+    if slowdown is None:
+        slowdown = 10.0 if "x10" in suffix else 1.0
     d = _sel(df, workload=workload, pool=pool, schedule=schedule, regime=regime, device=device, link=link,
-             seed=seed, local_spill=local_spill, gpu=gpu)
+             seed=seed, local_spill=local_spill, gpu=gpu, slowdown=slowdown, kv_scale=kv_scale)
     d = d[(d["discipline"] == discipline) | (~d["rule"].isin(_bg_rules(df)))]
     if d.empty:
         return None
@@ -348,6 +353,17 @@ def main():
         made.append(fig_frontier(df, out, sessions=8, workload="battery", pool="battery", regime="recorded"))
         made.append(fig_schedules(df, out))
         made.append(fig_schedules(df, out, pool="hetero"))
+        for sch in ("sim", "stagger600"):
+            for kvs in (1.0, 0.5, 0.25):
+                for arm_ in ("pressure_offload/lru_drop", "offload_amort/lru_drop", "offload_now_300_jit/lru_drop", "retain/belady_approx"):
+                    made.append(fig_crossover(df, out, arm=arm_, schedule=sch, kv_scale=kvs))
+                made.append(fig_crossover(df, out, schedule=sch, kv_scale=kvs, metric="makespan_s"))
+                txt = fig_best_arm_map(df, out, schedule=sch, kv_scale=kvs)
+                if txt:
+                    print(txt)
+            made.append(fig_arms_vs_sessions(df, out, schedule=sch, suffix="_ladder"))
+            made.append(fig_arms_vs_sessions(df, out, schedule=sch, link="campus_x8", suffix="_ladder_x10_x8"))
+            made.append(fig_arms_vs_sessions(df, out, schedule=sch, device="jetson_agx_64g", suffix="_ladder"))
     tls = sorted(glob.glob(a.timelines)) if a.timelines else []
     if not tls:
         root = pathlib.Path(a.rows) / "timelines"
@@ -365,6 +381,92 @@ def main():
     for m in made:
         if m:
             print(m)
+
+
+
+
+# --- E5f: crossover map (where does offloading start to pay?) ----------------------------------
+LINK_ORDER = ["campus_wan_phoenix", "campus_x2", "campus_x4", "campus_x8", "campus_x32"]
+LINK_LABEL = {"campus_wan_phoenix": "measured\n75/121 Mb/s", "campus_x2": "×2", "campus_x4": "×4", "campus_x8": "×8", "campus_x32": "×32"}
+
+
+def fig_crossover(df, out, arm="pressure_offload/lru_drop", base="retain/lru_drop", schedule="sim", kv_scale=1.0,
+                  sessions=(4, 8, 12, 16), metric="mean_added_delay_s", suffix=""):
+    d = _sel(df, workload="agentx", pool="similar", regime="lab_mid", device="rtx3090_24g", seed=0, local_spill=False,
+             gpu="fifo", discipline="fifo", schedule=schedule, kv_scale=kv_scale)
+    d = d[d["link"].isin(LINK_ORDER)]
+    if d.empty:
+        return None
+    slows = sorted(d["slowdown"].unique())
+    fig, axes = plt.subplots(1, len(sessions), figsize=(4.2 * len(sessions), 4.0), squeeze=False)
+    vmax = 60.0
+    for ax, n in zip(axes[0], sessions):
+        m = np.full((len(slows), len(LINK_ORDER)), np.nan)
+        for i, sl in enumerate(slows):
+            for j, lk in enumerate(LINK_ORDER):
+                a = d[(d["sessions"] == n) & (d["slowdown"] == sl) & (d["link"] == lk)]
+                va = a[a["arm"] == arm][metric].mean()
+                vb = a[a["arm"] == base][metric].mean()
+                if np.isfinite(va) and np.isfinite(vb) and vb > 0:
+                    m[i, j] = 100.0 * (vb - va) / vb
+        im = ax.imshow(m, cmap="RdBu", vmin=-vmax, vmax=vmax, aspect="auto", origin="lower")
+        for i in range(len(slows)):
+            for j in range(len(LINK_ORDER)):
+                if np.isfinite(m[i, j]):
+                    ax.text(j, i, f"{m[i, j]:+.0f}%", ha="center", va="center", fontsize=8,
+                            color="white" if abs(m[i, j]) > 35 else "black")
+        ax.set_xticks(range(len(LINK_ORDER)))
+        ax.set_xticklabels([LINK_LABEL[l] for l in LINK_ORDER], fontsize=8)
+        ax.set_yticks(range(len(slows)))
+        ax.set_yticklabels([f"×{s:g}" for s in slows])
+        ax.set_xlabel("link speed")
+        if ax is axes[0][0]:
+            ax.set_ylabel("edge prefill slowdown")
+        ax.set_title(f"{n} sessions", fontsize=10)
+    fig.colorbar(im, ax=axes[0].tolist(), shrink=0.8, label=f"gain of {LABEL.get(arm, arm)}\nover {LABEL.get(base, base)} (%, {metric})")
+    fig.suptitle(f"E5f  where offloading pays: similar pool, lab_mid, 8 GB, launch {schedule}, KV ×{kv_scale:g}; blue = offload arm better", fontsize=10)
+    name = f"E5f_crossover_{arm.split('/')[0]}_{schedule}_kv{kv_scale:g}_{metric}{suffix}"
+    fig.savefig(out / f"{name}.png", dpi=150, bbox_inches="tight")
+    plt.close(fig)
+    rows = []
+    for n in sessions:
+        for sl in slows:
+            for lk in LINK_ORDER:
+                a = d[(d["sessions"] == n) & (d["slowdown"] == sl) & (d["link"] == lk)]
+                for _i, r in a.iterrows():
+                    rows.append({"sessions": n, "slowdown": sl, "link": lk, "arm": r["arm"], metric: r[metric],
+                                 "makespan_s": r["makespan_s"], "link_bytes": r["link_bytes"],
+                                 "down_demand_wait_sum_s": r["down_demand_wait_sum_s"], "hit_rate": r["hit_rate"]})
+    pd.DataFrame(rows).to_csv(out / f"{name}.csv", index=False)
+    return name
+
+
+def fig_best_arm_map(df, out, schedule="sim", kv_scale=1.0, sessions=(4, 8, 12, 16), metric="mean_added_delay_s"):
+    """Which arm is best in each (slowdown, link) cell, and by how much over retain."""
+    d = _sel(df, workload="agentx", pool="similar", regime="lab_mid", device="rtx3090_24g", seed=0, local_spill=False,
+             gpu="fifo", discipline="fifo", schedule=schedule, kv_scale=kv_scale)
+    d = d[d["link"].isin(LINK_ORDER)]
+    if d.empty:
+        return None
+    slows = sorted(d["slowdown"].unique())
+    lines = [f"best arm by {metric}, launch {schedule}, KV x{kv_scale:g} (gain over retain LRU-leaf, %)", ""]
+    for n in sessions:
+        lines.append(f"{n} sessions:")
+        lines.append("  slowdown \\ link | " + " | ".join(LINK_ORDER))
+        for sl in slows:
+            cells = []
+            for lk in LINK_ORDER:
+                a = d[(d["sessions"] == n) & (d["slowdown"] == sl) & (d["link"] == lk)]
+                if a.empty:
+                    cells.append("-")
+                    continue
+                b = a.sort_values(metric).iloc[0]
+                vb = a[a["arm"] == "retain/lru_drop"][metric].mean()
+                cells.append(f"{b['arm'].split('/')[0]}:{b['policy'] if b['rule']=='retain' else ''} {100*(vb-b[metric])/vb:+.0f}%")
+            lines.append(f"  x{sl:g} | " + " | ".join(cells))
+        lines.append("")
+    (out / f"E5f_best_arm_{schedule}_kv{kv_scale:g}_{metric}.txt").write_text("\n".join(lines))
+    return "\n".join(lines)
 
 
 if __name__ == "__main__":

@@ -365,6 +365,71 @@ queued, and sessions 1, 4 and 6 finish after a fetch wait. In the `offload_now_3
 down link is busy end to end and most returns wait. In the `retain` panel both link lanes are
 empty and the only added time is the prefill bars.
 
+### 5.10 Pushing into the interesting regime: more sessions, slower GPU, faster link, smaller KV (added 2026-10-28, evening)
+
+Dax asked whether more sessions or other conditions expose a regime where timing matters. Two
+more grids (`grid --set crossover`, 1,792 cells; `grid --set many`, 450 cells; figures
+`E5f_crossover_*.png`, `E5f_best_arm_*.txt`, `E5a_*_ladder*.png`):
+
+**Session ladder to 32 on the main setting** (measured link, ×1 prefill, 8 GB, simultaneous):
+retain adds 31 → 119 s per session from 8 → 32 sessions (hit rate falls, recompute grows); every
+offloading arm gets worse faster (amortised+JIT 61 → 754 s, offload-now(300 s)+JIT 490 → 1,866 s,
+LRU+demote 2,753 → 4,068 s); `pressure-cheapest` tracks retain (41 → 122 s). More sessions on the
+measured link only strengthen the null result: the link, not the device, is what saturates.
+
+**Session ladder with ×10 prefill on the ×8 link** — the regime where offloading pays, and it
+changes shape with the count:
+
+| sessions | retain (LRU-leaf) | known return | Belady approx. | pressure-aware offload+JIT | amortised+JIT | offload-now(300 s)+JIT | **LRU+demote (write back on eviction)** |
+|---|---|---|---|---|---|---|---|
+| 8 | 388 | 407 | 373 | **312** | 324 | 321 | 368 |
+| 12 | 831 | 780 | 853 | **538** | 538 | 625 | 627 |
+| 16 | 2,044 | 1,994 | 2,090 | 1,127 | 1,129 | 1,385 | **914** |
+| 24 | 4,264 | 4,204 | 4,197 | 3,273 | 3,273 | 3,956 | **1,943** |
+| 32 | 6,868 | 6,859 | 6,738 | 5,918 | 5,918 | 6,277 | **4,995** |
+
+(mean added delay, s.) Up to 12 sessions the proactive, pressure-gated, JIT-prefetched offload is
+best (−20 % and −35 % vs retain). From 16 sessions the best arm is the *lazy* one: write back
+only what eviction forces, fetch on demand (−55 % at 16, −54 % at 24, −27 % at 32). The
+proactive arms lose there because every session's JIT prefetch is issued for its whole context
+and they collide on the down link (peak queued 2–5 GB; 281 GB shipped at 16 sessions vs 374 GB
+for LRU+demote, but the lazy arm's bytes are spread over the run and are mostly on the up
+link). With a fast link and a slow GPU the question "when" has a second answer: *as late as
+possible* — at eviction — once the session count is high enough that the device turns over
+faster than any prefetch schedule can anticipate.
+
+**Crossover map** (`E5f_crossover_pressure_offload_sim_kv1_mean_added_delay_s.png` and the
+best-arm maps, `E5f_best_arm_*.txt`): edge prefill ×1/×4/×10/×30 against link ×1 (measured) …
+×32, at 4/8/12/16 sessions, simultaneous launch.
+
+- At ×1 and ×4 prefill no offloading arm beats retention on any link up to ×8 for 4–16 sessions;
+  at ×32 (2.4 Gb/s) the pressure-aware arm wins from 8 sessions by 20–36 %.
+- At ×10 prefill the boundary is at ×2 (8 sessions: amortised+JIT +8 %), ×4 (12 sessions:
+  offload-now+JIT +18 %), and the measured link itself at 16 sessions (amortised+JIT +7 %);
+  beyond the boundary the gains are 15–56 %.
+- At ×30 prefill (recompute of a 3 GB context ≈ 7.5 min) offloading pays on every link from 8
+  sessions, and the best arm is almost always LRU+demote (27–65 %): when recompute is that
+  expensive, every reload is worth it and the lazy rule ships the fewest bytes.
+- Roughly: offloading starts to pay when `prefill_slowdown × link_speedup ≳ 10–20` at 8 sessions
+  and `≳ 5–10` at 16, i.e. when the loaded reload falls below about one recompute; the session
+  count moves the boundary because it sets how much recompute retention has to pay.
+- **Staggered launch** moves every boundary one step towards offloading (8 sessions at ×10
+  prefill: the pressure-aware arm wins on the measured link by 31 %; at ×4 prefill it wins from
+  the ×8 link): spreading the first stalls removes the upload collision that the simultaneous
+  launch forces.
+- **Quantised KV** (`kv_scale` 0.5 and 0.25, i.e. int8/int4 against the fp16 geometry): the
+  device holds 2–4× more, so with ≤ 16 ten-request sessions there is no pressure at all at
+  ×0.25 (every arm identical, 0 % gain) and little at ×0.5 (pressure from 12–16 sessions, where
+  the ×10 + ×8 cell again favours offloading by 28–56 %). Cheaper transfers matter less than the
+  pressure they remove.
+
+**What makes the regime interesting, then:** memory pressure (working set ≥ 1.5× the device),
+reload no slower than about one recompute (a fast link or a slow edge GPU), and arrivals that do
+not coincide. On the measured campus link with a 3090-class GPU none of the three can be bought
+with session count alone; a Jetson-class prefill (×10–30) with the campus ×8–×32 uplink, or a
+staggered lab schedule, puts the system inside it, and there the rule changes with load: proactive
+pressure-gated JIT offload below ~12 sessions, lazy write-back-on-eviction above.
+
 ## 6. What this means
 
 **When should offload happen?** On the measured campus link with a 3090-class edge GPU: never —
@@ -377,7 +442,9 @@ drop-based rules beat every offloading rule; the amortised rule offloads a minor
 still loses. The expectation that the makespan oracle would offload *later and less* than the
 mean oracle held only at the margin (it prefers a drop to an offload at equal makespan).
 
-**The factors that govern *when*, from the evidence:**
+**The factors that govern *when*, from the evidence** (§5.10 adds the load axis: once the
+device turns over faster than a prefetch can anticipate, the lazy write-back-on-eviction rule
+beats every proactive one):
 
 1. **KV size × link speed vs prefill time** — the ratio reload/recompute. Below ≈ 1 (×8 link with
    a ×10 slower GPU) offloading helps and *almost any* schedule is near-optimal; above ≈ 10

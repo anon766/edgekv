@@ -1,0 +1,29 @@
+best arm by mean_added_delay_s, launch stagger600, KV x1 (gain over retain LRU-leaf, %)
+
+4 sessions:
+  slowdown \ link | campus_wan_phoenix | campus_x2 | campus_x4 | campus_x8 | campus_x32
+  x1 | retain:belady_approx +11% | retain:belady_approx +11% | offload_amort: +12% | pressure_offload: +12% | pressure_offload: +12%
+  x4 | retain:belady_approx +16% | pressure_offload: +17% | offload_amort: +17% | offload_now_300_jit: +17% | pressure_cheapest: +17%
+  x10 | retain:belady_approx +15% | offload_amort: +17% | offload_amort: +17% | pressure_offload: +17% | pressure_cheapest: +17%
+  x30 | retain:belady_approx +19% | offload_amort: +22% | offload_now_300_jit: +22% | offload_now_300_jit: +22% | offload_now_300_jit: +22%
+
+8 sessions:
+  slowdown \ link | campus_wan_phoenix | campus_x2 | campus_x4 | campus_x8 | campus_x32
+  x1 | retain:belady_approx +25% | retain:belady_approx +25% | retain:belady_approx +25% | retain:belady_approx +25% | pressure_offload: +30%
+  x4 | retain:belady_approx +30% | retain:belady_approx +30% | retain:belady_approx +30% | offload_now_300_jit: +32% | pressure_cheapest: +35%
+  x10 | pressure_offload: +31% | retain:belady_approx +31% | offload_now_300_jit: +34% | pressure_offload: +36% | pressure_cheapest: +37%
+  x30 | retain:belady_approx +23% | offload_amort: +24% | offload_now_300_jit: +27% | offload_now_300_jit: +29% | offload_now_300_jit: +29%
+
+12 sessions:
+  slowdown \ link | campus_wan_phoenix | campus_x2 | campus_x4 | campus_x8 | campus_x32
+  x1 | retain:belady_approx +37% | retain:belady_approx +37% | retain:belady_approx +37% | retain:belady_approx +37% | pressure_offload: +46%
+  x4 | retain:belady_approx +40% | retain:belady_approx +40% | retain:belady_approx +40% | retain:belady_approx +40% | pressure_cheapest: +51%
+  x10 | retain:belady_approx +36% | retain:belady_approx +36% | pressure_offload: +36% | pressure_offload: +46% | pressure_cheapest: +50%
+  x30 | retain:belady_approx +14% | pressure_offload: +43% | pressure_offload: +48% | pressure_cheapest: +53% | retain:lru_demote +54%
+
+16 sessions:
+  slowdown \ link | campus_wan_phoenix | campus_x2 | campus_x4 | campus_x8 | campus_x32
+  x1 | retain:belady_approx +31% | retain:belady_approx +31% | retain:belady_approx +31% | retain:belady_approx +31% | pressure_offload: +53%
+  x4 | retain:belady_approx +32% | retain:belady_approx +32% | retain:belady_approx +32% | pressure_offload: +46% | pressure_cheapest: +59%
+  x10 | retain:pred_known +25% | retain:pred_known +25% | pressure_offload: +53% | drop_or_offload: +59% | pressure_cheapest: +67%
+  x30 | offload_amort: +5% | offload_now_300_jit: +39% | retain:lru_demote +64% | pressure_offload: +75% | retain:lru_demote +79%
