@@ -486,6 +486,78 @@ gains only with a Jetson-class GPU and staggered sessions; a lab with a 1 Gb/s d
 at the crossover and the decision depends on the edge GPU; a lab on a Science-DMZ or 10 GbE path
 (A/B) should offload, lazily at high session counts.
 
+### 5.12 When the device cannot hold everything: how timing and scheduling cut the loss (added 2026-10-29)
+
+Dax asked the question from the other side: suppose retaining everything is not feasible — the
+working set is 22 to 90 GB of KV (8 to 32 ten-request sessions) on an 8 GB device, or 4 GB —
+how much of the loss can smart timing recover? Two additions: a **lazy write-back with
+just-in-time prefetch** (evict as the device fills, write the victim back across the link
+instead of dropping it, prefetch it at the declared return minus the fetch time;
+`PredictedReuseDemote` + `PrefetchKnownReturn`, with LRU or latest-declared-return victim
+order, and a backlog-aware prefetch lead as a variant) and a **loss floor** (the same case on an
+unbounded device; loss = added delay above it). `grid --set pressure`, 2,976 cells; tables
+`figures/E5g_pressure_tables.md`, figure `E5g_pressure_loss_*.png`.
+
+**Loss above the floor, seconds per session, 8 GB device, simultaneous launch** (LRU retain →
+best arm, with the best arm named; 8 / 16 / 32 sessions):
+
+| prefill | link | LRU retain | eviction order (known return or Belady) | lazy write-back + JIT prefetch | pressure-gated offload + JIT | best |
+|---|---|---|---|---|---|---|
+| ×1 | GT campus VPN | 10 / 27 / 37 | 6 / 22 / 35 | 4,119 / 6,679 / 6,898 | 40 / 196 / 671 | eviction order, −40 % … −5 % |
+| ×1 | business 300/30 | 10 / 27 / 37 | 6 / 22 / 35 | 11,300 / 18,205 / 16,551 | 10 / 37 / 1,122 | eviction order |
+| ×1 | lab LAN 1 Gb/s | 10 / 27 / 37 | 6 / 22 / 35 | 30 / 106 / 651 | 10 / 28 / 68 | eviction order |
+| ×1 | Science DMZ | 10 / 27 / 37 | 6 / 22 / 35 | 3 / 6 / 9 | 2 / 9 / 8 | lazy write-back + JIT, −70 % … −75 % |
+| ×4 | lab LAN 1 Gb/s | 46 / 163 / 585 | 24 / 129 / 565 | 33 / 158 / 615 | 15 / 64 / 361 | pressure-gated JIT offload, −67 % … −38 % |
+| ×4 | Science DMZ | 46 / 163 / 585 | 24 / 129 / 565 | 6 / 18 / 167 | 8 / 24 / 196 | lazy write-back + JIT, −87 % … −71 % |
+| ×10 | GT campus VPN | 118 / 1,484 / 5,565 | 103 / 1,434 / 5,435 | 3,972 / 7,573 / 5,951 | 159 / 1,350 / 5,375 | eviction order or pressure-gated, −13 % … −3 % |
+| ×10 | business 300/30 | 118 / 1,484 / 5,565 | 103 / 1,434 / 5,435 | 11,194 / 22,001 / 17,148 | 90 / 1,334 / 5,170 | pressure-gated JIT offload, −24 % … −7 % |
+| ×10 | lab LAN 1 Gb/s | 118 / 1,484 / 5,565 | 103 / 1,434 / 5,435 | 43 / 284 / 3,499 | 24 / 289 / 4,379 | pressure-gated (8–12), lazy write-back (16–32): −80 % … −38 % |
+| ×10 | Science DMZ | 118 / 1,484 / 5,565 | 103 / 1,434 / 5,435 | 13 / 112 / 3,397 | 31 / 140 / 3,691 | lazy write-back + JIT, −89 % … −40 % |
+| ×10, 4 GB | lab LAN 1 Gb/s | 296 / 1,648 (8 / 16) | 283 / 1,647 | 110 / 444 | 131 / 881 | lazy write-back + JIT, −63 % … −73 % |
+| ×10, 4 GB | Science DMZ | 296 / 1,648 | 283 / 1,647 | 50 / 231 | 55 / 340 | lazy write-back + JIT, −83 % … −86 % |
+
+**Staggered launch (one session every 600 s), ×10 prefill, 8 / 16 / 32 sessions:** LRU 44 / 211 /
+282; pressure-gated JIT offload on the lab LAN 1 / 36 / 42 (−98 % … −85 %) and even on the
+campus VPN 7 / 195 / 286 (−84 % at 8, ≈ 0 at 32); lazy write-back + JIT on the DMZ 3 / 3 / 3.
+
+What the set says:
+
+1. **How much there is to lose is set by the prefill speed, not the memory shortfall.** At
+   3090-class prefill a 4× over-committed device loses 10–37 s per 40-minute session under plain
+   LRU, and the only lever that helps on every link is the eviction order (latest declared
+   return first: −10 % to −40 %). Moving bytes helps only on a DMZ-class link (−70 %), is neutral
+   to harmful on a 1 Gb/s LAN at this prefill speed, and is catastrophic on the slow uplinks
+   (business 30 Mb/s up, the campus VPN: 10³–10⁴ s). At Jetson-class prefill the same shortfall
+   costs 2–90 minutes per session, and there timing recovers most of it.
+2. **Lazy beats proactive once the device turns over fast.** Lazy write-back (move only what
+   eviction forces, write it back, prefetch at the declared return) is the best or within 10 %
+   of the best in every ≥ 1 Gb/s cell at ×4–×10 prefill from 16 sessions up, and recovers 38–89 %
+   of LRU's loss. Proactive, pressure-gated offload with JIT prefetch is the best at 8–12
+   sessions (−67 % to −80 %) and whenever the launch is staggered (−85 % to −98 %), but at high
+   simultaneous load its whole-context prefetches collide: on the 1 Gb/s LAN at ×10 it is 4,379 s
+   at 32 sessions against 3,427 s for plain lazy write-back without any prefetch.
+3. **The prefetch half matters at low load and stops mattering at high load.** Lazy write-back
+   with JIT prefetch vs without (LAN, ×10): 52 vs 71 s at 8 sessions (−27 %), 261 vs 250 at 16,
+   3,499 vs 3,427 at 32. A backlog-aware prefetch lead changes nothing (±5 %).
+4. **Victim order inside lazy write-back is a second-order effect** (known-return vs LRU: ±10 %),
+   unlike under retention where it is the first-order one.
+5. **On the slow uplinks the right answer is still drop and recompute.** Business broadband and
+   the campus VPN: every write-back arm is 10–200× worse than LRU; the pressure-gated rule is
+   the only transfer rule that does not hurt (its amortisation test keeps it from firing), and a
+   staggered launch is the only thing that makes it win there.
+6. **Spreading the arrivals is worth more than any transfer rule.** The ×10 LAN cell at 16
+   sessions: 1,484 s (LRU, simultaneous) → 211 s (LRU, staggered) → 36 s (pressure-gated,
+   staggered); the stagger alone removes 86 % of the loss, the rule then removes 83 % of what
+   is left.
+
+**Candidate rule, revised (what to do when you cannot retain everything):** always evict by
+latest declared return. If the loaded reload is slower than the prefill (slow uplink, fast
+GPU): drop, never write back, and stagger launches where the lab schedule allows. If the
+reload is faster than the prefill (≥ 1 Gb/s link, or Jetson-class prefill): write back lazily at
+eviction and prefetch at the declared return minus the fetch time; below ~12 concurrent
+sessions, or with staggered launches, offload proactively under the pressure gate instead; above
+~16 simultaneous sessions, keep the write-back and give up the prefetch.
+
 ## 6. What this means
 
 **When should offload happen?** On the measured campus link with a 3090-class edge GPU: never —

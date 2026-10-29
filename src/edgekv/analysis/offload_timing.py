@@ -39,11 +39,14 @@ from ..sim.policies.belady import BeladyLeafTraceOrder, next_use_index
 from ..sim.policies.cachettl import PinTTL
 from ..sim.policies.edge_aware import LRULeafCostAware
 from ..sim.policies.lru_leaf import LRULeafDemote, LRULeafDrop
-from ..sim.policies.predicted_reuse import PredictedReuseDrop
+from ..sim.policies.predicted_reuse import PredictedReuseDemote, PredictedReuseDrop
 from ..sim.policies.timing import DECISIONS, RULES, ExplicitSchedule
 from ..traces.agentx_bridge import _ensure_path
 from ..traces.retime import retime_events
-from .tier_sweep import DEVICES
+from .tier_sweep import DEVICES as _DEVICES
+
+# plus a device that holds everything: the no-pressure floor for the "I cannot retain everything" set
+DEVICES = {**_DEVICES, "unbounded_1pb": 1e15}
 
 RESULTS = EDGEKV_ROOT / "results" / "e5"
 BATTERY_RUN = EDGEKV_ROOT / "results" / "raw" / "pace" / "runner" / "bat8_k48_14035925"
@@ -80,6 +83,8 @@ POLICIES = {
     "lru_demote": lambda ev: LRULeafDemote(),
     "lru_cost_aware": lambda ev: LRULeafCostAware(),
     "pred_known": lambda ev: PredictedReuseDrop("known"),
+    "pred_known_demote": lambda ev: PredictedReuseDemote("known"),
+    "pred_known_costaware": lambda ev: PredictedReuseDemote("known", cost_aware=True),
     "ttl_learned": lambda ev: PinTTL("learned"),
     "belady_approx": lambda ev: BeladyLeafTraceOrder(next_use_index(ev)),
 }
@@ -94,7 +99,8 @@ ARMS = [
     ("pressure_offload", "lru_drop"), ("pressure_cheapest", "lru_drop"), ("drop_or_offload", "lru_drop"),
 ]
 BG_RULES = {"offload_now_60", "offload_now_300", "offload_now_300_jit", "offload_amort", "offload_amort_nopf",
-            "offload_idle", "pressure_offload", "pressure_cheapest", "drop_or_offload", "schedule"}
+            "offload_idle", "pressure_offload", "pressure_cheapest", "drop_or_offload", "schedule",
+            "jit_prefetch", "jit_prefetch_backlog"}
 
 CELL_KEY = ("workload", "pool", "sessions", "schedule", "regime", "seed", "device", "device_bytes", "link",
             "local_spill", "discipline", "rule", "policy", "gpu", "max_req", "slowdown", "resp", "kv_scale")
@@ -358,6 +364,27 @@ def grid(set_name: str) -> list[dict]:
             cells += _cells("agentx", ["similar"], [8, 12, 16], ["sim", "stagger600"], ["lab_mid"], [0], ["rtx3090_24g"],
                             links, [False], arms, disciplines=("fifo",), slowdown=slow)
         return cells
+    if set_name == "pressure":
+        # "I cannot retain everything": working sets of 22-90 GB on an 8 GB (and 4 GB) device, across the
+        # link classes where the loss can be moved around, with a no-pressure floor (40 GB device, retain)
+        arms = [("retain", "lru_drop"), ("retain", "pred_known"), ("retain", "belady_approx"),
+                ("retain", "lru_demote"), ("retain", "lru_cost_aware"),
+                ("retain", "pred_known_demote"), ("retain", "pred_known_costaware"),
+                ("jit_prefetch", "lru_demote"), ("jit_prefetch", "pred_known_demote"), ("jit_prefetch", "pred_known_costaware"),
+                ("jit_prefetch_backlog", "pred_known_demote"), ("jit_prefetch_backlog", "lru_demote"),
+                ("pressure_offload", "lru_drop"), ("pressure_cheapest", "lru_drop"), ("offload_idle", "lru_drop"),
+                ("offload_amort", "lru_drop"), ("drop_or_offload", "lru_drop")]
+        links = ["lan_1g", "umass_dmz", "broadband_business", "campus_wan_phoenix"]
+        cells = []
+        for slow in (1.0, 4.0, 10.0):
+            cells += _cells("agentx", ["similar"], [8, 12, 16, 24, 32], ["sim", "stagger600"], ["lab_mid"], [0],
+                            ["rtx3090_24g"], links, [False], arms, disciplines=("fifo",), slowdown=slow)
+            cells += _cells("agentx", ["similar"], [8, 16], ["sim", "stagger600"], ["lab_mid"], [0],
+                            ["jetson_orin_8g"], links, [False], arms, disciplines=("fifo",), slowdown=slow)
+            # the floor: a device that holds everything (40 GB holds only ~14 of these sessions)
+            cells += _cells("agentx", ["similar"], [8, 12, 16, 24, 32], ["sim", "stagger600"], ["lab_mid"], [0],
+                            ["unbounded_1pb"], links, [False], [("retain", "lru_drop")], disciplines=("fifo",), slowdown=slow)
+        return cells
     if set_name == "many":
         # the session ladder past 8 on the main setting and on the two settings where offload pays
         cells = _cells("agentx", ["similar"], [8, 12, 16, 24, 32], ["sim", "stagger600"], ["lab_mid"], [0], ["rtx3090_24g"],
@@ -606,7 +633,7 @@ def main(argv=None):
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     sub = ap.add_subparsers(dest="cmd", required=True)
     g = sub.add_parser("grid")
-    g.add_argument("--set", default="core", choices=["smoke", "core", "expand", "crossover", "many", "literature"])
+    g.add_argument("--set", default="core", choices=["smoke", "core", "expand", "crossover", "many", "literature", "pressure"])
     g.add_argument("--out", default=str(RESULTS))
     g.add_argument("--tag", default=os.environ.get("E5_TAG", git_sha()))
     g.add_argument("--jobs", type=int, default=max(1, (os.cpu_count() or 2) - 1))

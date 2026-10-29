@@ -245,3 +245,67 @@ def main():
 
 if __name__ == "__main__":
     main()
+
+
+PRESSURE_ARMS = ["retain/lru_drop", "retain/pred_known", "retain/belady_approx", "retain/lru_demote", "retain/lru_cost_aware",
+                 "retain/pred_known_demote", "retain/pred_known_costaware", "jit_prefetch/lru_demote",
+                 "jit_prefetch/pred_known_demote", "jit_prefetch/pred_known_costaware", "jit_prefetch_backlog/pred_known_demote",
+                 "jit_prefetch_backlog/lru_demote", "pressure_offload/lru_drop", "pressure_cheapest/lru_drop",
+                 "offload_idle/lru_drop", "offload_amort/lru_drop", "drop_or_offload/lru_drop"]
+PRESSURE_LINKS = ["lan_1g", "umass_dmz", "broadband_business", "campus_wan_phoenix"]
+
+
+def pressure_tables(df) -> str:
+    """Loss above the no-pressure floor (40 GB device, retain) for every arm, per link x prefill x
+    launch x sessions; plus the best arm and its loss as a share of LRU's."""
+    d = _sel(df, workload="agentx", pool="similar", regime="lab_mid", seed=0, local_spill=False, gpu="fifo",
+             discipline="fifo", kv_scale=1.0)
+    d = d[d["link"].isin(PRESSURE_LINKS)]
+    out = ["# Pressure set: loss above the no-pressure floor (added delay, s)\n",
+           "floor = retain/LRU on an unbounded device (holds every session); loss = added delay − floor.\n"]
+    rows_csv = []
+    for dev in ("rtx3090_24g", "jetson_orin_8g"):
+        for sch in ("sim", "stagger600"):
+            for slow in sorted(d["slowdown"].unique()):
+                for lk in PRESSURE_LINKS:
+                    sub = d[(d["device"] == dev) & (d["schedule"] == sch) & (d["slowdown"] == slow) & (d["link"] == lk)]
+                    fl = d[(d["device"] == "unbounded_1pb") & (d["schedule"] == sch) & (d["slowdown"] == slow) & (d["link"] == lk)
+                           & (d["arm"] == "retain/lru_drop")]
+                    if sub.empty:
+                        continue
+                    sess = sorted(sub["sessions"].unique())
+                    out.append(f"\n## {dev}, launch {sch}, prefill x{slow:g}, link {lk}\n")
+                    out.append("| arm | " + " | ".join(f"{n} sess." for n in sess) + " |")
+                    out.append("|---|" + "---|" * len(sess))
+                    floor = {n: fl[fl["sessions"] == n]["mean_added_delay_s"].mean() for n in sess}
+                    out.append("| floor (unbounded device, retain) | " + " | ".join(f"{floor[n]:,.0f}" if np.isfinite(floor[n]) else "–" for n in sess) + " |")
+                    best = {}
+                    for a in PRESSURE_ARMS:
+                        vals = []
+                        for n in sess:
+                            v = sub[(sub["arm"] == a) & (sub["sessions"] == n)]["mean_added_delay_s"].mean()
+                            loss = v - floor[n] if np.isfinite(v) and np.isfinite(floor[n]) else np.nan
+                            vals.append(loss)
+                            if np.isfinite(loss) and (n not in best or loss < best[n][1]):
+                                best[n] = (a, loss)
+                            rows_csv.append({"device": dev, "schedule": sch, "slowdown": slow, "link": lk, "sessions": n,
+                                             "arm": a, "added_delay_s": v, "floor_s": floor[n], "loss_s": loss})
+                        out.append(f"| {LABEL.get(a, a)} | " + " | ".join(f"{x:,.0f}" if np.isfinite(x) else "–" for x in vals) + " |")
+                    lru = {n: sub[(sub["arm"] == "retain/lru_drop") & (sub["sessions"] == n)]["mean_added_delay_s"].mean() - floor[n] for n in sess}
+                    out.append("| **best arm** | " + " | ".join(
+                        f"{LABEL.get(best[n][0], best[n][0])}: {best[n][1]:,.0f} ({100 * best[n][1] / lru[n]:.0f} % of LRU’s loss)"
+                        if n in best and np.isfinite(lru[n]) and lru[n] > 0 else "–" for n in sess) + " |")
+    pd.DataFrame(rows_csv).to_csv(pathlib.Path(OUT_DIR) / "E5g_pressure_losses.csv", index=False)
+    return "\n".join(out)
+
+
+OUT_DIR = "experiments/E5-offload-timing/figures"
+
+
+def pressure_main():
+    import sys
+    rows = sys.argv[1] if len(sys.argv) > 1 else "results/e5"
+    df = load_rows(rows)
+    txt = pressure_tables(df)
+    pathlib.Path(OUT_DIR, "E5g_pressure_tables.md").write_text(txt)
+    print(txt)

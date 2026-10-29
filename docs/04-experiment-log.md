@@ -1821,3 +1821,12 @@ never fires, the rule degrades to retention), UMass commodity campus −67 %, GT
 UMass Science DMZ and 10 GbE +28 %. At ×10 prefill the LAN/DMZ columns reach +24…+66 %, the campus paths −11…+7 %,
 the slow links stay at 0–2 %. The commodity campus paths are the worst place in the survey to offload; 1 Gb/s is the
 boundary; above it the link stops mattering. result.md §5.11.
+
+**2026-10-29 — E5 addendum 3 — "cannot retain everything"** (jobs 14575120 + 14576359, 2,976 cells; `E5g_*`). New
+lazy write-back + JIT-prefetch arms (`PredictedReuseDemote`, `PrefetchKnownReturn`) and an unbounded-device loss floor.
+At ×1 prefill LRU loses only 10–37 s/session at 8–32 sessions on 8 GB; eviction order is the only universal lever
+(−10…−40 %); write-back pays only on a DMZ-class link. At ×10 prefill losses are 118–5,565 s; on ≥ 1 Gb/s links lazy
+write-back + JIT recovers 38–89 % (pressure-gated proactive offload best at 8–12 sessions and when staggered, −67…−98 %),
+on slow uplinks nothing beats drop+recompute. Stagger alone removes 86 % of the loss at 16 sessions ×10 LAN. First
+floor run used the 40 GB device, which holds only ~14 sessions (negative losses at 24–32) — replaced by `unbounded_1pb`.
+result.md §5.12.

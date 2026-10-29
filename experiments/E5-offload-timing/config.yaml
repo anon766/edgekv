@@ -69,5 +69,8 @@ sets:
   literature: 1,728 cells — the nine survey link classes (cellular_field, vessel_vsat, starlink, broadband_business,
               umass_campus, campus_wan_phoenix, lan_1g, umass_dmz, lan_10g) x prefill [1, 4, 10, 30] x sessions [8, 12, 16] x
               sim + stagger600, 8 arms, fifo
+  pressure: 2,976 cells — "cannot retain everything": sessions [8, 12, 16, 24, 32] on 8 GB (and [8, 16] on 4 GB), links
+            [lan_1g, umass_dmz, broadband_business, campus_wan_phoenix], prefill [1, 4, 10], sim + stagger600, 17 arms incl.
+            lazy write-back (PredictedReuseDemote, LRULeafDemote) + jit_prefetch / jit_prefetch_backlog; floor = unbounded_1pb device
   many: 450 cells — sessions [8, 12, 16, 24, 32] on the main setting, on x10 prefill + x8 link, and on the 40 GB device
 kv_scale: 1.0 (fp16), 0.5 (int8), 0.25 (int4) — scales every transfer's bytes and the device's block count, not the prefill

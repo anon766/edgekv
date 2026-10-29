@@ -12,7 +12,7 @@ from edgekv.sim.policies.timing import ExplicitSchedule, OffloadImmediate, Retai
 from edgekv.sim.tiers import LinkQueue
 from test_cost_model_v2 import BB, BS, KVB, _calib, _no_local_stack
 
-A, B = 1, 2
+A, B, C = 1, 2, 3
 BLK_S = BB / (10e6 / 8)          # serialisation of one block on constrained_10m
 
 
@@ -248,3 +248,34 @@ def test_response_model_add_puts_prefill_on_the_critical_path():
     assert math.isclose(ra["response_end_t"], ra["prefill_start_t"] + ra["service_s"] + 30.0)
     assert ad.per_session[0]["added_delay_s"] > mx.per_session[0]["added_delay_s"]
     assert math.isclose(ad.per_session[0]["added_delay_s"], sum(r["service_s"] for r in _recs(ad, A)))
+
+
+def test_lazy_writeback_with_jit_prefetch_brings_kv_back_in_time():
+    """A's 100 blocks are forced out by B's insert into a 120-block device (write-back across the
+    link, LRU+demote); the jit-prefetch rule arms at A's stall start and brings them back before
+    A returns, so A's second request hits without a fetch wait; without the rule A fetches on demand."""
+    from edgekv.sim.policies.timing import PrefetchKnownReturn
+    a, b = tuple(range(1, 101)), tuple(range(1001, 1101))
+    sess = {A: _reqs(A, [a, a + (101,)], api=1.0, gaps=[2000.0]),
+            B: _reqs(B, [b, b + (1101,)], api=1.0, gaps=[3000.0])}
+    arr = {A: 0.0, B: 5.0}
+    lazy, _ = _run(sess, arr, stack=_no_local_stack(nblocks=120), policy=LRULeafDemote())
+    jit, eng = _run(sess, arr, stack=_no_local_stack(nblocks=120), policy=LRULeafDemote(), timing=PrefetchKnownReturn())
+    ra_lazy, ra_jit = _recs(lazy, A)[1], _recs(jit, A)[1]
+    assert ra_lazy["fetch_wait_s"] > 100.0                       # demand fetch of the written-back prefix
+    assert ra_jit["fetch_wait_s"] == 0.0 and ra_jit["hit_blocks"] >= 90
+    assert any(e[3] == "prefetch" for e in eng.offload_events)
+    assert jit.summary()["prefetch_late"] == 0
+
+
+def test_pred_known_demote_writes_back_latest_return_first():
+    from edgekv.sim.policies.predicted_reuse import PredictedReuseDemote
+    a, b, c = tuple(range(1, 41)), tuple(range(1001, 1041)), tuple(range(2001, 2041))
+    # A returns in 100 s, B in 5000 s; C's insert into a 100-block device must evict 20 blocks: B's go first
+    sess = {A: _reqs(A, [a, a + (41,)], api=1.0, gaps=[100.0]), B: _reqs(B, [b, b + (1041,)], api=1.0, gaps=[5000.0]),
+            C: _reqs(C, [c], api=1.0)}
+    res, eng = _run(sess, {A: 0.0, B: 0.0, C: 10.0}, stack=_no_local_stack(nblocks=100), policy=PredictedReuseDemote("known"))
+    ra, rb = _recs(res, A)[1], _recs(res, B)[1]
+    assert ra["hit_blocks"] == 40 and ra["fetch_wait_s"] == 0.0        # A (returns in 100 s) was left alone
+    assert rb["hit_blocks"] == 40 and rb["fetch_wait_s"] > 50.0        # B (returns in 5000 s) was written back and fetched
+    assert res.congestion["up_demand_n"] >= 1 and res.evictions == 0

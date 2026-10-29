@@ -280,3 +280,45 @@ class PredictedReuseDrop(LRULeafDrop):
                     "declared_frac_neg": (self.declared_neg / self.declared_n) if self.declared_n else None,
                     "declared_frac_outlier": (self.declared_outlier / self.declared_n) if self.declared_n else None}
                    if self.predictor == "declared" else {})}
+
+
+class PredictedReuseDemote(PredictedReuseDrop):
+    """Same victim order (the session predicted to return latest goes first), but the victim is
+    WRITTEN BACK to the next tier instead of dropped -- across the link when the next tier is on
+    the server -- and dropped only from the bottom tier. With `cost_aware=True` a link-crossing
+    write-back is taken only when the loaded reload of the victim's prefix is estimated cheaper
+    than re-prefilling it (edge_aware.LRULeafCostAware's test); otherwise the victim is dropped.
+    E5 (2026-10-28): the lazy half of "evict by declared return, write back lazily, prefetch just
+    in time" -- the timing rule policies/timing.PrefetchKnownReturn supplies the other half."""
+
+    def __init__(self, predictor: str = "known", cost_aware: bool = False, **kw):
+        super().__init__(predictor, **kw)
+        self.cost_aware = cost_aware
+        self.name = f"pred-reuse-{predictor}+" + ("cost-aware" if cost_aware else "demote")
+        self.stack = self.calib = None
+        self.device, self.tpb, self.block_bytes, self.recompute_scale = "server_gpu", 64, 0.0, 1.0
+        self.declined = 0
+
+    def bind(self, stack, calib, device, tpb, block_bytes, recompute_scale=1.0) -> None:
+        self.stack, self.calib, self.device = stack, calib, device
+        self.tpb, self.block_bytes, self.recompute_scale = tpb, block_bytes, recompute_scale
+
+    def place(self, cache, block, t: float, stack):
+        from ..cost import recompute_time
+        cur = cache.node[block].tier
+        names = cache.tier_names
+        i = names.index(cur)
+        if i + 1 >= len(names):
+            return Decision("drop")
+        dst = names[i + 1]
+        if not self.cost_aware or not stack.crosses_link(cur, dst):
+            return Decision("demote", dst)
+        nd = cache.node[block]
+        prefix_bytes = (nd.depth + 1) * self.block_bytes
+        offload = stack.link_backlog("up", t) + stack.move_time(self.block_bytes, cur, dst)
+        fetch = stack.link_backlog("down", t) + stack.move_time(prefix_bytes, dst, names[0])
+        recompute = self.recompute_scale * recompute_time((nd.depth + 1) * self.tpb, self.device, self.calib)
+        if offload + fetch < recompute:
+            return Decision("demote", dst)
+        self.declined += 1
+        return Decision("drop")

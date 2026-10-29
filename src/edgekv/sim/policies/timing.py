@@ -290,4 +290,33 @@ RULES = {
     "pressure_offload": lambda: PressureAware(2.0, jit=True, action="offload"),
     "pressure_cheapest": lambda: PressureAware(2.0, jit=True, action="cheapest"),
     "drop_or_offload": lambda: DropIfRecomputeCheaper(60.0, jit=True),
+    "jit_prefetch": lambda: PrefetchKnownReturn(backlog_aware=False),
+    "jit_prefetch_backlog": lambda: PrefetchKnownReturn(backlog_aware=True),
 }
+
+
+class PrefetchKnownReturn(TimingRule):
+    """No proactive offload. For EVERY stall, arm a just-in-time prefetch at the declared return
+    minus the fetch time of whatever of the session's KV is then on the server -- however it got
+    there (a lazy write-back forced by another session's insert, or nothing at all, in which case
+    the timer is a no-op). `backlog_aware=True` adds the down-link's committed backlog at arming
+    time to the lead, so a prefetch behind other sessions' traffic is issued earlier.
+    E5 (2026-10-28): the "bring it back in time" half of lazy write-back."""
+
+    def __init__(self, backlog_aware: bool = False, slack: float = 1.0):
+        super().__init__()
+        self.backlog_aware, self.slack = backlog_aware, slack
+        self.name = f"jit-prefetch({'backlog-aware' if backlog_aware else 'unloaded'}{'' if slack == 1.0 else f',x{slack:g}'})"
+
+    def on_stall_start(self, t, sid, gap, ordinal):
+        eng = self.eng
+        chain = eng.cache.last_chain.get(sid) or ()
+        nbytes = len(chain) * eng.bb                     # worst case: the whole chain is away by then
+        _up, down = eng.round_trip_s(nbytes)
+        lead = down * self.slack
+        if self.backlog_aware:
+            lead += eng.stack.link_backlog("down", t)
+        if lead <= 0 or gap <= 0:
+            return
+        self.n["armed"] += 1
+        eng.schedule_timer(max(t, t + gap - lead), self._prefetch, sid)

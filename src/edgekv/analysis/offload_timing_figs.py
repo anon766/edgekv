@@ -22,7 +22,10 @@ C = {"retain/lru_drop": "#7c6f64", "retain/pred_known": "#79740e", "retain/ttl_l
      "retain/belady_approx": "#076678", "retain/lru_demote": "#3c3836", "retain/lru_cost_aware": "#665c54",
      "offload_now_60/lru_drop": "#9d0006", "offload_now_300/lru_drop": "#cc241d", "offload_now_300_jit/lru_drop": "#fb4934",
      "offload_amort/lru_drop": "#af3a03", "offload_amort_nopf/lru_drop": "#d65d0e", "offload_idle/lru_drop": "#b57614",
-     "pressure_offload/lru_drop": "#427b58", "pressure_cheapest/lru_drop": "#689d6a", "drop_or_offload/lru_drop": "#8f3f71"}
+     "pressure_offload/lru_drop": "#427b58", "pressure_cheapest/lru_drop": "#689d6a", "drop_or_offload/lru_drop": "#8f3f71",
+     "retain/pred_known_demote": "#458588", "retain/pred_known_costaware": "#83a598", "jit_prefetch/lru_demote": "#504945",
+     "jit_prefetch/pred_known_demote": "#076678", "jit_prefetch/pred_known_costaware": "#8ec07c",
+     "jit_prefetch_backlog/pred_known_demote": "#b16286", "jit_prefetch_backlog/lru_demote": "#928374"}
 LABEL = {"retain/lru_drop": "retain (LRU-leaf)", "retain/pred_known": "retain by known return",
          "retain/ttl_learned": "pin-TTL learned (Continuum proxy)", "retain/belady_approx": "Belady, trace order (approx.)",
          "retain/lru_demote": "write back on eviction (LRU+demote)", "retain/lru_cost_aware": "write back if cheaper (cost-aware)",
@@ -34,7 +37,14 @@ LABEL = {"retain/lru_drop": "retain (LRU-leaf)", "retain/pred_known": "retain by
          "offload_idle/lru_drop": "offload when up-link idle, JIT",
          "pressure_offload/lru_drop": "offload only under memory pressure, JIT",
          "pressure_cheapest/lru_drop": "under pressure: drop or offload, whichever is cheaper",
-         "drop_or_offload/lru_drop": "every stall: drop or offload, whichever is cheaper"}
+         "drop_or_offload/lru_drop": "every stall: drop or offload, whichever is cheaper",
+         "retain/pred_known_demote": "evict by known return, write back lazily",
+         "retain/pred_known_costaware": "evict by known return, write back if cheaper",
+         "jit_prefetch/lru_demote": "LRU write-back on eviction + JIT prefetch",
+         "jit_prefetch/pred_known_demote": "evict by known return, lazy write-back + JIT prefetch",
+         "jit_prefetch/pred_known_costaware": "evict by known return, write back if cheaper + JIT prefetch",
+         "jit_prefetch_backlog/pred_known_demote": "… + backlog-aware JIT prefetch",
+         "jit_prefetch_backlog/lru_demote": "LRU write-back on eviction + backlog-aware JIT prefetch"}
 MK = {"fifo": "o", "priority": "^"}
 TL_COL = {"fetch": "#458588", "evict": "#cc241d", "gpu": "#d79921", "prefill": "#98971a", "response": "#b8bb26",
           "tool": "#ebdbb2", "offload": "#9d0006", "prefetch": "#076678", "drop": "#8f3f71", "writeback": "#d65d0e"}
@@ -367,6 +377,8 @@ def main():
             txt = fig_best_arm_map(df, out, schedule=sch, sessions=(8, 12, 16), links=LIT_ORDER, tag="_literature")
             if txt:
                 print(txt)
+            for dev_ in ("rtx3090_24g", "jetson_orin_8g"):
+                made.append(fig_pressure(df, out, device=dev_, schedule=sch))
             made.append(fig_arms_vs_sessions(df, out, schedule=sch, suffix="_ladder"))
             made.append(fig_arms_vs_sessions(df, out, schedule=sch, link="campus_x8", suffix="_ladder_x10_x8"))
             made.append(fig_arms_vs_sessions(df, out, schedule=sch, device="jetson_agx_64g", suffix="_ladder"))
@@ -485,6 +497,53 @@ def fig_best_arm_map(df, out, schedule="sim", kv_scale=1.0, sessions=(4, 8, 12, 
         lines.append("")
     (out / f"E5f_best_arm{tag}_{schedule}_kv{kv_scale:g}_{metric}.txt").write_text("\n".join(lines))
     return "\n".join(lines)
+
+
+
+
+# --- E5g: loss above the floor vs session count, when the device cannot hold everything -------------
+PRESS_LINKS = ["campus_wan_phoenix", "broadband_business", "lan_1g", "umass_dmz"]
+PRESS_LINK_LABEL = {"campus_wan_phoenix": "GT campus VPN, 75/121 Mb/s", "broadband_business": "business line, 300/30 Mb/s",
+                    "lan_1g": "lab LAN, 1 Gb/s", "umass_dmz": "Science DMZ, 9.4 Gb/s"}
+PRESS_ARMS = ["retain/lru_drop", "retain/pred_known", "retain/belady_approx", "jit_prefetch/pred_known_demote",
+              "jit_prefetch/lru_demote", "pressure_offload/lru_drop", "pressure_cheapest/lru_drop", "retain/lru_demote"]
+
+
+def fig_pressure(df, out, device="rtx3090_24g", schedule="sim", slowdowns=(1.0, 4.0, 10.0), suffix=""):
+    d = _sel(df, workload="agentx", pool="similar", regime="lab_mid", seed=0, local_spill=False, gpu="fifo",
+             discipline="fifo", kv_scale=1.0, schedule=schedule)
+    d = d[d["link"].isin(PRESS_LINKS)]
+    if d.empty:
+        return None
+    fig, axes = plt.subplots(len(slowdowns), len(PRESS_LINKS), figsize=(4.4 * len(PRESS_LINKS), 3.6 * len(slowdowns)), squeeze=False, sharey="row")
+    for i, slow in enumerate(slowdowns):
+        for j, lk in enumerate(PRESS_LINKS):
+            ax = axes[i][j]
+            fl = d[(d["device"] == "unbounded_1pb") & (d["slowdown"] == slow) & (d["link"] == lk) & (d["arm"] == "retain/lru_drop")]
+            floor = {int(r["sessions"]): r["mean_added_delay_s"] for _k, r in fl.iterrows()}
+            sub = d[(d["device"] == device) & (d["slowdown"] == slow) & (d["link"] == lk)]
+            for a in PRESS_ARMS:
+                s = sub[sub["arm"] == a].sort_values("sessions")
+                if s.empty:
+                    continue
+                xs = [int(n) for n in s["sessions"] if int(n) in floor]
+                ys = [max(0.5, v - floor[int(n)]) for n, v in zip(s["sessions"], s["mean_added_delay_s"]) if int(n) in floor]
+                ax.plot(xs, ys, marker="o", ms=3.5, lw=1.5, color=C.get(a, "k"), label=LABEL.get(a, a))
+            ax.set_yscale("log")
+            ax.grid(alpha=0.3, which="both")
+            if i == 0:
+                ax.set_title(PRESS_LINK_LABEL[lk], fontsize=10)
+            if j == 0:
+                ax.set_ylabel(f"prefill ×{slow:g}\nloss above floor (s, log)")
+            if i == len(slowdowns) - 1:
+                ax.set_xlabel("sessions (8 GB device)")
+    axes[0][0].legend(fontsize=6.5, loc="upper left")
+    fig.suptitle(f"E5g  when the device cannot hold everything: added delay above the no-pressure floor, {device}, launch {schedule}", fontsize=11)
+    fig.tight_layout()
+    name = f"E5g_pressure_loss_{device}_{schedule}{suffix}"
+    fig.savefig(out / f"{name}.png", dpi=150)
+    plt.close(fig)
+    return name
 
 
 if __name__ == "__main__":
