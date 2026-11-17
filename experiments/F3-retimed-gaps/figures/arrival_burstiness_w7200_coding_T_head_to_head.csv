@@ -1,0 +1,5 @@
+metric,trace,poisson_mean_of_200_draws
+busiest_minute_requests,196.0,122.39
+share_minutes_above_p999_ceiling,0.06706,0.00043
+within_hour_variance_over_mean_60s,12.503,0.981
+share_interarrivals_under_1s,0.4777,0.4324
