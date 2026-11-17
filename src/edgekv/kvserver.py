@@ -131,11 +131,7 @@ class _Handler(socketserver.BaseRequestHandler):
                     body = json.dumps(srv.snapshot()).encode()     # type: ignore[attr-defined]
                     parts.append(P._DLEN.pack(len(body)))
                     parts.append(body)
-                try:
-                    sock.sendmsg(parts)
-                except (AttributeError, OSError):
-                    for p in parts:
-                        sock.sendall(p)
+                P.send_parts(sock, parts)              # a GET reply can be GBs: loop until it is all out
         except (ConnectionError, OSError, struct.error):
             return
         finally:

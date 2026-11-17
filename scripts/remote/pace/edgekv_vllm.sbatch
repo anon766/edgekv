@@ -67,7 +67,7 @@ mkdir -p "$DIR"; echo "$SLURM_JOB_ID" > "$DIR/owner.job"
 # job was submitted, so edits to the working tree while the job waits in the queue cannot change what it runs;
 # without it, src/ is copied now (the pre-2026-11-17 behaviour, which froze src/ for as long as anything was queued).
 if [ -n "${SRC_SNAPSHOT:-}" ] && [ -d "$SRC_SNAPSHOT" ]; then
-    cp -r "$SRC_SNAPSHOT" "$DIR/src_snapshot"; echo "== src from submit-time snapshot $SRC_SNAPSHOT ($(cat "$SRC_SNAPSHOT/.snapshot" 2>/dev/null))"
+    cp -r "$SRC_SNAPSHOT" "$DIR/src_snapshot"; echo "== src from submit-time snapshot $SRC_SNAPSHOT ($(cat "$SRC_SNAPSHOT/SNAPSHOT.txt" 2>/dev/null))"
 else
     cp -r src "$DIR/src_snapshot"; echo "== src copied at job start (no SRC_SNAPSHOT)"
 fi
@@ -172,7 +172,9 @@ printf '%s\n' "{\"run\": \"$NAME\", \"arm\": \"$ARM\", \"mode\": \"$MODE\", \"wo
  \"gpu\": \"$GPUNAME\", \"slurm_job\": \"$SLURM_JOB_ID\", \"slurm_qos\": \"${SLURM_JOB_QOS:-}\", \"slurm_state_at_end\": \"$PREEMPTED\", \"node\": \"$(hostname)\",
  \"vllm_env\": \"$VLLM_ENV\", \"vllm_version\": \"$VLLMVER\", \"simdrive_rc\": $rc, \"git_sha\": \"$GITSHA\"}" > "$DIR/run.json"
 python3 -c "import json,sys; json.load(open(sys.argv[1]))" "$DIR/run.json" || echo "== WARNING: run.json is not valid JSON"
-kill $SERVER_PID 2>/dev/null; sleep 5; kill -9 $SERVER_PID 2>/dev/null; wait 2>/dev/null
+# wait for the vLLM server only: a bare `wait` also waits for the kv server started below, which is killed only
+# after this line -- 15764231/15764356 idled an hour here until embers preempted them
+kill $SERVER_PID 2>/dev/null; sleep 5; kill -9 $SERVER_PID 2>/dev/null; wait $SERVER_PID 2>/dev/null
 [ -f "$DIR/edgekv_counters.json" ] && echo "== edgekv counters: $(tr -d '\n ' < "$DIR/edgekv_counters.json" | cut -c1-400)"
 [ -f "$DIR/link_counters.json" ] && echo "== link counters: $(tr -d '\n ' < "$DIR/link_counters.json" | cut -c1-300)"
 if [ -n "$KVSERVER_PID" ]; then

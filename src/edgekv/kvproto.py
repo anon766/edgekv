@@ -15,6 +15,7 @@ Frame (little-endian):
 from __future__ import annotations
 
 import json
+import os
 import socket
 import struct
 from collections.abc import Sequence
@@ -25,6 +26,39 @@ _HDR = struct.Struct("<2sBI")        # magic, op/status, n
 _KLEN = struct.Struct("<H")
 _DLEN = struct.Struct("<I")
 MAX_KEY = 65535
+try:
+    IOV_MAX = int(os.sysconf("SC_IOV_MAX"))
+except (AttributeError, ValueError, OSError):
+    IOV_MAX = 1024
+
+
+def send_parts(sock: socket.socket, parts: Sequence[bytes | memoryview]) -> None:
+    """sendall for a list of buffers, without joining them (zero-copy for the staging views).
+
+    socket.sendmsg makes ONE sendmsg(2) call: it takes at most IOV_MAX buffers and returns after
+    the kernel has accepted whatever fits in the socket buffer, which for a 1.5 GB PUT frame or a
+    2 GB GET reply is a few MB -- the rest of the frame was never sent and the peer sat mid-frame
+    until its timeout (GPU cells 15764231/15764356: every job but one "timed out"; the in-process
+    tests, whose frames fit one send, never saw it). So: loop, dropping the buffers that are fully
+    out and slicing the one that is partly out, IOV_MAX buffers per call.
+    """
+    views = [memoryview(p).cast("B") for p in parts if len(p)]
+    i = 0
+    while i < len(views):
+        try:
+            sent = sock.sendmsg(views[i:i + IOV_MAX])
+        except AttributeError:                       # no sendmsg on this platform
+            for v in views[i:]:
+                sock.sendall(v)
+            return
+        while sent > 0:
+            n = len(views[i])
+            if sent >= n:
+                sent -= n
+                i += 1
+            else:
+                views[i] = views[i][sent:]
+                sent = 0
 
 
 def recv_exact(sock: socket.socket, n: int) -> bytes:
@@ -93,12 +127,7 @@ class KVClient:
                 d = datas[i]
                 parts.append(_DLEN.pack(len(d)))
                 parts.append(d)
-        # one sendmsg per frame when possible (zero-copy for the data views), else sendall each part
-        try:
-            self.sock.sendmsg(parts)
-        except (AttributeError, OSError):
-            for p in parts:
-                self.sock.sendall(p)
+        send_parts(self.sock, parts)                 # the whole frame, however many sends it takes
 
     def _recv_header(self, expect_n: int | None = None) -> int:
         assert self.sock is not None

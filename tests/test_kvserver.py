@@ -35,6 +35,63 @@ def test_put_get_has_round_trip_and_zero_copy_get_into(server):
         assert st["clients"] == 1
 
 
+class _ChokedSock:
+    """A socket whose sendmsg accepts at most `cap` bytes per call, like a full kernel buffer."""
+
+    def __init__(self, cap):
+        self.cap, self.out, self.calls = cap, bytearray(), []
+
+    def sendmsg(self, bufs):
+        self.calls.append(len(bufs))
+        assert len(bufs) <= kvproto.IOV_MAX
+        left = self.cap
+        for b in bufs:
+            take = min(len(b), left)
+            self.out += bytes(b[:take])
+            left -= take
+            if left == 0:
+                break
+        return self.cap - left
+
+
+def test_send_parts_finishes_a_frame_the_kernel_takes_piecemeal():
+    """GPU cells 15764231/15764356: one sendmsg per frame left all but a few MB of each 1.5 GB PUT unsent."""
+    parts = [b"EK\x01", bytes(range(256)) * 40, memoryview(bytearray(b"x" * 3000)), b"", b"tail"]
+    for cap in (1, 7, 1000, 10**6):
+        s = _ChokedSock(cap)
+        kvproto.send_parts(s, parts)
+        assert bytes(s.out) == b"".join(bytes(p) for p in parts), cap
+    # more buffers than one sendmsg(2) accepts
+    many = [b"%04d" % i for i in range(3 * kvproto.IOV_MAX + 5)]
+    s = _ChokedSock(10**9)
+    kvproto.send_parts(s, many)
+    assert bytes(s.out) == b"".join(many) and len(s.calls) == 4
+
+
+def test_frames_larger_than_the_socket_buffer_cross_whole(tmp_path):
+    """A real loopback socket takes a few MB per send; a 24-chunk PUT (84 MB) and its GET reply must still arrive."""
+    chunk = 3_500_000
+    try:
+        srv = KVServer("127.0.0.1", 0, capacity_bytes=40 * chunk, stats_path=None)
+    except PermissionError:
+        pytest.skip("sandbox does not permit binding a localhost server")
+    srv.serve_in_thread()
+    try:
+        with kvproto.KVClient("127.0.0.1", srv.port, io_timeout_s=30) as c:
+            keys = [b"big%02d" % i for i in range(24)]
+            src = bytearray(os.urandom(chunk)) * 24
+            views_in = [memoryview(src)[i * chunk:(i + 1) * chunk] for i in range(24)]
+            assert c.put(keys, views_in) == [True] * 24
+            dst = bytearray(len(src))
+            views_out = [memoryview(dst)[i * chunk:(i + 1) * chunk] for i in range(24)]
+            assert c.get_into(keys, views_out) == [True] * 24
+            assert dst == src
+            st = srv.store.snapshot()
+            assert st["bytes_in"] == len(src) and st["bytes_out"] == len(src) and st["bad_frames"] == 0
+    finally:
+        srv.stop()
+
+
 def test_capacity_evicts_least_recently_used(server):
     with kvproto.KVClient("127.0.0.1", server.port) as c:
         keys = [b"c%02d" % i for i in range(10)]
