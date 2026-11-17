@@ -40,7 +40,7 @@ def _decide(messages: list[dict], schema_name: str) -> str:
             return json.dumps({"action": "stop", "reason": "end of life", "confidence": 0.95})
         return json.dumps({"action": "continue", "reason": "normal ageing", "confidence": 0.8})
     if schema_name == "round_plan":
-        m = re.search(r"BO candidates \(sampled lifetimes\): (\[.*?\])\nChoose (\d+)", last, re.S)
+        m = re.search(r"BO candidates \(sampled lifetimes\): (\[.*?\])\nChoose (\d+)", last, re.DOTALL)
         if m:
             cands = json.loads(m.group(1))
             n = int(m.group(2))
@@ -59,6 +59,7 @@ class FakeVLLM:
         self.queries = 0
         self.hits = 0
         self.requests = 0
+        self.kv_transfer_params: list[dict] = []     # what each /v1/completions request declared (simdrive)
         self.lock = threading.Lock()
         srv = self
         model_name = "fake"
@@ -95,6 +96,10 @@ class FakeVLLM:
                     # token-id prompt (the open-loop replay): echo max_tokens synthetic tokens
                     prompt_ids = list(body["prompt"])
                     n_out = int(body.get("max_tokens", 1))
+                    with srv.lock:
+                        srv.kv_transfer_params.append({"request_id": self.headers.get("X-Request-Id"),
+                                                       "t": time.time(), "max_tokens": n_out, "prompt_len": len(prompt_ids),
+                                                       **(body.get("kv_transfer_params") or {})})
                     out_ids = [900_000 + (sum(prompt_ids) + i) % 1000 for i in range(n_out)]
                     text = " ".join(f"t{i}" for i in range(n_out))
                     completion = True
@@ -156,7 +161,7 @@ class FakeVLLM:
         out_keys = chain[len(prompt_keys):]
         return self.cache.run_request(prompt_keys, n_prompt, out_keys, n_out)
 
-    def start(self) -> "FakeVLLM":
+    def start(self) -> FakeVLLM:
         self.thread.start()
         return self
 

@@ -157,6 +157,31 @@ profiles:
     availability: 1.0
     note: "measured campus bandwidth with a 1 ms RTT: isolates latency from bandwidth"
 
+  # --- 2026-11-10 (E6): rack-local classes above lan_10g, same RTT as lan_10g so the axis is
+  # bandwidth only. UNMEASURED sweep points. Needed because the real-system grid runs on an H200
+  # (calibration/pace_gpu_h200_vllm033.yaml): it recomputes 600 chunks (38k tokens) of Qwen2.5-7B
+  # in 1.4 s, so at 10 GbE (U+F = 3.5 s) nothing is preserve-eligible and the write-back path is
+  # never exercised. The design's edge GPU (Jetson/RTX class) crosses that boundary at ~1 GbE;
+  # the L40S at ~10 GbE; the H200 only above ~25 GbE. These two put the boundary inside the grid.
+  - name: lan_25g
+    measured: false
+    bandwidth_bps: 2.5e+10
+    rtt_s: 0.0005
+    availability: 1.0
+    note: "2.5x lan_10g (25 GbE): on an H200 the boundary sits at ~600 chunks, inside the `similar` pool (300-900)"
+  - name: lan_40g
+    measured: false
+    bandwidth_bps: 4.0e+10
+    rtt_s: 0.0005
+    availability: 1.0
+    note: "4x lan_10g (40 GbE rack-local): on an H200, preserve-eligible from ~40 chunks up"
+  - name: lan_100g
+    measured: false
+    bandwidth_bps: 1.0e+11
+    rtt_s: 0.0005
+    availability: 1.0
+    note: "10x lan_10g (100 GbE rack-local, RDMA-class KV pools): preserve-eligible from ~60 chunks on an H200"
+
   # --- 2026-10-12: low-end classes from docs/14-autolab-link-survey.md. UNMEASURED.
   # Their UPLOAD side (the offload direction) is 5-30 Mb/s, below every profile above
   # except constrained_10m; the survey found this is where cellular, satellite and

@@ -32,18 +32,19 @@ class Shaper:
     flows, plus a one-way delay. `send(n)` returns the wall time at which the n-th byte of this
     chunk has left the far end; callers sleep until then before forwarding."""
 
-    def __init__(self, bps: float, owd_s: float, name: str):
+    def __init__(self, bps: float, owd_s: float, name: str, clock=time.monotonic):
         self.bps = float(bps)
         self.owd = float(owd_s)
         self.name = name
-        self._free_at = time.monotonic()      # when the pipe is next free
+        self.clock = clock                    # injectable for the vllm_ext link tier's tests
+        self._free_at = clock()               # when the pipe is next free
         self.bytes = 0
         self.busy_s = 0.0
         self.max_backlog_s = 0.0
         self.chunks = 0
 
     def reserve(self, nbytes: int) -> float:
-        now = time.monotonic()
+        now = self.clock()
         start = max(now, self._free_at)
         ser = nbytes * 8.0 / self.bps if self.bps > 0 else 0.0
         self._free_at = start + ser
@@ -54,7 +55,7 @@ class Shaper:
         return self._free_at + self.owd
 
     def backlog_s(self) -> float:
-        return max(0.0, self._free_at - time.monotonic())
+        return max(0.0, self._free_at - self.clock())
 
     def snapshot(self) -> dict:
         return {"bps": self.bps, "owd_s": self.owd, "bytes": self.bytes, "busy_s": self.busy_s,

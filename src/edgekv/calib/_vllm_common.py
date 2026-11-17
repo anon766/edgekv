@@ -32,8 +32,13 @@ def rope_overrides(model_max_pos: int, want_len: int) -> dict:
     if want_len <= model_max_pos:
         return {}
     factor = math.ceil(want_len / model_max_pos * 100) / 100
+    # vLLM >= 0.33 (`_get_and_verify_max_len`) no longer multiplies the derived window by the
+    # YaRN factor: like Transformers it expects `max_position_embeddings` to be the ALREADY
+    # scaled value, so we override it too (flat keys are applied with `config.update`).
+    # The rotary layer still reads `original_max_position_embeddings` from rope_scaling.
     return {"rope_scaling": {"rope_type": "yarn", "factor": factor,
-                             "original_max_position_embeddings": model_max_pos}}
+                             "original_max_position_embeddings": model_max_pos},
+            "max_position_embeddings": math.ceil(model_max_pos * factor)}
 
 
 def native_max_pos(model: str) -> int:

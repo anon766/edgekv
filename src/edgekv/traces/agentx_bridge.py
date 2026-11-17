@@ -11,10 +11,13 @@ would risk silently changing the trace semantics between E0 and everything after
 """
 from __future__ import annotations
 
-import pathlib
 import sys
 
-_UPSTREAM = pathlib.Path(__file__).resolve().parents[3] / "third_party" / "agentic-kv-cache"
+from ..paths import REPO
+
+# Anchored on paths.REPO (honours EDGEKV_ROOT), not __file__: the runner jobs import from a src
+# snapshot inside the run directory, which has no third_party/ (smoke 15387598 died on this).
+_UPSTREAM = REPO / "third_party" / "agentic-kv-cache"
 
 
 def _ensure_path() -> None:
@@ -36,7 +39,7 @@ def load_events(n_sessions: int = 120, arrival_window_s: float = 7200.0, seed: i
     See edgekv.traces.retime.
     """
     _ensure_path()
-    from traces import AGENTX_BLOCK, agentx, agentx_events  # noqa: E402
+    from traces import AGENTX_BLOCK, agentx, agentx_events
 
     sessions = agentx(None)
     if n_sessions > len(sessions):
@@ -54,6 +57,6 @@ def load_events(n_sessions: int = 120, arrival_window_s: float = 7200.0, seed: i
 def upstream_cache(cap_blocks: int, block_size: int):
     """A fresh upstream Cache with LRU-leaf — the baseline, unmodified."""
     _ensure_path()
-    from replay import Cache, LRULeaf  # noqa: E402
+    from replay import Cache, LRULeaf
 
     return Cache(cap_blocks, LRULeaf(), block_size)
