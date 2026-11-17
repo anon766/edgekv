@@ -1830,3 +1830,748 @@ write-back + JIT recovers 38–89 % (pressure-gated proactive offload best at 8�
 on slow uplinks nothing beats drop+recompute. Stagger alone removes 86 % of the loss at 16 sessions ×10 LAN. First
 floor run used the 40 GB device, which holds only ~14 sessions (negative losses at 24–32) — replaced by `unbounded_1pb`.
 result.md §5.12.
+
+**2026-11-04 — workload characterisation — arrival burstiness of the sweep workload** (srun 15125442; trace only, no
+policy). New `analysis/arrival_burstiness.py` (`extract` on a compute node → `results/arrivals/arrivals_s120_seed0.npz`,
+`table`, `plot`, `plot-e5`). 120 sessions, seed 0, start windows 7,200 s (E2/E2b/T4) and 172,800 s (t4st), five regimes,
+17,622 requests each. Against a Poisson stream with the trace's own hourly rate (load drift between hours removed), the
+variance/mean of requests per window is 2.4–2.9 at 10 s and 5.3–12.2 at 60 s (Poisson 1); 4.0 % (lab_mid) and 6.7 %
+(coding) of minutes exceed the Poisson 99.9 % ceiling. Cause: 31 % of within-session gaps are ≤ 0 (a request issued
+before the previous answer returned), which `retime_events` leaves untouched, so one session can send ~1 request/s for
+minutes (session 100: 252 requests in 20 min in lab_mid). Retiming lowers dispersion above ~30 s but not below. Dropping
+the five heaviest sessions (35 % of requests) leaves 60 s dispersion at 3.0–3.3 in the lab regimes. Figures
+`experiments/F3-retimed-gaps/figures/arrival_burstiness_w{7200,172800}.png` (+ a CSV per panel) and
+`experiments/E5-offload-timing/figures/arrival_burstiness_e5_similar_8_lab_mid.png`. A first draft overwrote the
+per-panel CSVs when the second window was drawn; the CSV names now carry the window.
+Addendum (same day): the figure was redrawn as a panel-for-panel comparison with a Poisson stream of the same hourly
+counts (`plot --regime`; files are now `arrival_burstiness_w{window}_{regime}.png` + `_A/_B/_C/_D/_T` CSVs; the earlier
+`arrival_burstiness_w7200.png` / `_w172800.png` are removed). All panels use the first 48 h (96 h for the 48 h window),
+so the lab_mid 60 s variance/mean reads 5.4 there (5.3 on the 10th–90th percentile core quoted above); the Poisson twin
+gives 1.0, busiest minute 30 against the trace's 62, and 14 % of requests within 1 s of the previous one against 26 %.
+
+**2026-11-09 — E6 — EdgeKV as an in-process vLLM plugin, first draft** (dax: build and test the designed KV manager on
+top of vLLM, driven by the simulator workload; decisions: in-process plugin on a recent vLLM, GPU → CPU staging →
+server tier behind an emulated link on one node, AgentX-retimed synthetic prompts first). Plan in
+`~/.claude/plans/purring-giggling-seal.md`; the whole thing is new code, none of it committed yet.
+- **vLLM version.** The pinned env is 0.29.0 (2026-09-09); PyPI had 0.33.0 (2026-11-02). Diffing the 0.33 sdist against
+  0.29: the out-of-tree hooks survive (`OffloadingSpecFactory.spec_module_path`, `CachePolicyFactory` module path,
+  `kv_transfer_params` per request, `SecondaryTierFactory`), the offloading code moved from "blocks" to "chunks" and
+  `CachePolicy` gained request-scoped hooks (`insert(key, chunk, req_context)`, `on_request_access`,
+  `on_request_finished(key_groups, ...)`); the managers/scheduler changed by hundreds of lines. Built against 0.33.0 and
+  pinned. New env `uv_envs/edgekv-vllm033` (`scripts/remote/pace/build_env_vllm033.sbatch`, job 15376560, cpu-small,
+  3.5 min; torch 2.14.0+cu130). `edgekv.vllm_ext.apicheck` (names, hook signatures, the monkeypatch point) passes and
+  gates the env's `.complete`. Compute nodes can reach PyPI (checked with an srun curl), so the build ran under Slurm.
+- **Idle engine.** `EngineCore._process_input_queue` blocks on its input queue once `has_work()` is False; `has_work()`
+  → `scheduler.has_requests()` → `connector.has_pending_push_work()` → `manager.has_pending_work()`. So a manager-side
+  JIT timer fires only while `has_pending_work` stays True from arming to firing (the engine spins at 1 ms empty steps
+  meanwhile — cost to be measured in the smoke); the 0.33 tier-poll thread can initiate but not submit a promotion
+  while idle. Client-side warm requests (`simdrive --jit-warm-request`) kept as the fallback.
+- **Code.** `src/edgekv/vllm_ext/`: `costs.py` (B/R/U/F, d_min, eligibility from `sim.cost` + `link_profiles.yaml`,
+  dumped as `cost_table.json`), `sessions.py` (declared-return registry; `need_at` = `predicted_reuse._session_key`),
+  `gates.py` (stall decision = `PressureAware(cheapest)` + first-stall-after-launch bypass; victim action =
+  `PredictedReuseDemote(cost_aware)`; fetch gate; `jit_time`), `linkshape.py` (two `linkproxy.Shaper`s, release times;
+  `Shaper` gained an injectable clock), `prompts.py` (64 seeded ids per AgentX hash), `decisions.py` (JSONL log),
+  `policy.py` (`DeclaredNeedCachePolicy(LRUCachePolicy)`: sample 256 LRU-oldest evictable chunks, evict the latest
+  declared need), `link_tier.py` (`LinkShapedFsTier(FileSystemTierManager)`: jobs complete no earlier than the link
+  would deliver them; RETRY while a store is "on the link"), `manager.py` (`EdgeKVOffloadingManager(TieringOffloading
+  Manager)`: no write-through; stall gate at `on_request_finished`; headroom pass = lazy write-back / release / drop
+  before the policy evicts; JIT promotion via the parent's own lookup path; fetch gate sets an empty `TierFilter` =
+  recompute), `spec.py` (`EdgeKVOffloadingSpec(TieringOffloadingSpec)`, swaps the manager class while the parent builds
+  the tiers). Orchestrator `src/edgekv/runner/simdrive.py` (closed loop per session, `kv_transfer_params` = declared
+  gap / K, AgentX or battery recordings), `src/edgekv/analysis/simdrive_report.py` (`table`, `gates`),
+  `scripts/remote/pace/edgekv_vllm.sbatch` (arms lru | cpu_lru | tiering_lru | edgekv_lazy | edgekv_proactive).
+- **Tests.** `tests/test_vllm_ext_pure.py` (14, .venv) — two expectations were wrong on first run: at 50–100 chunks
+  (3–6k tokens) even a 10 GbE round trip loses to the ~0.3 s re-prefill; only from ~300 chunks does the quadratic
+  prefill make KV worth keeping (10 GbE: 500 chunks R 3.4 s vs U+F 2.9 s; campus link never). `tests/vllm_ext/
+  test_plugin_cpu.py` (5, the real 0.33 classes on a cpu-small node, no GPU: spec → mmap staging tier + file tier;
+  lazy write-back → release → JIT fetch → staging HIT on return; campus link → drop; proactive offload + fetch gate;
+  launch bypass). First runs failed on `Locality("remote")` (enum wants "REMOTE"), a duplicate log kwarg, `lock` being
+  a property, and a harness bug (the shapers' "pipe free at" mark was taken from the real clock before the fake clock
+  was swapped in, so the link looked 584,000 s behind → every write-back priced as "drop"; `LinkSchedule.set_clock`
+  now moves the marks). `tests/test_simdrive.py` (4, against `tests/fake_vllm.py`, which now records
+  `kv_transfer_params`): consecutive AgentX requests do NOT always extend the chain (sub-agents start fresh chains),
+  so the prefix test asserts sharing where the chains share. Full suite 170 passed (4 min).
+- **Jobs.** Calibration on 0.33 → `calibration/pace_gpu_vllm033.yaml` (15377060, L40S, pending). Smoke:
+  `ARM=edgekv_lazy SESSIONS=6 MAXREQ=6 LINK=lan_10g KV=8 GiB CPU_GB=8 K=1` (15378372) and the same with `ARM=lru`
+  (15378381), both pending. Until the 0.33 calibration lands the sbatch falls back to `pace_gpu` (0.29) and says so.
+- **15377060 FAILED (calibration on 0.33, L40S, 6 min).** `hbm_bench` and `kv_bench` wrote their sections
+  (L40S: pinned D2H 26.4 / H2D 27.0 GB/s; `kv_bytes_per_token` 57344, engine/config ratio 1.0000 — unchanged from
+  0.29). `ttft_context_bench` and `prefill_bench` died at engine construction:
+  `User-specified max_model_len (33056) is greater than the derived max_model_len (max_position_embeddings=32768)`.
+  Cause: vLLM 0.33 `_get_and_verify_max_len` no longer multiplies the derived window by the YaRN `factor` (it follows
+  Transformers, which expects `max_position_embeddings` to be the already-scaled value). Fix in bench code
+  (`calib/_vllm_common.rope_overrides` now also overrides the flat `max_position_embeddings = ceil(32768 × factor)`;
+  same key added to the `vllm serve` line in `edgekv_vllm.sbatch`), verified on a cpu-small node by constructing
+  `ModelConfig` for 65,536 and 204,864 tokens (15387468). Not using `VLLM_ALLOW_LONG_MAX_MODEL_LEN` — the rotary layer
+  still reads `original_max_position_embeddings` from `rope_scaling`, so this is the proper 0.33 recipe.
+  The queued smokes 15378372 / 15378381 would have hit the same error at serve start (`--max-model-len 65536`):
+  cancelled unrun. Resubmitted: calibration 15387597 (same OUT file, sections merged per bench), smokes
+  15387598 (`edgekv_lazy`) and 15387599 (`lru`), identical parameters. 2.5 h in the embers queue so far without a
+  start; L40S partition fully allocated/drained at 16:20.
+- **15387597 COMPLETED (calibration on vLLM 0.33, L40S `atl1-1-01-004-33-0`, 14 min, rc 0)** → `calibration/
+  pace_gpu_vllm033.yaml` now has all four sections (hbm, kv, ttft_context, prefill). Against the 0.29 file
+  (`pace_gpu.yaml`, same GPU class): power-law prefill a 9.37e-6 / b 1.258 (was 9.28e-6 / 1.259); quadratic c1
+  7.10e-5, c2 1.14e-9, linear-regime 14.08k tok/s (was 13.97k), crossover 62.1k (was 63.5k); TTFT-vs-context
+  1.424 ms per 1k tokens (was 1.41). Everything within ~1% — the version bump does not move the cost tables, so E5's
+  numbers carry over; the smoke/grid sbatch picks `pace_gpu_vllm033` automatically now that the file exists. The
+  `hf_overrides` recorded in the file include the new flat `max_position_embeddings` (205,128 / 33,096).
+- **15387598 FAILED (smoke `edgekv_lazy`, landed on an H200 `atl1-1-02-012-2-0`, 4.4 min).** Smoke check 1 PASSES:
+  `Loading out-of-tree offloading spec 'EdgeKVOffloadingSpec'`, 8.59 GB staging region, `cost_table.json` and
+  `decisions.jsonl` created, server healthy after 246 s (GPU KV 149,792 tokens at `--max-model-len 65536`, 2.29×
+  concurrency). `simdrive` then exited before the first request: `traces/agentx_bridge.py` anchored
+  `third_party/agentic-kv-cache` on `__file__`, which under the job's `src_snapshot/` is
+  `results/raw/pace/runner/<run>/third_party/...` — the exact gotcha `paths.py` was written for (job 14041907), never
+  exercised by this module because nothing had replayed AgentX from a snapshot before. Fixed: `_UPSTREAM =
+  paths.REPO / "third_party" / "agentic-kv-cache"`; verified by importing `simdrive.agentx_sessions` from a copied
+  `src` with `EDGEKV_ROOT` set (6 sessions, 36 requests). `declared_noise_diag`, `grignard_profile`, `working_set`
+  carry the same `parents[3]` pattern but are analysis scripts never run from a snapshot — left alone. 15387599
+  (`lru` twin) cancelled unrun. Resubmitted with identical parameters: 15408195 (`edgekv_lazy`), 15408196 (`lru`).
+  Note: the sbatch accepts any of l40s/a100/h100/h200; fine for a function smoke, but grid cells must pin one GPU
+  class (`--partition`) so arms are compared on the same prefill speed.
+- **2026-11-10 01:19 — 15408195 (smoke `edgekv_lazy`, H200 `atl1-1-02-012-16-0`) RUNNING; first look at 20/36
+  requests.** Check 1 passes again (server up in 120 s). The plugin acts on the real engine: s0's first stall (590
+  chunks, declared 133 s) → `offload` ("first stall after launch, round trip < recompute": R 4.3 s vs U 1.7 s), two
+  write-back jobs 1.88 + 0.29 GB released by the emulated 10 GbE after 1.50 / 1.28 s, `jit_armed` at
+  t_return − F(590) − backlog (lead 1.73 s), `jit_fired` on time (519 chunks still only on the server), s0 chunks
+  `release`d under pressure because the server copy was valid; small/early batches dropped (R < U+F). Three defects
+  found and fixed in `vllm_ext` while the run continues (the queued `lru` twin never imports `vllm_ext`, so its
+  snapshot is unaffected; `simdrive.py` is left untouched until it has started):
+  (a) **log flood** — while a JIT timer is armed `has_pending_work` keeps the engine stepping every ~1 ms and the
+  headroom pass re-judged the same victims each step: 210k `drop` + 33k `release` lines (113 MB) in 15 min. Now a
+  drop/release verdict is remembered per chunk until it is evicted or re-stored, and the pass runs only when the free
+  count moved or 100 ms passed.
+  (b) **gap 0 = session end** — `parse_params` treated `declared_duration_s: 0.0` as "no further request"; AgentX
+  fan-out produces 0-gaps, so 9 of the first 10 stall events were `session_end` and those chunks sorted as never
+  needed. 0 is now a declaration (t_return = now); only null/`final` ends a session.
+  (c) **victim pricing per batch** — `victim_action` priced R, U, F on the 64-chunk sample, so every batch looked like
+  a 0.3 s recompute → drop, regardless of the 737-chunk prefix it belonged to. Now priced as the simulator's
+  `PredictedReuseDemote(cost_aware)`: upload = the batch, fetch and recompute = the prefix up to the deepest victim
+  (vLLM's LRU ranks a request's chunks tail-first, `(request_rank, -position)`, so the sample is the prefix tail —
+  same leaf-first order as the simulator's radix tree). Finished sessions → drop.
+  Also added: a `return` event per tool return (chunks ready / pending / server-only / gone and the first hole) and
+  `job_done` for promotions — needed because s0's returns got exactly 12,160 cached tokens (190 chunks) twice
+  although 519 chunks were fetched in time; cause not yet known. Tests: pure 16 (2 new), CPU-node integration 5
+  (15414953), all pass. The `expected_prefix_tokens` column of this run is wrong (compares with the *previous*
+  request; AgentX interleaves a 6-chunk orchestrator chain with the main chain, so e.g. s5 ordinal 3 shows 0 while
+  the server correctly hit 29,760 tokens) — to fix in simdrive after the lru twin starts.
+- **15408195 COMPLETED (smoke `edgekv_lazy`, H200, 50 min wall, rc 0; results in
+  `results/raw/pace/runner/smoke_edgekv_lazy_15408195/`).** 36/36 requests OK, 0 errors, workload wall 2870 s.
+  Against the five pre-registered checks: (1) PASS. (2) PASS — `writeback` ×2 (2.17 GB), `job_done` ×2 (link
+  transfer 1.50 / 1.28 s = the 10 GbE profile), `release` of the written-back chunks under pressure; bytes up
+  2.17 GB (from the decision log — `link_counters.json`/`edgekv_counters.json` were NOT written: the engine core is
+  torn down in `mode=abort timeout=0s` and the manager's `shutdown()` never ran → counters now snapshot to disk
+  every 10 s). (3) PASS — s0's JIT fired 1.73 s before the declared return and fetched 519 chunks (1.9 GB); the
+  return cached 12,160 tokens, which IS the whole reusable prefix (s0 ordinal 1 shares only 190 blocks with
+  ordinal 0 — AgentX chain fork), so the "12,160 cap" I chased was the trace, not the plugin. (4) pending the `lru`
+  twin (15408196 still queued); this arm: 22 returns with a reusable prefix, cached/expected tokens = 478,912 /
+  652,608 = 0.73, return-TTFT p50 0.30 s, mean 0.59 s, p95 1.51 s (expected prefix recomputed offline as the
+  longest common prefix with ANY earlier request of the session; the logged column compares with the previous one
+  and is wrong for AgentX). The 6 short returns (s1/2, s5/4, s0/2, s3/2, s4/3, s1/4: 0–2.6k cached of 19–47k) are
+  all returns after a pressure window — their chunks were dropped by defect (c) (per-batch pricing) rather than
+  written back. (5) RECORDED — `cput=06:42:24` over 50:18 wall = all 8 allocated cores busy for the whole run;
+  the JIT-armed idle spin (engine stepping every ~1 ms, plus the un-rate-limited headroom pass) is the prime
+  suspect; the `lru` twin gives the baseline. Decision log: 1,183,173 `drop` + 33,253 `release` lines (defect (a)).
+  Final event counts: offload 1, writeback 2, job_done 2, jit_armed 6, jit_fired 2, jit_skipped 3 ("nothing on the
+  server": in lazy mode nothing had been written back for those stalls), retain 19, session_end 16 (10 of them
+  0-gap misreads, defect (b)).
+  → Resubmitted `edgekv_lazy` with defects (a)–(c), the counters snapshot and the `return` placement event as
+  **smoke2 15416255** (same parameters; `src_snapshot` differs from 15408195 in `vllm_ext/` only — `simdrive.py`
+  untouched so the queued `lru` twin runs the same orchestrator).
+- **02:33 — 15408196 (`lru` twin) RUNNING on an H200 (`atl1-1-03-020`, same GPU class as 15408195; server up in
+  131 s).** Its `src_snapshot` is taken, so `simdrive.py` is now fixed: `expected_prefix_tokens` = longest common
+  prefix with ANY earlier request of the session (`_common_prefix`), and `simdrive_report.table` rebuilds that map
+  from `run.json`'s workload parameters (`expected_prefix_map`) so runs recorded before this fix are scored the same
+  way; new columns `reusable_returns`, `reusable_ttft_p50_s`, `reusable_ttft_mean_s` (TTFT over returns that had a
+  reusable prefix — the quantity the design acts on). Snapshot note: 15408196 (lru) and smoke2 15416255 (queued)
+  will therefore differ in `simdrive.py` by this measurement column only; server-side metrics are unaffected.
+- **15408196 (`lru`) and 15416255 (smoke2 `edgekv_lazy`, defects a–c fixed) COMPLETED, both H200, 50 min, rc 0.**
+  Table (`simdrive_report table`, expected prefix rebuilt from the workload), 22 returns with a reusable prefix:
+  | run | cached/expected | reusable-return TTFT p50 / mean (s) | write-backs | JIT fired | GiB up / down |
+  |---|---|---|---|---|---|
+  | lru 15408196 | 0.684 | 0.341 / 0.633 | – | – | – |
+  | edgekv_lazy 15408195 (smoke1) | 0.734 | 0.349 / 0.595 | 2 | 2 | 2.0 / 1.8 (from the log) |
+  | edgekv_lazy 15416255 (smoke2) | 0.734 | 0.345 / 0.593 | 30 | 9 | 7.24 / 5.13 |
+  Check 4: edgekv_lazy ≤ lru on return TTFT (mean 0.59 vs 0.63 s; p50 equal) — PASS but by a hair, and smoke2's
+  fixes changed nothing in the hit rate although 7.2 GB went up the link and 5.1 GB came back. Check 5: lru's
+  `cput` (06:43:28) equals edgekv's (06:41:28): the 8-core figure is the vLLM/API-server baseline over the
+  allocation, not the JIT idle spin — the spin is not measurable this way; recorded, no action.
+  Gate agreement (`simdrive_report gates`): 30/30 (smoke2), 20/20 (smoke1).
+  **Why smoke2 did not gain:** the new `return` placement events show every short return with `gone` chunks (in
+  neither staging nor server) and a hole near the head (e.g. s1/2: ready 40, pending 367, gone 330, first hole
+  at chunk 40). `policy_evicted_by_need` = 6,125 chunks vs ~2,100 write-back + 650 drop + 720 release verdicts:
+  a 600-chunk store burst (one 40k-token request) evicts far past the 64-chunk headroom pass, so most evictions
+  never got a verdict — and because the pass judged tails first, a session's tail was written back while the
+  burst silently took its head, making the server copy useless (the prefix cache stops at the first hole).
+  This is the "headroom vs synchronous eviction" risk from the plan, realised.
+  **Fix (d):** the verdict moves into the eviction path. `DeclaredNeedCachePolicy.evict()` asks the manager
+  (`policy.verdict` → `manager._judge`) about the chunks it is about to take; chunks of a preserve-eligible prefix
+  are *held* (skipped like protected chunks, logged `hold`) and written back at the end of the step; the hold ends
+  when the copy lands (`job_done`) or fails. If holding leaves fewer evictable chunks than the store needs,
+  `evict()` returns None → vLLM refuses that GPU→staging store and keeps the block on the GPU
+  (`policy_store_refused`). The verdict is now for the **whole prefix** (`victim_action`: preserve iff
+  U(chunks not on server) + F(N) < R(N), N = the session's chunks; an older sub-agent chain is priced alone;
+  finished sessions drop) — per-depth pricing would still have dropped heads behind preserved tails. The
+  headroom pass becomes a write-ahead sized to the running requests' prompts (`_write_ahead_chunks`, capped at
+  half the staging tier). JIT promotions that fail for staging space (`MISS` on a key known to be on the server)
+  retry every step until the session is actually back (`jit_retry` / `jit_abandoned`); the admit check discounts
+  held chunks. Tests: pure 16 (victim test rewritten for whole-prefix pricing), CPU-node integration 6 (new:
+  `test_burst_eviction_holds_preserve_eligible_chunks_until_the_copy_lands`; the JIT test now needs the clock to
+  advance while held chunks' write-backs land), simdrive 4, linkproxy 3 — all pass.
+  → **smoke3 15420423** (`edgekv_lazy`, same parameters, pinned to H200 with `CALIB=auto`). Also queued:
+  calibration on an H200 → `calibration/pace_gpu_h200_vllm033.yaml` (15418509) so `CALIB=auto` can price R(n)
+  for the GPU class the grid runs on; `scripts/remote/pace/e6_grid.sh` (30 cells, dry-run checked) waits for
+  smoke3.
+
+- **2026-11-10 (E6, M4/M5) — H200 calibration done; it changes the grid.** Job 15418509 (H200, 6m53s) →
+  `calibration/pace_gpu_h200_vllm033.yaml` (hbm, kv, ttft_context, prefill; never hand-edited). Prefill
+  power law a=3.164e-6 b=1.252 (L40S: 9.369e-6 / 1.258); quadratic linear-regime 45,150 tok/s (L40S 14,080,
+  3.2×), crossover 60,070 tokens; TTFT 0.937 ms per 1k context tokens (L40S 1.424). Consequence, from the
+  cost tables (`CostTables`, K=1, no backlog): on an H200, R(600 chunks = 38k tokens) = 1.40 s while the
+  10 GbE round trip U+F = 3.52 s, so **nothing is preserve-eligible on any configured link ≤ 10 GbE**
+  (lan_10g, lan_1g, campus_x16, campus_wan_phoenix all `n` at n = 100…900). On the L40S tables lan_10g is
+  eligible from ~300 chunks; the design's edge GPU (Jetson/RTX class) would cross at ~1 GbE. The earlier
+  smokes wrote back only because they priced an H200 with the L40S tables (`CALIB=pace_gpu_vllm033`).
+  So smoke3 as queued (15420423, `CALIB=auto`, lan_10g) would have exercised none of fix (d): every verdict
+  DROP, no holds, no write-backs — a valid "edgekv ≡ drop" control, but not a test of the hold path.
+  **Action:** added UNMEASURED rack-local sweep points to `calibration/link_profiles.yaml` — `lan_25g`
+  (boundary at ~600 chunks, inside the `similar` pool's 300–900), `lan_40g` (eligible from ~40 chunks),
+  `lan_100g` — same 0.5 ms RTT as lan_10g so the axis is bandwidth only (the file already carries hand-written
+  `measured: false` points, `campus_xN`; `tests/test_tiers.py` 14 pass). Cancelled 15420423; **smoke3 is now
+  15431391** (`edgekv_lazy`, 6 sessions × 6, sim, LINK=lan_40g, H200, CALIB=auto; baseline stays
+  `smoke_lru_15408196`, also H200). `e6_grid.sh` links → `lan_10g lan_25g lan_40g lan_100g` (lan_10g kept as
+  the everything-drops control; campus_*/lan_1g dropped from the grid because on an H200 they are
+  behaviourally identical to it). Still 30 cells, dry-run checked, not submitted. The write-up must say the
+  grid's GPU is ~10× the edge device the design targets and that the link axis is shifted accordingly;
+  `recompute_scale` was deliberately NOT used to fake a slower GPU (it would only change the estimates, not
+  the measured recompute, so the TTFT benefit would be mismeasured). Server tier root is `/tmp` xfs
+  (node-local disk); smoke2's transfers were exactly link-bound at 1.25 GB/s — at 40/100 GbE the disk may
+  become the bottleneck; `job_done.transfer_s` vs the scheduled time will show it (LinkShapedFsTier releases
+  at max(fs, link)), to be checked on smoke3.
+
+- **2026-11-10 (E6, M4) — smoke3 15431391 COMPLETED: fix (d) works; edgekv_lazy now clearly beats lru.**
+  `edgekv_lazy`, 6 sessions × 6 requests, `similar`, lab_mid, sim schedule, K=1, **lan_40g**, 8 GiB GPU KV, 8 GiB
+  staging, H200 (`CALIB=auto` → `pace_gpu_h200_vllm033`), 49 min wall, rc 0, 36/36 requests, 0 errors.
+  Server root `/tmp` xfs. Baseline `smoke_lru_15408196` (same workload, H200).
+  | run | cached/expected | reusable-return TTFT p50 / mean | return TTFT p50 (all 30) | write-backs | JIT fired | GiB up / down |
+  |---|---|---|---|---|---|---|
+  | lru 15408196 | 0.684 | 0.341 / 0.633 s | 0.614 s | – | – | – |
+  | edgekv_lazy smoke2 15416255 (lan_10g, L40S tables) | 0.734 | 0.345 / 0.593 s | 0.615 s | 30 | 9 | 7.2 / 5.1 |
+  | **edgekv_lazy smoke3 15431391 (lan_40g, H200 tables)** | **0.902** | **0.245 / 0.522 s** | **0.352 s** | 35 | 8 | 15.1 / 8.7 |
+  Checks 1–4 pass (4 clearly now: reusable-return TTFT p50 −28%, mean −18%); check 5 cput 06:35:44 ≈ lru's
+  06:43 (allocation baseline, as before). Gate agreement 28/28. **`return` placement: 29 of 30 returns have
+  `gone` = 0** (smoke2: a hole near the head on every short return); 182 holds, `policy_store_refused` = 0 (holding
+  never starved a GPU→staging store), `policy_held` 628, `held_now` 0 at the last snapshot. Disk is not the
+  bottleneck at 40 GbE: 512 chunks / 1.75 GiB landed in 0.377 s vs 0.376 s scheduled; small jobs show a
+  20–80 ms floor (fs latency), negligible against the sessions' R(n).
+  The one imperfect return — s4/3, 41 ready / 267 gone — is the design working at the boundary, plus a wart: when
+  s4's 308-chunk prefix came up for eviction a JIT download was on the link, the loaded F rose 0.23 → 0.40 s,
+  U+F (0.63) > R (0.58) → DROP (correct: loaded costs, and lan_40g on an H200 is the boundary for ~300-chunk
+  sessions). 200 ms later the backlog had cleared and 41 *other* chunks of the same prefix were priced afresh →
+  WRITEBACK + JIT fetch of a tail whose head was gone (150 MB each way, zero gain).
+  **Fix (e):** a DROP verdict on a session's whole prefix sets `st.drop_marked` for the rest of that stall (reset by
+  the next request, as before); later batches of the prefix drop without re-pricing, reason
+  "drop-marked (stall start, or earlier prefix verdict this stall)". Test:
+  `tests/vllm_ext/test_plugin_cpu.py::test_prefix_drop_verdict_sticks_for_the_rest_of_the_stall`; pure 16 +
+  simdrive 4 pass; ruff clean. Integration run on cpu-small pending (result below). Known: `edgekv_counters.json`
+  is the last 10 s snapshot (engine abort shutdown), so its `drop` (38) lags `decisions.jsonl` (198: the extra 160
+  are session-end drops); `decisions.jsonl` is authoritative.
+  Note for the write-up: smoke3's win is on a 40 GbE link against an H200 — ~10× the design's edge GPU, so the
+  equivalent edge-device regime is a ~1–4 GbE link; the grid's lan_10g cells are the "recompute wins" control.
+  Integration tests on cpu-small: job 15446442 → **7 passed** (15444836 also passed, exit 0, but its pytest output
+  went to the compute node's local /tmp; a first `srun` attempt was killed by my own 25-min wrapper timeout while
+  still queued — not a test failure).
+
+- **2026-11-10 16:50 (E6, M5) — first grid SUBMITTED: jobs 15446649–15446679 (30 cells).**
+  `SUBMIT=1 scripts/remote/pace/e6_grid.sh`; the name → job-id map is in
+  `results/raw/pace/runner/e6_grid_submit_2026-11-10.txt`. All cells: `agentx/similar`, 8 sessions, lab_mid, seed 0,
+  max-req 10, 8 GiB GPU KV, 8 GiB staging, `fixed:1`, pinned `gpu-h200` + `CALIB=auto`
+  (→ `pace_gpu_h200_vllm033`), src snapshot per job (fix (d) + (e)). Arms × links × schedules: lru, cpu_lru once per
+  schedule (`_nolink_`); tiering_lru, edgekv_lazy, edgekv_proactive × {lan_10g, lan_25g, lan_40g, lan_100g} × {sim
+  (2 h), stagger600 (3.5 h)}; plus K=4 cells for the two edgekv arms on lan_10g/sim (`link_scaled_by_K`). First real-
+  server run of proactive mode is inside this grid. **Do not edit `src/` until every cell has started** (each
+  snapshots it at start). Expected: lan_10g cells = everything-drops control (edgekv ≈ cpu_lru ≈ lru on cached
+  fraction, zero write-backs); lan_25g the boundary (long chains preserved, short ones dropped); lan_40g/lan_100g
+  the win (smoke3: cached/expected 0.90 vs lru 0.68 at 40 GbE); tiering_lru (write-through) should spend far more
+  link bytes for a hit rate at best equal to edgekv's.
+
+- **2026-11-11 10:20 (E6, M5) — grid progress: 3 of 30 cells done** (one every ~3 h; `gpu-h200` has ~740 pending jobs
+  and `embers` priority ≈ 21). All three on H200, rc 0, 80 requests / 72 returns / 55 reusable returns each, sim schedule:
+  | cell | job | cached/expected | reusable-return TTFT p50 / mean | return TTFT p50 (all) |
+  |---|---|---|---|---|
+  | lru | 15446649 | 0.609 | 0.555 / 0.687 s | 0.619 s |
+  | cpu_lru (8 GiB staging) | 15446650 | 0.611 | 0.475 / 0.665 s | 0.570 s |
+  | tiering_lru lan_10g (write-through) | 15446651 | **1.000** | **0.738 / 0.881 s** | 0.738 s |
+  Reading: the stock tiering manager writes every chunk through to the (uncapped) server tier, so every return is
+  a hit (cached/expected 1.0) — and still the slowest: the 10 GbE fetch of a 20–40k-token prefix (1–2 s loaded)
+  costs more than the H200's recompute. This is the E5 claim in the real system at lan_10g: write-through across a
+  link that is slower than recompute hurts even with a perfect hit rate. cpu_lru barely moves the cached fraction
+  (0.611) but trims TTFT p50 (CPU→GPU reloads are cheap).
+  **Gap:** tiering_lru cells have no `link_counters.json` — `LinkShapedFsTier.write_counters()` is only called by
+  the EdgeKV manager (snapshots / shutdown), and the stock manager never calls it. The Slurm epilogue's
+  `du -sh $SERVER_ROOT` gives the stores: **31 GB** written to the server tier in this cell (vs smoke3 edgekv's
+  15 GB up over 36 requests at lan_40g). Fix (periodic self-write inside the tier) is deferred until every grid
+  cell has started (`src/` is snapshotted at job start); the report will take bytes-up from `du` for these cells.
+
+- 2026-11-11 (E6, grid progress 5/30). tiering_lru at lan_25g (15446652) and lan_40g (15446653) completed, rc 0, 80/72/55
+  requests/returns/reusable-returns, 31 GB each to the server tier (epilogue `du`; still no `link_counters.json` for the
+  stock manager, see the 3/30 entry). With lan_10g this is the write-through arm's link axis on the H200:
+  | link (tiering_lru, sim) | job | cached/expected | reusable TTFT p50 / mean | return TTFT p50 |
+  |---|---|---|---|---|
+  | lan_10g | 15446651 | 1.000 | 0.738 / 0.881 s | 0.738 s |
+  | lan_25g | 15446652 | 1.000 | 0.417 / 0.528 s | 0.496 s |
+  | lan_40g | 15446653 | 1.000 | 0.336 / 0.448 s | 0.372 s |
+  | (lru, no link) | 15446649 | 0.609 | 0.555 / 0.687 s | 0.619 s |
+  Reading: a perfect hit rate across the link beats stock vLLM only once the link is ≥25 GbE — the fetch of a whole
+  20–40k-token prefix crosses the H200's recompute time between 10 and 25 GbE, exactly where the cost tables put the
+  H200 boundary (log entry 2026-11-10). So the link axis chosen for the grid brackets the boundary in the real system
+  too. The edgekv arms' job is now to match tiering_lru's TTFT at 25–40 GbE with far less than 31 GB on the link, and
+  to match lru at 10 GbE (drop everything) instead of paying 0.738 s. tiering_lru lan_100g (15446654) running;
+  24 cells pending (edgekv_lazy/proactive, stagger600, K4).
+
+- 2026-11-11 (E6, grid progress 7/30). tiering_lru lan_100g (15446654) and the first EdgeKV cell, edgekv_lazy lan_10g
+  (15446655), completed, rc 0, 80/72/55 each.
+  | arm (sim, H200) | job | cached/expected | reusable TTFT p50 / mean | writebacks / drops / jit | server tier |
+  |---|---|---|---|---|---|
+  | tiering_lru lan_100g | 15446654 | 1.000 | 0.287 / 0.386 s | — | 31 GB (du) |
+  | edgekv_lazy lan_10g | 15446655 | 0.637 | 0.478 / 0.672 s | 0 / 152 / 0 | 4 KB; link_counters 0 B up, 0 B down |
+  | lru (no link) | 15446649 | 0.609 | 0.555 / 0.687 s | — | — |
+  | cpu_lru | 15446650 | 0.611 | 0.475 / 0.665 s | — | — |
+  | tiering_lru lan_10g | 15446651 | 1.000 | 0.738 / 0.881 s | — | 31 GB |
+  Reading: the pre-registered lan_10g control behaves exactly as the tables say it should on an H200 — every stall
+  verdict is DROP (152 drops, 0 write-backs, 0 JIT, 0 bytes on the link; gate replay 71/71 agree), so EdgeKV at
+  10 GbE collapses to "GPU + CPU staging under declared-need eviction": TTFT matches cpu_lru (0.478 vs 0.475 s),
+  beats lru by 0.08 s and tiering_lru by 0.26 s while moving nothing across the link that the write-through arm
+  paid 31 GB for. Cached/expected 0.637 vs cpu_lru 0.611: the declared-need order keeps slightly more of the
+  right prefixes in staging than LRU does. tiering_lru's own link axis is now complete: 0.738 / 0.417 / 0.336 /
+  0.287 s at 10 / 25 / 40 / 100 GbE — flattening past 40 GbE as the per-return fetch becomes RTT- and
+  CPU→GPU-bound rather than link-bound. Next cells pending: edgekv_lazy lan_25g/40g/100g (15446656–58), where
+  write-backs must appear and the TTFT must approach tiering_lru's with a fraction of its bytes.
+
+- 2026-11-12 (E6, grid progress 9/30). edgekv_lazy lan_25g (15446656) and lan_40g (15446657) completed, rc 0, 80/72/55
+  each; gate replay 71/71 and 69/69 agree. Side by side with the write-through arm on the same links (sim, H200):
+  | arm | job | cached/expected | reusable TTFT p50 / mean | fully placed | write-backs / drops / jit fired / skipped | link GiB up / down |
+  |---|---|---|---|---|---|---|
+  | tiering_lru lan_25g | 15446652 | 1.000 | 0.417 / 0.528 s | 55/55 | — | 31 GB (du) / n.a. |
+  | **edgekv_lazy lan_25g** | 15446656 | 0.713 | **0.362** / 0.582 s | 32/55 | 24 / 562 / 7 / 28 | **11.5** / 7.9 |
+  | tiering_lru lan_40g | 15446653 | 1.000 | 0.336 / 0.448 s | 55/55 | — | 31 GB (du) / n.a. |
+  | **edgekv_lazy lan_40g** | 15446657 | 0.890 | **0.206** / 0.493 s | 46/55 | 75 / 540 / 26 / 40 | 26.7 / 31.7 |
+  Reading. (i) Where a return is fully placed EdgeKV is much faster than write-through: p50 0.165 s at 40 GbE and
+  0.156 s at 25 GbE for the fully-placed returns, vs 0.336 / 0.417 s for tiering_lru, because the prefix is already
+  in GPU/CPU at return time (JIT) instead of being pulled across the link on demand. (ii) The medians beat tiering
+  (0.206 vs 0.336; 0.362 vs 0.417) and lru (0.555), but the means do not (0.493 vs 0.448 at 40 GbE) because 9/55 and
+  23/55 reusable returns were under-placed and paid 0.5–2.4 s. (iii) Bytes: at 25 GbE EdgeKV wrote 11.5 GiB vs 31 GB
+  (dropping what the tables said to drop: 34 prefix-level "recompute cheaper" verdicts + 504 sticky drops); at 40 GbE
+  26.7 GiB vs 31 GB — nearly everything is preserve-eligible there, so the saving is small by construction.
+  **Two miss modes, from the `return` placement records (`ready/pending/gone/first_gone`):**
+  (a) *fetch still in flight at return* — 15/71 returns at 40 GbE, 12/71 at 25 GbE. Every `jit_fired → job_done down`
+  pair shows the download landing at **2.0× the F estimate at 40 GbE** (e.g. 517 chunks / 1.77 GiB: F 0.38 s, actual
+  0.76 s; all 15 pairs sit at 2.29–2.38 GiB/s effective vs the link's 4.66) and 1.7× at 25 GbE (1.73 GiB/s vs 2.9).
+  The JIT fires at `t_return − F − backlog` with `jit_slack = 1.0`, so a 2× fetch always overshoots the return. The
+  shaped link time itself is right (`transfer_s` = F); the extra is the server tier's *read path* — files on the node's
+  `/tmp` xfs (`/dev/md127`) read back at ≈2.3 GiB/s through 4 reader threads, i.e. the emulated server's disk is slower
+  than the emulated 25/40 GbE link. Testbed limitation, not a design result: in a deployment the server side is
+  memory→NIC. Fix candidates for the follow-up sub-grid (after `src/` unfreezes): server root on `/dev/shm` (31 GB
+  + 18 GB vLLM host RSS fits the 160 GB job), and/or an I/O floor term in F(n) plus a measured-overshoot slack
+  (the ratio is stable, so an EMA of actual/F would have fixed it within two fetches).
+  (b) *head of the prefix gone* — 10/71 returns at 40 GbE, 4/71 at 25 GbE: chunks early in the prefix (e.g. s1/4:
+  chunks 5–62 of 500; s4/3: from chunk 4) are neither resident nor on the server, so vLLM's prefix match stops there
+  and the 442 chunks that *were* fetched in time count for nothing (cached 320 of 32,000 tokens). No drop verdict is
+  logged for s1 between returns 3 and 4, so these chunks left staging without an EdgeKV decision or were never stored.
+  Open; hypothesis: GPU-prefix-hit chunks not re-stored GPU→CPU after an earlier drop, then evicted by vLLM's GPU LRU.
+  Needs a per-key trace (log the first-gone key's last event at each return) — add once all cells have started.
+  Both modes are *placement* losses; the stall gates and the cost ordering are confirmed (gate agreement 100%,
+  byte savings where predicted). Still pending: edgekv_lazy lan_100g (15446658), the 4 proactive cells, 8 stagger600
+  cells, 2 K4 cells (21 total).
+
+- 2026-11-12 (E6, grid progress 11/30). edgekv_lazy lan_100g (15446658) and edgekv_proactive lan_10g (15446659)
+  completed, rc 0, 80/72/55; gates 69/69 and 71/71 agree.
+  | arm (sim, H200) | job | cached/expected | reusable TTFT p50 / mean | fully placed / fetch-pending / head-gone (of 71) | link GiB up / down |
+  |---|---|---|---|---|---|
+  | tiering_lru lan_100g | 15446654 | 1.000 | 0.287 / 0.386 s | 71 / 0 / 0 | 31 GB / n.a. |
+  | edgekv_lazy lan_100g | 15446658 | 0.894 | **0.192** / 0.607 s | 45 / 17 / 9 | 28.5 / 33.1 |
+  | edgekv_lazy lan_10g | 15446655 | 0.637 | 0.478 / 0.672 s | 34 / — / 0 | 0 / 0 |
+  | edgekv_proactive lan_10g | 15446659 | 0.637 | 0.486 / 0.675 s | 33 / — / 0 | 0 / 0 |
+  Reading. lan_100g confirms the disk-floor diagnosis of the 9/30 entry: the JIT download now lands at a median
+  **4.2× F** (9 fetches, 2.75 GiB/s effective against an 11.6 GiB/s link) — the link term shrank, the read path did
+  not, so the overshoot ratio grows with link speed exactly as a fixed I/O floor predicts. Fully-placed returns are
+  the fastest of the grid (p50 0.192 s), but 26/71 returns still under-placed → mean 0.607 s vs tiering's 0.386.
+  Proactive at 10 GbE = lazy at 10 GbE (both drop everything, 0 bytes; the mode only differs once something is
+  preserve-eligible — 25/40/100g cells 15446660–62 pending). Outlier to re-check: the lan_100g launch wave (ordinal 1,
+  8 prompts of 18–47k tokens at t=0) took 10.7 s p95 / 15.2 s max vs 6.3–6.8 s in every other cell (a 384-token
+  launch request waited 12.4 s), i.e. the engine was blocked ~5 s longer at start; does not touch the reusable-return
+  metrics (ordinal 1 has no expected prefix). Compare with the stagger600 cell before reading anything into it.
+
+- 2026-11-12 (E6, grid progress 13/30). edgekv_proactive lan_25g (15446660) and lan_40g (15446661) completed, rc 0,
+  80/72/55; gates 71/71 and 69/69 agree. **First cells where EdgeKV beats write-through on every return metric:**
+  | arm (sim, H200) | job | cached/expected | reusable TTFT p50 / mean | fully placed (of 55) | head-gone returns | link GiB up |
+  |---|---|---|---|---|---|---|
+  | tiering_lru lan_25g | 15446652 | 1.000 | 0.417 / 0.528 s | 55 | 0 | 31 GB |
+  | edgekv_lazy lan_25g | 15446656 | 0.713 | 0.362 / 0.582 s | 32 | 4 | 11.5 |
+  | **edgekv_proactive lan_25g** | 15446660 | **0.963** | **0.188 / 0.373 s** | 51 | **0** | 25.5 |
+  | tiering_lru lan_40g | 15446653 | 1.000 | 0.336 / 0.448 s | 55 | 0 | 31 GB |
+  | edgekv_lazy lan_40g | 15446657 | 0.890 | 0.206 / 0.493 s | 46 | 10 | 26.7 |
+  | **edgekv_proactive lan_40g** | 15446661 | **1.000** | **0.192 / 0.396 s** | **55** | **0** | 29.2 |
+  Reading. (i) Proactive at 40 GbE places every reusable return (55/55, cached/expected 1.000 — same hit rate as
+  write-through) and returns them in 0.192 s p50 / 0.396 s mean against tiering's 0.336 / 0.448: the prefix is back
+  in GPU/CPU before the return instead of being pulled on demand. At 25 GbE: 0.188 / 0.373 vs 0.417 / 0.528, with
+  18% fewer bytes on the link (25.5 vs 31 GiB) because the "recompute cheaper" prefixes are still dropped. (ii) The
+  **head-gone mode is a lazy-mode artifact**: 0 occurrences in both proactive cells vs 4 and 10 in lazy. Proactive
+  copies the whole declared prefix at stall start, so a server copy of the head exists whatever happens to the
+  resident copies; lazy only writes back what is still in staging when pressure arrives, and chunks that were only
+  ever on the GPU (prefix hits never re-stored) are lost when vLLM's GPU LRU takes them. That pins the open item of
+  the 9/30 entry to the GPU→CPU store path, not to the policy. (iii) Fetch overshoot persists (median actual/F
+  1.62× at 25 GbE, 2.00× at 40 GbE) but costs proactive little: the registry counts a chunk "pending" even when it is
+  also still GPU-resident, and with the server copy made early the late fetch is mostly redundant. (iv) Launch-wave
+  outlier recurs: ordinal-1 p95 9.7 s (25g) and 15.7 s (40g) vs 6.3–6.8 s in lru/cpu_lru/tiering. Now seen in the
+  three cells with heavy link traffic during the launch prefill (lazy 100g, proactive 25/40g): the tier's 4 writer
+  threads run inside the engine-core process (GIL + fs writes of 2 GB prefixes) while the scheduler is prefilling
+  8 × 20–47k tokens. Design note for result.md: tier I/O belongs out of process. Pending: proactive lan_100g
+  (15446662), 8 stagger600 cells, 2 K4 cells (17 total).
+
+- 2026-11-12 (E6, grid progress 14/30; all 14 `sim` cells done). edgekv_proactive lan_100g (15446662) completed, rc 0,
+  80/72/55; gates 69/69 agree; head-gone 0 (third proactive cell in a row).
+  | arm (sim, H200, lan_100g) | job | cached/expected | reusable TTFT p50 / mean | fully placed | link GiB up |
+  |---|---|---|---|---|---|
+  | tiering_lru | 15446654 | 1.000 | 0.287 / **0.386 s** | 55/55 | 31 GB |
+  | edgekv_lazy | 15446658 | 0.894 | 0.192 / 0.607 s | 45/55 | 28.5 |
+  | edgekv_proactive | 15446662 | 0.967 | **0.190** / 0.448 s | 53/55 | 29.2 |
+  Reading: at 100 GbE the on-demand fetch of write-through is itself cheap (0.287 s), so proactive's p50 lead shrinks
+  to 0.1 s and the two under-placed returns (JIT overshoot median 4.2× F, the disk floor) cost it the mean. Summary of
+  the complete `sim` half of the grid, reusable-return TTFT p50 / mean (s), 8 sessions × 10 requests, H200:
+  | link | lru | cpu_lru | tiering_lru | edgekv_lazy | edgekv_proactive |
+  |---|---|---|---|---|---|
+  | lan_10g | 0.555 / 0.687 | 0.475 / 0.665 | 0.738 / 0.881 | 0.478 / 0.672 | 0.486 / 0.675 |
+  | lan_25g | — | — | 0.417 / 0.528 | 0.362 / 0.582 | **0.188 / 0.373** |
+  | lan_40g | — | — | 0.336 / 0.448 | 0.206 / 0.493 | **0.192 / 0.396** |
+  | lan_100g | — | — | 0.287 / **0.386** | 0.192 / 0.607 | **0.190** / 0.448 |
+  E5's claim in the real system: below the boundary (10 GbE on this GPU) EdgeKV drops everything and equals the best
+  no-link arm while write-through is the worst arm; above it proactive EdgeKV is the fastest arm at the median on
+  every link and on the mean at 25 and 40 GbE, using ≤ the bytes of write-through. The lazy mode is held back by two
+  placement defects (fetch overshoot from the testbed's disk floor; head chunks never stored) — both diagnosed, fixes
+  queued for after the grid. stagger600 half (15446663–67, 15446669–77; 14 cells) and K4 cells (15446678 lazy, 15446679 proactive, both lan_10g) pending;
+  lru stagger600 running since 19:45 (3 h 30 limit).
+
+- 2026-11-13 (E6, grid progress 15/30; first stagger600 cell). lru stagger600 (15446663): the workload completed
+  (80 requests, 0 errors, `done rc=0` at 21:42:41) but Slurm marked the job **PREEMPTED** at 21:42:42 (embers QOS)
+  and `run.json` came out 0 bytes — the only artefact lost; `requests.jsonl.gz`, `simdrive_summary.json`,
+  `metrics_after.txt`, `server.log` are intact. `run.json` was reconstructed on 2026-11-13 from the job header in
+  `slurm-15446663.out`, `server.log` and `manifest.json` (same layout as the sim cell's) and carries a
+  `reconstructed` field saying so; it holds no measured value. Not resubmitted — the data are complete.
+  | lru, H200, 8 GiB GPU KV | job | cached/expected | reusable TTFT p50 / mean | return TTFT p50 / p95 | launch p50 / max | wall |
+  |---|---|---|---|---|---|---|
+  | sim | 15446649 | 0.609 | 0.555 / 0.687 s | 0.619 / 6.29 s | ≈6 / 6.3 s | 3,380 s |
+  | stagger600 | 15446663 | **0.910** | **0.163 / 0.362 s** | 0.181 / 2.59 s | 1.8 / 3.35 s | 6,900 s |
+  Reading: with session starts 600 s apart the 8 sessions rarely overlap, the 8 GiB GPU cache holds most live
+  prefixes, and stock vLLM already places 91% of the expected prefix tokens — stagger600 is the *low-pressure*
+  half of the grid. The link arms have correspondingly little to gain there, so the stagger600 cells test "does
+  EdgeKV stay out of the way when the GPU cache suffices" (write-backs should be rare, TTFT ≈ lru), not the headline.
+  The headline comparison is the sim half (14/14 done, 2026-11-12 entry). cpu_lru stagger600 (15446664) running.
+
+- 2026-11-13 (E6, grid progress 17/30). cpu_lru stagger600 (15446664) and tiering_lru lan_10g stagger600 (15446665)
+  completed their workloads (80/72/55, rc 0) and were both recorded PREEMPTED, like 15446663. **Mechanics, now
+  understood:** the `embers` QOS has `PreemptExemptTime = 1 h` and `GraceTime = 1 h` (`PreemptMode = CANCEL`). A
+  stagger600 cell needs ≈1 h 57 min, so it becomes preemptible at +1:00, is preempted on the crowded gpu-h200 queue
+  within minutes (extern step ended at +1:09, +1:09, +1:00 in the three cells), and then has 60 min of grace — enough
+  to finish with 3–12 min to spare. The sim cells (58 min) never crossed the exempt hour. The preemption's one side
+  effect: the node removes the job's `TMPDIR` at the signal, so bash cannot create its here-document temp file and the
+  sbatch's `cat > run.json <<J` writes 0 bytes (`cannot create temp file for here-document` in the job output). The
+  server tier root is `/tmp/edgekv_server_<job>` (not under TMPDIR), so the link tier's files were unaffected.
+  `run.json` reconstructed for both cells as for 15446663 (same `reconstructed` field, no measured values). Follow-up
+  for the sbatch (after the grid): write `run.json` with `printf`/python, not a heredoc. The remaining 11 stagger600
+  cells run the same way with the same ~3–12 min margin; the two K4 cells are sim-length and exempt.
+  | arm, stagger600, H200 | job | cached/expected | reusable TTFT p50 / mean | server tier |
+  |---|---|---|---|---|
+  | lru | 15446663 | 0.910 | 0.163 / 0.362 s | — |
+  | cpu_lru | 15446664 | 0.910 | 0.150 / 0.281 s | — |
+  | tiering_lru lan_10g | 15446665 | 0.949 | 0.161 / 0.316 s | not recorded (the epilogue `du` line is missing from this job's output; stock manager writes no link_counters) |
+  Reading: low pressure, as predicted in the 15/30 entry — all three arms within 13 ms at the median; cpu_lru's
+  cheaper misses give it the best mean. tiering_lru at 10 GbE is no longer the worst arm here (0.161 vs 0.738 s under
+  sim): with little contention most returns hit the GPU cache directly and the 10 GbE fetch is only paid for the 4%
+  it adds — while still writing every chunk through to the link for that 4% (≈31 GB in each sim-schedule tiering cell; not captured here).
+
+- 2026-11-15 (E6, **grid complete: 30/30 ran, all rc 0, 80 requests each; gate replay agrees in every EdgeKV cell**
+  (10 new cells: 72/72 ×8, 69/69 ×2)). Full table: `results/raw/pace/runner/e6_grid_table_2026-11-15.md`. The 11
+  stagger600 cells 15446666–77 were all recorded PREEMPTED like 15446663–65 (mechanics in the 2026-11-13 entry) and all
+  finished inside the grace hour; `run.json` was 0 bytes in each (heredoc/TMPDIR) and reconstructed with the same
+  `reconstructed` provenance field. **But the preemption did more than empty run.json.** PACE gives each job a private
+  `/tmp`; at the preemption signal (extern step end, +60 to +102 min) the node removes it, and with it the server tier
+  root `/tmp/edgekv_server_<job>`. From that moment every store and load fails — `server.log`: `[thread_pool.py:181]
+  Job N block I/O failed: [Errno 2] No such file or directory: '/tmp/edgekv_server_<job>/...'` — first failure at
+  +59.5 … +87.5 min in each cell, matching its extern-step end. Consequences:
+  * The 10 stagger600 cells that use the link — tiering_lru ×4 (15446665–67, 69) and edgekv_lazy / edgekv_proactive
+    at lan_25g/40g/100g (15446671–73, 75–77) — **ran with no server tier for their second half and are not valid
+    link-arm measurements.** Their first-hour numbers are intact in `decisions.jsonl` / `requests.jsonl.gz` and can be
+    read as a truncated run, but the table rows must not be cited as stagger600 results. The 4 no-link stagger600 cells
+    (lru 15446663, cpu_lru 15446664, edgekv_lazy/proactive lan_10g 15446670/74 — both drop everything at 10 GbE and
+    never touched the link: 0 jobs) are valid. The 14 sim cells (58 min, under the exempt hour) and the 2 K4 cells
+    (16 min) are valid.
+  * **EdgeKV defect (f), exposed by the dead tier:** a failed write-back releases the hold but leaves the chunk in
+    staging without a server copy; the headroom pass re-judges it 0.1 s later (`_last_pass` throttle), gets WRITEBACK
+    again, resubmits, fails again — a 10 Hz loop per victim batch for the rest of the run: 9,691 / 21,254 / 6,491 /
+    9,127 / 10,525 failed jobs in the five affected EdgeKV cells (one session alone 11,001). The `link_counters.json`
+    "bytes up" counts link reservations, not completed transfers, so those cells report 1.1–3.6 TiB "up" that never
+    existed. Fix: on `job_failed` mark the batch decided (DROP, "store failed") for the rest of the stall, trip a
+    tier-level breaker after consecutive failures so `victim_action` returns DROP ("server tier unavailable") instead
+    of WRITEBACK, and count link bytes on completion only. Tests to add on the CPU harness. `src/` is unfrozen (every
+    grid job has started), so this and the deferred items (tier counter self-write, per-key head-gone trace, sbatch
+    `run.json` via python not heredoc) go in now.
+  * The K4 sensitivity cells (lan_10g, K=4 → link effectively 40 GbE, stalls compressed 4×) came out as the
+    `link_scaled_by_K` label predicts: **edgekv_proactive K4 0.190 / 0.342 s, cached/expected 1.000, 55/55 placed** —
+    the same numbers as edgekv_proactive lan_40g at K=1 (0.192 / 0.396, 1.000, 55/55); edgekv_lazy K4 0.393 / 0.924 s,
+    0.949 — the lazy mode's fetch-overshoot miss costs 4× more wall time when the stall is 4× shorter.
+  | sim, H200, reusable TTFT p50 / mean (s) | lru | cpu_lru | tiering_lru | edgekv_lazy | edgekv_proactive |
+  |---|---|---|---|---|---|
+  | lan_10g | 0.555 / 0.687 | 0.475 / 0.665 | 0.738 / 0.881 | 0.478 / 0.672 | 0.486 / 0.675 |
+  | lan_25g | — | — | 0.417 / 0.528 | 0.362 / 0.582 | **0.188 / 0.373** |
+  | lan_40g | — | — | 0.336 / 0.448 | 0.206 / 0.493 | **0.192 / 0.396** |
+  | lan_100g | — | — | 0.287 / 0.386 | 0.192 / 0.607 | 0.190 / 0.448 |
+  | lan_10g, K=4 (≈40 GbE) | — | — | — | 0.393 / 0.924 | **0.190 / 0.342** |
+  | stagger600 (valid cells only) | 0.163 / 0.362 | 0.150 / 0.281 | invalid (tier lost at +1 h) | lan_10g: 0.175 / 0.325 | lan_10g: 0.170 / 0.303 |
+  **Rerun needed for the 10 stagger600 link cells.** They cannot finish inside the embers exempt hour (≈1 h 57 each).
+  Options: (a) `--qos=inferno` (the account has it; not preemptible; charges credits — ~20 H200-hours for 10 cells);
+  (b) a server root that survives the preemption signal (not under the job's private `/tmp`; candidates `/dev/shm` if
+  it is not per-job, or scratch — the latter is slow for many small files) — needs a probe job; (c) a shorter schedule
+  variant (stagger300) that fits under 1 h, which changes the pre-registered axis. Decision is dax's (credits);
+  recommendation: (b) probe first (one 5-min job), then (a) for the 10 cells if (b) finds no safe root.
+
+- 2026-11-15 (E6, follow-ups after the grid). (1) Probe job 15708605 (cpu-small, 2 s): PACE runs Slurm
+  `job_container/tmpfs` — inside a job `/tmp` is a private bind mount of `/scratch/<job>/.<job>/_tmp` and `/dev/shm`
+  a private tmpfs (94 GB); both belong to the job container and are torn down with it at the preemption signal. So
+  **no node-local server root survives an embers preemption**; the 10 stagger600 link cells can only be rerun under
+  `--qos=inferno` (no preemption) or with the server tier on network storage (changes the testbed's I/O floor;
+  not recommended). (2) Fix (f) implemented in `src/edgekv/vllm_ext/`: `LinkShapedFsTier` counts `completed_bytes`
+  and `failed_jobs` per direction (the shaper's `bytes` stay as reservations), opens a breaker (`broken`) after
+  `break_after=3` consecutive failed jobs, and rewrites `link_counters.json` every 10 s itself (the stock tiering
+  manager never called `write_counters`, so tiering_lru cells had none); `gates.stall_decision/victim_action` take
+  `server_available` and answer DROP_MARK/DROP "server tier unavailable" when the breaker is open; the manager
+  drop-marks a session whose write-back failed (no re-judging of the same chunks this stall), skips JIT and
+  proactive offload while broken, and records each chunk's last event so the `return` record names what happened to
+  the first hole (`first_gone_last`: stored / verdict:… / writeback_submitted / on_server / store_failed / promoted
+  / never stored). `simdrive_report` prefers `completed_bytes` and adds `failed_jobs`. (3) sbatch: `run.json` via
+  printf (no heredoc), `SERVER_ROOT` overridable, server-root mount / QOS / Slurm state recorded in run.json.
+  (4) Tests: `test_failed_writeback_is_not_retried_and_breaker_opens` + a `first_gone_last` assertion in the campus
+  drop test; job 15708940 (cpu-small, vllm env) running the suite.
+  Test job 15708940 failed before running anything: `--timeout=600` is not a pytest option in the vllm env
+  (pytest-timeout not installed), rc 4. Resubmitted without the flag (next entry).
+  Test job 15709138 (cpu-small, 65 s): the 7 existing plugin tests pass with fix (f) in place; the new
+  `test_failed_writeback_is_not_retried_and_breaker_opens` failed its own setup — `rmtree` of the server root is undone
+  by the fs tier's mkdir on the next store, so the write-back succeeded. Failure injection changed to "root replaced
+  by a file"; resubmitted.
+  Test job 15709211: 7/8 pass; the new test's first half now passes (store fails with ENOTDIR, `job_failed` logged,
+  session drop-marked, no re-submission over ten headroom passes, counters: 1 failed job, 0 completed bytes), but the
+  second failed job had not been released by the shaper at the moment of the assertion (1 == 2). Test now steps until
+  the second failure is counted. Resubmitted as 15709305.
+  Test job 15709305: **8/8 plugin tests pass** in the vllm env (fix (f) + `first_gone_last`), 32 s.
+- 2026-11-15 (E6, validation cells for fix (f)). Submitted `ekv3_edgekv_lazy_lan_40g_sim` and
+  `ekv3_edgekv_proactive_lan_40g_sim` (ids appended to `e6_grid_submit_2026-11-10.txt`): same configuration as grid
+  cells 15446657 / 15446661, with the post-grid `src/` (breaker, completed-byte counters, periodic counter write,
+  drop-mark on failed write-back, `first_gone_last` in the `return` records) and the printf `run.json`. Purpose:
+  (i) regression — the reusable-return numbers should reproduce 0.206 / 0.493 s (lazy) and 0.192 / 0.396 s (proactive)
+  within run-to-run noise; (ii) the `first_gone_last` field on the lazy cell's head-gone returns names the mechanism;
+  (iii) `link_counters.json` now has `completed_bytes`/`failed_jobs` (expect 0 failed). Sim cells finish in ~58 min,
+  under the embers exempt hour.
+- 2026-11-16 (E6, validation cell 15709394 `ekv3_edgekv_lazy_lan_40g_sim` landed; 15709395 cancelled). The lazy cell
+  ran 58 min on embers (`slurm_state_at_end=RUNNING`, server root present at end, 0 failed jobs, breaker closed,
+  `completed_bytes` 28.1 GiB up / 34.0 GiB down = reservations, i.e. nothing phantom). **(i) Regression holds:**
+  reusable-return TTFT p50 / mean 0.203 / 0.466 s vs 0.206 / 0.493 s in grid cell 15446657; cached/expected 0.927 vs
+  0.890; 73 write-backs, 28 JIT fired / 39 skipped; gate agreement 69/69. Launch-wave p95 6.9 s (grid 6.75 s).
+  **(ii) `first_gone_last` names the mechanism — and it is not the one result.md §5.2 claimed.** Of the 6
+  under-placed reusable returns, 1 is a head drop by verdict (s5/4: whole-prefix DROP at the first pressure event
+  because the F estimate carried a 0.43 s *current* download backlog although the return was 6 min away; TTFT 1.41 s
+  ≈ R) and **5 are mid-prefix holes whose first missing chunk's last event is "stored"**: the chunk was in staging and
+  left it without any EdgeKV verdict (no drop/release/hold/write-back logged for it). In every one of the 6 the
+  server's `cached_tokens` equals `first_gone × 64` exactly — vLLM's prefix match stops at the hole, and the 274–607
+  chunks fetched behind it count for nothing. Re-checking the grid's `return` records the same way: lazy 40g 9/9
+  under-placed returns bounded by the first hole (2 head, 7 mid), lazy 100g 8/10, lazy 25g 19/23; proactive 25/40/100g
+  2/4, 0/0, 0/2 (the proactive partials are pending-only = the late fetch). So the "JIT fetch lands late / disk floor"
+  story explains proactive's few misses and 0–3 lazy returns per cell; **the lazy means are dominated by holes.**
+  Root cause (code reading, `src/edgekv/vllm_ext/policy.py::evict`): the verdict loop asked the manager about the n
+  latest-need candidates, held the preserve-eligible ones, drew replacements from the heap and asked again — **capped
+  at 8 rounds, after which it evicted whatever was ranked, judged or not.** Under a 600-chunk store burst with 6–8
+  stalled preserve-eligible sessions the cap is routinely hit, and the unjudged victims are exactly chunks with no
+  server copy. Proactive is immune because its chunks are on the server before pressure (any eviction is harmless);
+  it explains why "head-gone"/holes were lazy-only. Fix (g): the loop runs until a round holds nothing or fewer than
+  n candidates remain (then the store is refused, as before); it terminates because every round moves ≥ 1 chunk into
+  `hold`. New counter `policy_verdict_rounds_max`. Test
+  `test_eviction_never_takes_an_unjudged_chunk_after_many_hold_rounds` (n = 1, ten held sessions ahead of one
+  droppable chunk → 11 rounds, only the judged chunk leaves). Follow-up (h), not fixed: the F term in
+  `victim_action`/`stall_decision` should use the backlog expected at fetch time (≈ max(0, backlog_now −
+  (t_return − now))), not the instantaneous one (1 return here, 15446657 s5/4 likewise).
+  Operational: **15709395 (`ekv3_edgekv_proactive_lan_40g_sim`) cancelled while pending** (queue position 16 of
+  498) so `src/` could change — a pending job snapshots `src/` at start. Both 40g sim cells will be resubmitted with
+  (f)+(g) as `ekv4_*` once the plugin tests pass. Test job 15719880 (cpu-small, `pytest tests/vllm_ext`) submitted.
+  Report additions pending in `experiments/E6-edgekv-vllm/result.md` §5.2/§6/§7/§9.
+- 2026-11-16 (E6, fix (g) tests + `ekv4` cells). Test job 15719880 (cpu-small, vllm env, 60 s): **9/9 plugin tests
+  pass** incl. `test_eviction_never_takes_an_unjudged_chunk_after_many_hold_rounds` (11 verdict rounds; the old test
+  `test_burst_eviction_holds_...` still refuses the store when every candidate is held). Submitted via
+  `SUBMIT=1 PREFIX=ekv4 SCHEDULES=sim ARMS="edgekv_lazy edgekv_proactive" LINKS=lan_40g K4=0 e6_grid.sh` (embers,
+  2 h limit, cells run ~58 min): `ekv4_edgekv_lazy_lan_40g_sim -> 15719910`, `ekv4_edgekv_proactive_lan_40g_sim ->
+  15719911` (appended to `e6_grid_submit_2026-11-10.txt`). Purpose: (i) with the 8-round cap gone, the lazy cell's
+  under-placed returns should fall from 6–9 to the late-fetch residue (0–3) and `first_gone_last` should no longer
+  read "stored"; prediction from 15709394: lazy mean ≈ 0.39 s, p50 unchanged ≈ 0.20 s; (ii) the proactive cell is
+  the (f)+(g) regression of 15446661 (0.192 / 0.396 s, 55/55 placed) — (g) should change nothing there;
+  (iii) `policy_verdict_rounds_max` and `policy_store_refused` in `edgekv_counters.json` say how often the cap would
+  have been hit and whether the longer loop refuses stores. If (i) fails, the cap was not the sole hole source and
+  the `_judge` skip paths (`_decided`, in-flight keys) are next.
+- 2026-11-16 (E6, `ekv4_edgekv_lazy_lan_40g_sim` 15719910 landed, fixes (f)+(g)). Slurm shows PREEMPTED at 1:00:16,
+  but simdrive finished (`done rc=0` at 10:14:55, 60 min after start; 80/80 rows; run.json `slurm_state_at_end=RUNNING`,
+  server root present) — the embers signal landed in the cleanup; data complete and valid. Node atl1-1-02-014-2-0.
+  **(g) did what it was built for:** `policy_verdict_rounds_max` = **624** (the old cap was 8, so the cap was being hit
+  by a wide margin), `policy_store_refused` 0, and **no return has a "stored" hole any more** — all 6 returns with a
+  missing chunk read `first_gone_last = verdict:drop`. Drops 675 → 262, write-backs 71, cached/expected 0.927 → **0.954**,
+  under-placed reusable returns 6 → 5, gate agreement 69/69, 0 failed jobs. The 5 remaining under-placed returns:
+  s7/5 tail drop (fine, cached 283/298 chunks); **s3/2 head drop by an inconsistent two-batch verdict** — 262 chunks
+  were held for write-back, then the next 31-chunk batch of the same prefix was priced under an upload backlog spike,
+  judged "recompute cheaper", DROP + drop-mark; the held 262 were written back anyway (`_flush_writebacks` ignores
+  the mark) and JIT-fetched for nothing (cached 0/18752, TTFT 1.05 s); **s7/7, s3/5, s7/8: holes from drops attributed
+  to another session** — `similar`-pool sessions share prefixes, `_session_of` judges a shared chunk as the
+  earliest-needing holder's, and a "session finished" / "recompute cheaper" DROP for that holder removes it for the
+  others (s7/8: 66 chunks dropped as s2/s3 "session finished" → cached 0/25472). Two new defects, not fixed:
+  (i) whole-prefix verdicts must be consistent within a stall (a DROP after holds should either be refused or cancel
+  the holds; a transient backlog must not flip a prefix already being preserved); (j) shared chunks must be judged by
+  ALL holders (drop only if no holder wants it; "session finished" is not a reason while another live session holds
+  the chunk).
+  **But TTFT got worse, uniformly:** reusable p50/mean **0.275 / 0.512 s** (15709394: 0.203 / 0.466; grid 0.206 /
+  0.493). Fully placed returns 50, mean 0.483 vs 0.385; returns with nothing pending p50 0.225 vs 0.157; 150–449-chunk
+  prefixes entirely ready in staging 0.151–0.167 vs 0.093–0.106 s; launches (no prefix) p50 0.37 vs 0.25; non-reusable
+  returns 1.275 vs 1.201. GPU prefix-cache hit tokens identical in all three lazy runs (1.018144e6 — vLLM's GPU LRU is
+  deterministic on this workload), CPU→GPU load bytes 32.8 vs 30.3 GB (more found in staging, as intended). The
+  connector's async lookup delay histogram shifted: requests with lookup ≤ 5 ms 7 vs 41 of 78, mass moved to 5–50 ms.
+  So the shift is a per-request overhead on every request class, not a placement effect. Candidates: (1) the node
+  (014-2-0; all sim cells report /tmp on /dev/md127 28T, so not a different disk class; 100g cells on 014-9-0 were
+  normal); (2) the uncapped verdict loop holding `manager.lock` longer (verdict-event clusters: max 1.24 s, sum 5.6 s —
+  vs 1.14 s / 6.6 s in 15709394, so the logged work is not larger; unlogged rounds are). Submitted a same-source
+  repeat `ekv4b_edgekv_lazy_lan_40g_sim` (ids in `e6_grid_submit_2026-11-10.txt`) — if it lands on another node and
+  the +60–120 ms persists, it is the code; the pending proactive cell 15719911 (few holds → few rounds) is the second
+  discriminator. The lazy TTFT numbers of this cell are NOT citeable until this is resolved.
+
+- **2026-11-16 (later) — E6 `ekv4_edgekv_proactive_lan_40g_sim` 15719911 landed (fixes (f)+(g), node atl1-1-03-020-18-0,
+  COMPLETED 58:36, `done rc=0`, 80/80 rows, 0 errors, 0 failed jobs, breaker closed, gate agreement 70/70).**
+  Comparison script: scratchpad `cell_compare.py` + `paired.py` (per-(session, ordinal) TTFT diff against the grid
+  twin 15446661, same workload/seed). Headline: reusable-return TTFT p50/mean **0.180 / 0.396 s** vs grid proactive
+  0.192 / 0.396; paired diff on the 53 reusable returns with identical `cached_tokens`: median **−5 ms**, mean +12 ms —
+  **no TTFT shift in the proactive cell.** `policy_verdict_rounds_max` = 366 (so the uncapped loop ran long here too,
+  though with 380 holds vs 2007 in the lazy cell), returns with lookup ≤ 5 ms 39 vs 46 of 78 (lazy ekv4: 7 vs 41).
+  Launches: paired median +77 ms but mean −21 ms (launches overlap one another and are noisy); ordinal-1 non-reusable
+  requests were 2–7 s *faster* than in the grid (mean −1.8 s; the §5.4 launch-wave effect, which depends on how much
+  early write-back traffic coincides with the first prefill). Nodes: all four cells compared (020-18-0, 012-2-0, 014-2-0,
+  012-23-0) are the same class (Emerald Rapids 8562Y+, 64 cores, 2 TB, H200-HGX ×8); co-tenant load at run time is
+  not recorded, so "node" cannot be ruled in or out post hoc. Verdict so far: (g) itself does not cost TTFT in
+  proactive mode; the lazy shift is either lazy-specific (5× more holds → longer lock-held loops, defect candidate) or
+  the node. `ekv4b` 15732713 (same source, lazy) is still PENDING and remains the decider.
+  **New defect (k), found via the one whole-prefix miss of this cell (s1/2: cached 0 of 47,168, TTFT 2.06 vs 0.77 s):**
+  the registry's `st.keys` is set only in `on_request_finished`, so while a request is *active* the whole-prefix verdict
+  prices the *previous* request's prefix. s1/1 (47k tokens) was prefilling; its ordinal-0 chunks (6) were evicted,
+  `victim_action` priced "prefix_chunks = 6" (R = 0.011 s) under an upload backlog (U_loaded 0.034 s) → DROP; and since
+  `prefix_chunks == len(st.keys)` the sticky mark (fix (e)) was set *during the active request* and is only cleared in
+  `on_request_start`, so it survived into the stall that began 2.5 s later: the stall gate said `retain_no_pressure`
+  (R 1.87 s vs U+F 1.08 s → preserve-eligible) but all 737 chunks were then evicted as "drop-marked". In the grid twin
+  the same 6-chunk verdict ran with U unloaded (0.0049 s) → hold; so it is a timing race on link backlog. Three more
+  stale-prefix verdicts in this cell (s7/2 prefix 6, s2/1 and s2/3 prefix 40; s2/2 cached 0 of 2,560) with minor
+  effect. Fix (not applied — `src/` frozen while 15732713 is pending): (1) never set `drop_marked` while the session
+  is ACTIVE (the mark belongs to a stall), and (2) register the active request's keys before judging — either via the
+  policy's `insert(key, chunk, req_context)` hook extending `st.keys` or by having `_judge` treat an ACTIVE session's
+  chunks as "needed now" (need_at = now already does this for ranking, but `victim_action` prices by prefix size).
+  Related to (i) (verdict consistency within a stall) — both say the sticky mark needs a stall-scoped lifecycle.
+  Both ekv4 cells' trace data are valid for the hole/defect analysis; the proactive (g) numbers reproduce the grid's
+  proactive row (0.18/0.40 vs 0.19/0.40) and are citeable as a replication. §5.2/§9 of result.md updated.
+
+- **2026-11-16 (evening) — E6 `ekv4b_edgekv_lazy_lan_40g_sim` 15732713 landed (same source as 15719910, fixes (f)+(g);
+  node atl1-1-02-012-23-0 = the node of the fix-(f) validation cell 15709394; COMPLETED 58:02, `done rc=0`, 80/80 rows,
+  0 errors, 0 failed jobs, breaker closed, gates 69/69).** Reusable-return TTFT p50/mean **0.187 / 0.474 s**
+  (15719910 on 014-2-0: 0.275 / 0.512; 15709394 same node, no (g): 0.203 / 0.466; grid 0.206 / 0.493).
+  Paired per request (`paired.py`): vs 15709394 (same node, code differs only by (g)) the 46 reusable returns with
+  identical `cached_tokens` differ by a median of **−1 ms** (mean −4 ms), launches +77 ms median; vs 15719910 (same
+  code, other node) −85 ms median on the same class. Lookup-delay ≤ 5 ms: 46 of 77 (15709394: 41; 15719910: 7).
+  `policy_verdict_rounds_max` = 624 again (deterministic), holds 3912, drops 695 → **the +60–120 ms of 15719910 was
+  the node (or its co-tenants at run time), not fix (g).** The (g) lazy numbers are citeable from this cell.
+  Placement: cached/expected **0.948** (grid 0.927), no "stored" holes (fix (g) confirmed twice), 52/55 reusable
+  returns fully placed (mean 0.408 s — the §5.2 "≈0.39 s if the holes close" prediction holds for the placed returns);
+  the mean 0.474 is carried by 3 under-placed returns averaging 1.6 s: **s6/5** (64 chunks gone from position 175,
+  TTFT 2.09 s) = defect (j) confirmed in-window — s2's final request made s2 FINISHED and `_judge` dropped the shared
+  `similar`-pool chunks one at a time as "session finished" at the same instant s6 was holding its own 1-chunk
+  batches (prefix 737, R 1.87 s vs U+F 0.79 s); **s3/5** (ready 155, pending 344, gone 0, TTFT 1.14 s) = mechanism 2,
+  the late JIT fetch (344 chunks fired with 0.40 s lead against F̂ = 0.25 s; the disk-read floor); **s6/4** (39 chunks
+  gone from position 239, TTFT 1.62 s, last note `verdict:drop`) has no drop event of any session between s6/2's and
+  s6/4's returns, so the drop predates s6/3 — attribution left open (likely (j) via an earlier holder). Prediction check:
+  the §9 expectation "lazy mean ≈ 0.39 s if the cap was the sole source of holes" is NOT met (0.474): the cap was the
+  sole source of the *unjudged* holes, but judged drops from (i)/(j)/(k) and the late-fetch floor remain. Lazy still
+  loses to proactive (0.180 / 0.396) on the mean at this link, as the grid said, now for identified reasons.
+  Scratchpad tools used: `cell_compare.py`, `paired.py` (session scratchpad; not in the repo). Submit map
+  `e6_grid_submit_2026-11-10.txt` already lists this cell. result.md §5.2/§6/§9 and README updated. `src/` is now
+  unfrozen (no E6 job queued).
+
+- **2026-11-16 (night) — E6 fixes (i)/(j)/(k) implemented together; CPU-node tests; inferno stagger600 reruns submitted.**
+  Code (`src/edgekv/vllm_ext/`): `sessions.py` — `SessionState.preserve_marked` (stall-scoped twin of `drop_marked`,
+  both reset at `on_request_start`), `SessionRegistry.owners` reverse index kept by `set_keys()`; `policy.py` records
+  prefixes through `set_keys`; `gates.victim_action(..., prefix_hint=)` prices an ACTIVE session's prefix as
+  `max(len(st.keys), prompt chunks)` and reports `whole_prefix`; `manager.py` — `_session_of` judges a chunk for the
+  union of the policy's holders and the registry's owners, preferring a live preserving holder > unmarked > drop-marked
+  > finished (fix j); `_judge` honours `preserve_marked` (later batches of a preserved prefix are WRITEBACK/RELEASE,
+  never re-priced — fix i), sets either mark only when the session is STALLED and the verdict covered the whole prefix
+  (fix k), and `_cancel_holds` releases pending holds + decides DROP when a session becomes drop-marked (stall gate,
+  verdict, or failed write-back; new event `hold_cancelled`); `_flush_writebacks` skips drop-marked sessions.
+  Tests (`tests/vllm_ext/test_plugin_cpu.py`, 4 new): `test_whole_prefix_writeback_verdict_sticks_for_the_stall`,
+  `test_drop_mark_cancels_holds_taken_earlier`, `test_active_request_is_priced_on_its_current_prompt_and_never_drop_marked`,
+  `test_shared_chunk_is_judged_for_its_live_holder_not_the_finished_one`. Job 15761421 (cpu-small): 12 passed, 1 FAILED —
+  the (j) test's setup, not the code: the harness's `request()` never calls `prepare_load` for HITs, so B's finish
+  recorded no keys (in vLLM 0.33 `prepare_load` is what records reused keys for `on_request_finished`); test now
+  does lookup → `prepare_load` → `complete_load`. Job 15761464: **13 passed** (54.7 s). Pure tests 20/20 in .venv.
+  Masih's branch surveyed the same evening (notes in memory; integration plan discussed with dax): his delta applies
+  to `t4-throughput` with 0 conflicts; his vLLM fork is a submodule commit not on upstream.
+  **Submitted (snapshot = (f)+(g)+(i)+(j)+(k)), map `e6_grid_submit_2026-11-10.txt` "ekv5":** the 10 invalid stagger600
+  link cells on `--qos=inferno` (dax approved 2026-11-16; gts-ag117 balance 155.69 before): 15761556–15761559
+  (`tiering_lru` 10/25/40/100g), 15761560–15761562 (`edgekv_lazy` 25/40/100g), 15761563–15761565 (`edgekv_proactive`
+  25/40/100g), 3 h 30 limit each (~2 h expected; inferno is not preempted so the server root survives); plus
+  `ekv5_edgekv_lazy_lan_40g_sim` 15761566 on embers. Predictions, written before any lands: (1) stagger600 link cells
+  complete with 0 failed jobs and the server root present at the end; (2) at stagger600 the arms stay within ~25 ms of
+  lru at the median (low pressure, §5.3) with EdgeKV's link traffic > 0 only at 25g+; (3) the lazy sim cell: cached/expected
+  ≥ 0.95, no `verdict:drop` hole attributed to another session's "session finished", `hold_cancelled` > 0 only if a
+  stall gate drop follows active-time holds, reusable mean closer to proactive's 0.396 than to 0.474 (the three (i)/(j)
+  misses of 15732713 should not recur; the late-JIT miss can). Node and co-tenant noise is ±~10 ms on p50.
+
+- **2026-11-16 (late) — Masih's branch surveyed and ported; E6 visuals; sibling worktree `edgekv-integrate`.**
+  `origin/mahmed/t4-throughput` (8 commits, Oct 18 → Nov 10) holds a vLLM *fork* as submodule `vllm` @ 474fe5e (not on
+  upstream; URL unknown) with `vllm/edgekv/{score,controller,profile,registry,connector}.py`, `--scheduling-policy edgekv`
+  (score = expected_need_time − fetch_estimate; smallest runs first, largest preempted first) and `/edgekv/tool_*` HTTP
+  endpoints; in-repo, the vLLM-free decorator `edgekv_client/` (31 tests pass), `SimulatedLinkBackend`, milestone 1–3
+  scripts/runbook (simulated bytes only, run on a Mac with Qwen3-0.6B), and sim policies `residual_life_estimator`,
+  `trace_profile*`. His branch carries rewritten copies of the October commits (merge-base 1a4d794), so `git merge`
+  reports 14 phantom conflicts; his own delta (`git diff dac64e5 origin/mahmed/t4-throughput`, 50 files) applies to
+  `t4-throughput` with 0 conflicts; combined suite 176 passed, 2 failures = submodule paths in a bare worktree.
+  Branch **`integrate-masih`** created in worktree `../edgekv-integrate` (dax's call): 8848565 ports his delta minus the
+  unreachable submodule entry (co-authored), 2nd commit adds `edgekv_client/kv_transfer.py` — `edgekv_kv_transfer_params()`
+  (the plugin's request contract; declared wait = explicit > EMA of completed waits > `default_wait_s`) and
+  `DeclarationSink` (tool_start → one-token control completion with `declare: true`); 4 new tests, 27/27 in the package.
+  Server side of `declare` NOT written (src frozen by the ekv5 jobs; the manager would treat the control request as a new
+  request) — next code item, with the GPU-side order from his `score.py` once the fork URL is known.
+  Visuals: dashboard artifact "E6 Grid Cells" (https://claude.ai/artifact/54fhYyswxqfvSWCmPMBTgB) from the 34 cells
+  (`simdrive_report table --json` + per-return rows of the nine 40 GbE sim cells); five charts + the full cell table;
+  stagger600 link cells flagged invalid. Source JSONs are attached to the artifact (anyone who can open it can read them).
+
+- **2026-11-17 — E6 remote KV tier (the "server" as a real service) built; first GPU smoke submitted.** dax (2026-11-16/17):
+  "sounds good, let's tackle that asap". New files only (src/ frozen by the queued ekv5 jobs, which snapshot it at start;
+  nothing queued imports these): `src/edgekv/kvproto.py` (wire protocol + blocking client, stdlib, frame = magic|op|n|
+  entries; PUT/GET/HAS/STAT; `get_into` receives straight into a memoryview), `src/edgekv/kvserver.py` (ThreadingTCPServer,
+  in-memory byte-capacity LRU with eviction/refusal counters, STAT + periodic stats file, `python -m edgekv.kvserver`),
+  `src/edgekv/vllm_ext/remote_tier.py` (`RemoteKVTier(SecondaryTierManager)`: vLLM's DualQueueThreadPool + AsyncLookupManager,
+  one TCP connection per I/O thread, zero-copy load into the staging slot, failed-load partial keep + `mark_miss`, breaker,
+  link shaping on top of the real network or `link_profile=None` for the bare network; same manager-facing surface as
+  LinkShapedFsTier). Scripts: `edgekv_vllm.sbatch` gained KV_TIER=fs|remote, KV_SERVER=local|host:port|<rendezvous file>
+  (run.json records kv_tier/kv_server), `kvserver.sbatch` runs the service on its own cpu node and writes host:port to a
+  rendezvous file. Tests: `tests/test_kvserver.py` 7/7 (.venv); `tests/vllm_ext/test_remote_tier.py` 4 tests — first two
+  CPU runs failed on the TEST (15763600: my polling loop never called on_schedule_end, and vLLM's AsyncLookupManager drains
+  worker results only on the first lookup after a flush, so the answer was never applied — the engine flushes every step;
+  15763720-ish: a patch script that did not apply; 15763808 with the fix: **17/17**, incl. the 13 plugin tests).
+  Lesson: anything that polls a tier's lookup must step on_schedule_end like the engine.
+  Not yet possible without touching frozen src/: `manager.configure` still requires `isinstance(tier, LinkShapedFsTier)`,
+  so the edgekv arms cannot use the remote tier until that becomes a duck-type check; the plugin side of the `declare`
+  control request (sessions.parse_params flag; on_new_request -> reg.declare: re-set t_return from stall_start, re-run the
+  stall gate, re-arm JIT, never on_request_start; on_request_finished and the policy ignore declare contexts) waits too.
+  **Submitted** `ekv6r_tiering_lru_lan_40g_sim` -> 15763842 (embers, 2 h): vLLM's stock tiering spec with the remote tier,
+  service as a separate process on the same node (localhost TCP), 64 GiB capacity, lan_40g shaping, sim schedule.
+  Predictions: (1) the run completes with 0 failed jobs and `link_counters.json` shows completed_bytes up ≈ the fs cell's
+  28-29 GiB and a `server` block with n_keys > 0 and evictions 0 (64 GiB > the ~30 GiB written); (2) reusable-return TTFT
+  within ±30 ms of the fs tiering cell at 40 GbE (0.336 / 0.34 s p50) — the shaper, not the transport, sets completion
+  time; (3) `transfer_s` per direction well under the shaped time (localhost is tens of Gb/s); if (2) fails, the
+  difference is the serialisation/GIL cost of the write-through cascade in the engine-core process, which is a finding.
