@@ -18,8 +18,13 @@ class EdgeKVConfig:
     retry_backoff_s: float = 0.05
     max_duration_s: float | None = None
     learned_duration_alpha: float = 0.3
+    # kv_transfer_params fallback when nothing is declared or learned: 0 = "the next request
+    # follows at once", which the EdgeKV plugin treats as retain (edgekv_client.kv_transfer)
+    default_wait_s: float = 0.0
 
     def __post_init__(self) -> None:
+        if not isfinite(self.default_wait_s) or self.default_wait_s < 0:
+            raise ValueError("default_wait_s must be finite and non-negative")
         if not isfinite(self.event_timeout_s) or self.event_timeout_s <= 0:
             raise ValueError("event_timeout_s must be positive")
         if not isfinite(self.start_ack_timeout_s) or self.start_ack_timeout_s <= 0:

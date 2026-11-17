@@ -93,6 +93,9 @@ def _finish(
             state.completed_actual_duration_s = max(0.0, ended_at - state.wait_started_at)
             state.wait_started_at = None
             state.completed_waits += 1
+            alpha = state.config.learned_duration_alpha
+            state.wait_ema_s = (state.completed_actual_duration_s if state.wait_ema_s is None
+                                else alpha * state.completed_actual_duration_s + (1 - alpha) * state.wait_ema_s)
     state.emit(
         {
             "type": "tool_end",

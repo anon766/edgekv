@@ -34,6 +34,7 @@ class SessionState:
     wait_declared_durations: list[float] = field(default_factory=list)
     completed_actual_duration_s: float = 0.0
     completed_waits: int = 0
+    wait_ema_s: float | None = None   # EMA of completed wait durations; the request-time declaration fallback
     lock: RLock = field(default_factory=RLock)
 
     def emit(self, event: dict[str, Scalar]) -> None:
