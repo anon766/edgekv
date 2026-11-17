@@ -5,6 +5,7 @@ data/*
 
 # Results: raw runs are large; curated figures/tables are committed explicitly
 results/raw/
+results/p2_biheap_debug/
 *.duckdb
 *.duckdb.wal
 *.jsonl.gz

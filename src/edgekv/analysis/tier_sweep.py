@@ -54,7 +54,11 @@ from ..sim.policies.bounds import INFINITE_BYTES, InfiniteLRU, NoCache
 from ..sim.policies.cachettl import PinTTL
 from ..sim.policies.predicted_reuse import DeclaredNoise, PredictedReuseDrop
 from ..sim.policies.return_aware import ReturnAwareLeaf
+from ..sim.policies.residual_life_estimator import ResidualLifeEstimatorDrop
+from ..sim.policies.trace_profile import TraceProfileReturnDrop
+from ..sim.policies.trace_profile_by_tool import TraceProfileByToolDrop
 from ..traces.agentx_bridge import load_events
+from ..traces.malhar_bridge import load_malhar_events
 from ..traces.retime import retime_events
 from .footprint import load_footprint
 
@@ -119,6 +123,11 @@ POLICIES = {
     "ttl_300s": lambda ev: PinTTL(300.0),
     "ttl_learned": lambda ev: PinTTL("learned"),
     "pred_cond": lambda ev: PredictedReuseDrop("cond"),
+    # Learns only from completed stalls in the current replay; never uses expected_duration.
+    "trace_return_drop": lambda ev: TraceProfileReturnDrop(),
+    "trace_return_by_tool_drop": lambda ev: TraceProfileByToolDrop(),
+    # Warm-start priors remain separate from the last 100 completed observations/category.
+    "residual_life_estimator": lambda ev: ResidualLifeEstimatorDrop(),
     "pred_ewma": lambda ev: PredictedReuseDrop("ewma"),       # superseded 2026-10-19 (overdue bug); kept for the record
     "pred_known": lambda ev: PredictedReuseDrop("known"),
     # 2026-10-20: the declared-duration arm with synthetic timing error (DeclaredNoise in
@@ -149,7 +158,7 @@ CELL_KEY = ("topology", "device", "link", "regime", "policy", "sessions", "seed"
             "cost_model", "edge_prefill_slowdown", "kv_bytes_scale", "arrival_window_s",
             "edge_nvme_bytes", "server_hbm_bytes", "server_dram_bytes",
             "data_footprint", "device_kv_budget_from", "data_footprint_sha",
-            "gpu_model", "gpu_calib")
+            "gpu_model", "gpu_calib", "trace")
 
 # Edge local storage behind the device. Until 2026-10-12 this was a literal 1 TB, which
 # happens to equal the 40-session working set (1.08 TB unique KV), so "offload never
@@ -193,9 +202,21 @@ def one_cell(cell: dict, _policy=None) -> dict:
                     * cell.get("kv_bytes_scale", 1.0)))
     legacy = cell.get("cost_model", "v2") == "legacy"
 
-    base, bs = load_events(cell["sessions"], cell["arrival_window_s"], cell["seed"])
-    ev = retime_events(base, cell["regime"], seed=cell["seed"]) \
-        if cell["regime"] != "coding" else base
+    if cell.get("trace"):
+        base, bs = load_malhar_events(
+            cell["trace"], n_sessions=cell["sessions"],
+            arrival_window_s=cell["arrival_window_s"], seed=cell["seed"])
+    else:
+        base, bs = load_events(cell["sessions"], cell["arrival_window_s"], cell["seed"])
+    if cell["regime"] == "coding":
+        ev = base
+    elif cell.get("trace"):
+        # The Malhar trace labels its tool waits directly; its gaps do not need the
+        # AgentX human-pause threshold.
+        ev = retime_events(base, cell["regime"], seed=cell["seed"],
+                           human_pause_threshold_s=None)
+    else:
+        ev = retime_events(base, cell["regime"], seed=cell["seed"])
 
     fast = "server_hbm" if cell["topology"] == "server_only" else (
         "edge_hbm" if cell["topology"] == "edge_gpu" else "edge_dram")
@@ -235,7 +256,12 @@ def one_cell(cell: dict, _policy=None) -> dict:
         stack.uncalibrated_tiers = list(stack.uncalibrated_tiers) + [f"edge_prefill_x{slow:g}"]
 
     t0 = time.time()
-    pol = _policy if _policy is not None else POLICIES[cell["policy"]](ev)
+    if _policy is not None:
+        pol = _policy
+    elif cell["policy"] == "trace_return_drop":
+        pol = TraceProfileReturnDrop()
+    else:
+        pol = POLICIES[cell["policy"]](ev)
     if cell["regime"] == "coding" and getattr(pol, "noise", None) is not None:
         # No literature error model exists for coding tool calls: the declared arm declares
         # exactly there, so its coding cell equals pred_known's (that equality is a check).
@@ -274,7 +300,7 @@ def build_grid(a) -> list[dict]:
         dev_bytes = DEVICES[dev] if a.device_kv_budget_from == "spec" else vllm_kv_budget(dev)
         fp_sha = load_footprint(a.data_footprint).sha256     # a regenerated footprint is a new cell
         for link in links:
-            cells.append({
+            cell = {
                 "topology": topo, "device": dev, "device_bytes": dev_bytes,
                 "link": link, "regime": regime, "policy": pol,
                 "sessions": sess, "seed": a.seed,
@@ -291,7 +317,10 @@ def build_grid(a) -> list[dict]:
                 "data_footprint_sha": fp_sha,
                 "gpu_model": a.gpu_model,
                 "gpu_calib": a.gpu_calib,
-            })
+            }
+            if getattr(a, "trace", None):
+                cell["trace"] = str(a.trace)
+            cells.append(cell)
     # server_only is the control and does not vary with link, so it appears once per
     # (device, regime, policy, sessions) -- dedupe rather than running it N times.
     seen, uniq = set(), []
@@ -312,7 +341,7 @@ def cell_key(row: dict) -> tuple:
                 "server_hbm_bytes": DEFAULT_SERVER_HBM_BYTES,
                 "server_dram_bytes": DEFAULT_SERVER_DRAM_BYTES,
                 "data_footprint": "none", "device_kv_budget_from": "spec", "data_footprint_sha": "",
-                "gpu_model": "none", "gpu_calib": "pace_gpu"}
+                "gpu_model": "none", "gpu_calib": "pace_gpu", "trace": None}
     key = []
     for k in CELL_KEY:
         v = row.get(k, defaults.get(k))
@@ -360,6 +389,8 @@ def main() -> None:
     ap.add_argument("--policies", default=",".join(DEFAULT_POLICIES),
                     help=f"any of {','.join(POLICIES)}")
     ap.add_argument("--sessions", default="120")
+    ap.add_argument("--trace", type=pathlib.Path, default=None,
+                    help="optional named-tool trace JSON (Malhar format); default uses AgentX")
     ap.add_argument("--arrival-window", type=float, default=7200.0)
     ap.add_argument("--seed", type=int, default=0)
     ap.add_argument("--model", default="qwen2.5-7b")
@@ -399,7 +430,6 @@ def main() -> None:
     for pol in a.policies.split(","):
         if pol not in POLICIES:
             raise SystemExit(f"unknown policy {pol!r}; have {list(POLICIES)}")
-
     grid = build_grid(a)
     outdir = pathlib.Path(a.out)
     outdir.mkdir(parents=True, exist_ok=True)
@@ -426,7 +456,9 @@ def main() -> None:
                  "return_aware_drop": 1, "return_aware_local": 2, "stall_offload_60": 1, "stall_offload_300": 1,
                  "stall_offload_amort": 1, "stall_offload_amort_nopf": 1,
                  "lru_demote_local": 2, "lru_cost_aware": 2, "lru_demote": 3,
-                 "survival_drop": 1, "survival_local_pf": 2, "survival_local_nopf": 2, "survival_demote_pf": 3}
+                 "survival_drop": 1, "survival_local_pf": 2, "survival_local_nopf": 2, "survival_demote_pf": 3,
+                 "trace_return_drop": 1, "trace_return_by_tool_drop": 1,
+                 "residual_life_estimator": 1}
     grid.sort(key=lambda c: (-c["sessions"], -cost_rank.get(c["policy"], 1)))
 
     sha = git_sha()

@@ -67,6 +67,8 @@ POLICY = {
     "pred-reuse-declared-s2": ("declared duration, error seed 2", C["green"], "member"),
     "pred-reuse-declared-m10": ("declared duration, every declaration 10 % short (diagnostic)", C["muted"], "diag"),
     "pred-reuse-declared-p10": ("declared duration, every declaration 10 % long (diagnostic)", C["muted"], "diag"),
+    "trace-profile-return-drop": ("trace-profile return-time estimate (online history)", C["yellow"], "policy"),
+    "residual-life-estimator-drop": ("residual-life estimator (warm-started online history)", C["orange"], "policy"),
     "return-aware-leaf(drop)": ("return-aware, drop (Masih; absence score over exact heaps)", C["yellow"], "policy"),
     "return-aware-leaf":    ("return-aware, demote within host (Masih)", C["yellow"], "offload"),
 }
@@ -74,6 +76,8 @@ GROUPS = {"pred-reuse-declared": ("pred-reuse-declared-s0", "pred-reuse-declared
 MARKER = {"LRU-leaf": "o", "Belady-leaf (offline)": "D", "pin-ttl-2s": "s", "pin-ttl-300s": "s",
           "pin-ttl-learned": "s", "pred-reuse-cond": "^", "pred-reuse-ewma": "^", "pred-reuse-known": "^",
           "pred-reuse-declared": "P",
+          "trace-profile-return-drop": "X",
+          "residual-life-estimator-drop": "X",
           "return-aware-leaf(drop)": "v", "return-aware-leaf": "v"}
 LINESTYLE = {"pin-ttl-2s": (0, (4, 2)), "pin-ttl-learned": (0, (1, 1.5)),      # dashed where a proxy sits on LRU
              "pred-reuse-declared": (0, (5, 1.5, 1, 1.5))}
@@ -88,6 +92,8 @@ PALETTES = {
         "return-aware-leaf(drop)": "#8f3f71", "return-aware-leaf": "#8f3f71",
         "pred-reuse-declared": "#427b58", "pred-reuse-declared-s0": "#427b58", "pred-reuse-declared-s1": "#427b58",
         "pred-reuse-declared-s2": "#427b58",
+        "trace-profile-return-drop": "#b57614",
+        "residual-life-estimator-drop": "#af3a03",
     },
 }
 
@@ -433,8 +439,18 @@ def mechanism_table(df: pd.DataFrame, sessions: int) -> pd.DataFrame:
                          "pinned_memory_time_wasted_frac": (st.get("pinned_block_seconds_wasted", 0.0) / tot) if tot else None,
                          "ttl_s_final": st.get("ttl_s_final")})
         if "predictions" in st:
-            base.update({"predictions": st["predictions"], "mean_abs_factor": st.get("mean_abs_factor"),
-                         "over_frac": st["over"] / max(1, st["predictions"])})
+            mean_abs_factor = st.get("mean_abs_factor")
+            if mean_abs_factor is None and st.get("mean_abs_log_error") is not None:
+                # Online return predictors report mean |log(predicted / actual)|;
+                # exponentiating gives the same geometric absolute-factor scale used
+                # for predicted_reuse policies in T4c.
+                mean_abs_factor = float(np.exp(st["mean_abs_log_error"]))
+            base.update({"predictions": st["predictions"],
+                         "mean_abs_factor": mean_abs_factor,
+                         "mean_abs_log_error": st.get("mean_abs_log_error"),
+                         "mean_abs_remaining_error_s": st.get("mean_abs_remaining_error_s")})
+            if "over" in st:
+                base["over_frac"] = st["over"] / max(1, st["predictions"])
         rows.append(base)
     return pd.DataFrame(rows)
 
@@ -453,10 +469,13 @@ def fig_t4c(mt: pd.DataFrame, out: pathlib.Path, sessions: int) -> None:
     ax1.set_ylabel("share of pinned memory-time that\nexpired before the session returned", fontsize=8)
     ax1.set_xticks(x); ax1.set_xticklabels([REGIME_LABEL[r] for r in regs], fontsize=8)
     ax1.legend(fontsize=6.8, frameon=False, loc="upper center", bbox_to_anchor=(0.5, -0.22), ncol=1)
-    pred = [p for p in ("pred-reuse-cond", "pred-reuse-known") if p in set(mt["policy"])]
+    pred = [p for p in ("pred-reuse-cond", "pred-reuse-known",
+                        "trace-profile-return-drop", "residual-life-estimator-drop")
+            if p in set(mt["policy"])]
     for pol in pred:
         ys = [mt[(mt["regime"] == r) & (mt["policy"] == pol)]["mean_abs_factor"].mean() for r in regs]
-        ax2.plot(x, ys, marker="^", ms=7, color=POLICY[pol][1], lw=1.6, label=POLICY[pol][0])
+        ax2.plot(x, ys, marker=MARKER.get(pol, "^"), ms=7, color=POLICY[pol][1], lw=1.6,
+                 label=POLICY[pol][0])
     ax2.set_yscale("log")
     ax2.axhline(1.0, color=C["ink"], lw=0.8, ls=":")
     ax2.set_ylabel("predicted ÷ actual time-to-return\n(geometric mean of the absolute factor)", fontsize=8)

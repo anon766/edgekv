@@ -44,6 +44,14 @@ class Decision:
     tier: str | None = None
 
 
+@dataclass(frozen=True)
+class ToolCallContext:
+    """Optional trace labels for the tool call that starts a stall."""
+
+    tool_name: str | None = None
+    protocol: str | None = None
+
+
 class Policy(ABC):
     """Base class for every cache management policy.
 
@@ -68,6 +76,12 @@ class Policy(ABC):
         passing the real value is how we run an oracle ablation, and conflating the
         two would be cheating. Keep them separate in configs.
         """
+
+    def on_tool_call_start_with_context(self, cache, session_id, t: float,
+                                        expected_duration: float | None,
+                                        context: ToolCallContext | None = None) -> None:
+        """Context-aware extension; legacy policies continue to receive the old hook."""
+        self.on_tool_call_start(cache, session_id, t, expected_duration)
 
     def on_tool_call_end(self, cache, session_id, t: float) -> None:
         """The stall ended; this session's KV is about to be needed again."""

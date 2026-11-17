@@ -146,7 +146,7 @@ def rescale_arrivals(events, window_s: float, seed: int = 0):
         evs = sorted(by_session[si], key=lambda e: e[0])
         t0 = evs[0][0]
         shift = rng.uniform(0.0, window_s) - t0
-        out.extend((t + shift, sid, chain, intok, api) for (t, sid, chain, intok, api) in evs)
+        out.extend((ev[0] + shift, *ev[1:]) for ev in evs)
     out.sort(key=lambda e: e[0])
     return out
 
@@ -230,7 +230,8 @@ def retime_events(events, regime: str, seed: int = 0, keep_session_starts: bool 
         rng = random.Random((seed, si).__hash__())
         t_prev = api_prev = None
         t_new_prev = None
-        for (t, sid, chain, intok, api) in evs:
+        for ev in evs:
+            t, sid, chain, intok, api = ev[:5]
             if t_prev is None:
                 t_new = t
             else:
@@ -247,7 +248,7 @@ def retime_events(events, regime: str, seed: int = 0, keep_session_starts: bool 
                 else:
                     gap_new = retime(gap, regime, rng)
                 t_new = t_new_prev + api_prev + gap_new
-            out.append((t_new, sid, chain, intok, api))
+            out.append((t_new, sid, chain, intok, api, *ev[5:]))
             t_prev, api_prev, t_new_prev = t, api, t_new
 
     out.sort(key=lambda e: e[0])
@@ -268,7 +269,8 @@ def session_stats(events) -> dict:
     defect is visible rather than silently corrected away.
     """
     by_session: dict = {}
-    for (t, si, _c, _i, api) in events:
+    for event in events:
+        t, si, _c, _i, api = event[:5]
         lo, hi = by_session.get(si, (t, t))
         by_session[si] = (min(lo, t), max(hi, t + api))
 
@@ -299,7 +301,8 @@ def session_stats(events) -> dict:
     ends = sorted(hi for _, hi in by_session.values())
     import bisect
     live_at_req = []
-    for (t, _si, _c, _i, _a) in events:
+    for event in events:
+        t = event[0]
         live_at_req.append(bisect.bisect_right(starts, t) - bisect.bisect_right(ends, t))
     live_at_req.sort()
 

@@ -47,6 +47,7 @@ import statistics
 from dataclasses import dataclass, field
 
 from .cost import recompute_time
+from .policies.base import ToolCallContext
 from .radix import TieredCache
 
 # Stall-length buckets for idle-KV accounting. Edges chosen to line up with F-3's
@@ -164,7 +165,8 @@ def next_arrival_per_event(events) -> list:
     always, and for policies only under `oracle_stalls`."""
     nxt = [None] * len(events)
     last_idx: dict = {}
-    for i, (t, si, _chain, _intok, _api) in enumerate(events):
+    for i, event in enumerate(events):
+        t, si = event[0], event[1]
         j = last_idx.get(si)
         if j is not None:
             nxt[j] = t
@@ -175,8 +177,8 @@ def next_arrival_per_event(events) -> list:
 class Engine:
     """Replay `events` through a TieredCache under `policy`.
 
-    `events` are `(t, session_id, chain, in_tokens, api)`, sorted by t -- upstream's
-    format, so the same traces and loaders work unchanged.
+    `events` use upstream's `(t, session_id, chain, in_tokens, api)` format. An
+    optional sixth item may carry `ToolCallContext` for trace sources with tool labels.
     """
 
     def __init__(self, events, stack, policy, tok_per_block: int,
@@ -228,7 +230,11 @@ class Engine:
         # session -> (chain it held when it stalled, stall length, fast-tier bytes then)
         open_stall: dict = {}
 
-        for step, (t, si, chain, intok, api) in enumerate(self.ev):
+        for step, event in enumerate(self.ev):
+            t, si, chain, _intok, api = event[:5]
+            context = event[5] if len(event) > 5 else None
+            if context is not None and not isinstance(context, ToolCallContext):
+                raise TypeError("event context must be a ToolCallContext or None")
             if si in stall_open:
                 self.policy.on_tool_call_end(c, si, t)
                 stall_open.discard(si)
@@ -269,7 +275,8 @@ class Engine:
                                           "ttft_s": recompute_s, "infeasible": True, "api": api})
                 end = t + api
                 gap = None if nxt[step] is None else max(0.0, nxt[step] - end)
-                self.policy.on_tool_call_start(c, si, end, gap if self.oracle_stalls else None)
+                self.policy.on_tool_call_start_with_context(
+                    c, si, end, gap if self.oracle_stalls else None, context)
                 stall_open.add(si)
                 continue
 
@@ -281,7 +288,7 @@ class Engine:
             transfer_s = 0.0
             if k:
                 if self.legacy:
-                    for name, cnt in c.prefix_tiers(chain, k).items():
+                    for name in c.prefix_tiers(chain, k):
                         if name != self.fast:
                             for i in range(k):
                                 b = chain[i]
@@ -341,7 +348,8 @@ class Engine:
             # open the next stall for this session
             end = t + api
             gap = None if nxt[step] is None else max(0.0, nxt[step] - end)
-            self.policy.on_tool_call_start(c, si, end, gap if self.oracle_stalls else None)
+            self.policy.on_tool_call_start_with_context(
+                c, si, end, gap if self.oracle_stalls else None, context)
             stall_open.add(si)
 
             # Fast-tier bytes THIS SESSION holds across ITS stall: the quantity

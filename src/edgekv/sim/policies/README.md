@@ -33,3 +33,27 @@ got next to the number they published, and if it doesn't match, say so.
   makes a disagreement with published numbers debuggable instead of mysterious.
 - If a mechanism doesn't fit the ABC, record the mismatch in the matrix rather than
   bending the policy.
+
+## Trace-profile return policy
+
+`trace_profile.py` provides `TraceProfileReturnDrop`, a non-oracle policy updated by
+completed stalls during replay. `trace_return_drop` starts cold and learns only from the
+current replay; it does not load a separate history trace or use the current call's expected
+duration. This original policy keeps its global and session-specific histories; the separate
+tool-aware variant below adds named profiles.
+
+`trace_profile_by_tool.py` provides `TraceProfileByToolDrop` for traces that include tool
+metadata. It learns completed stalls during replay and selects histories in this order:
+`(protocol, tool name)`, tool name across protocols, then all observed gaps. Each level needs
+three prior observations by default. The dedicated runner is
+`python -m edgekv.analysis.malhar_tool_profile`; it accepts the regular tier sweep's options,
+with the trace source defaulted to `data/malhar-trace/trace.json`.
+
+`residual_life_estimator.py` provides `ResidualLifeEstimatorDrop`, registered as
+`residual_life_estimator`. It uses synthetic 20/40/60-minute global priors until completed
+calls provide enough data, then estimates remaining time from the durations still consistent
+with a call having lasted as long as it has. Actual observations use a rolling window of 100
+per tool, protocol/tool pair, and globally; prior values are kept separate in policy stats.
+When a trace has no tool labels (AgentX), the policy uses the global prior and global observed
+history. The default prior reflects the stated 20–60 minute workflow range and is an explicit
+assumption, not a measurement or an oracle duration.
