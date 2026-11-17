@@ -53,6 +53,7 @@ class SessionState:
     # ACTIVE (fix (k)): a verdict reached during a request prices the previous prefix.
     drop_marked: bool = False
     preserve_marked: bool = False
+    pending_declared_s: float | None = None   # a declaration that arrived while the request was still running
 
     @property
     def stalled(self) -> bool:
@@ -72,7 +73,10 @@ def parse_params(params: dict | None) -> dict[str, Any] | None:
            "final": bool(params.get("final", False)),
            "launch_wave": params.get("launch_wave"),
            "n_tokens": int(params.get("n_tokens", 0) or 0),
-           "jit": bool(params.get("jit", False))}
+           "jit": bool(params.get("jit", False)),
+           # a control request from the agent side (edgekv_client.DeclarationSink): "the tool wait that
+           # follows my last request is declared_duration_s" -- it is not a request of the session
+           "declare": bool(params.get("declare", False))}
     return out
 
 
@@ -117,7 +121,7 @@ class SessionRegistry:
     # --- lifecycle -------------------------------------------------------------------------
     def on_request_start(self, params: dict | None, now: float, req_id: str | None = None) -> SessionState | None:
         p = parse_params(params)
-        if p is None or p["jit"]:
+        if p is None or p["jit"] or p["declare"]:
             return None
         st = self.get_or_create(p["session_id"])
         st.ordinal = p["ordinal"]
@@ -140,6 +144,9 @@ class SessionRegistry:
         st = self.get_or_create(sid)
         if keys is not None:
             self.set_keys(sid, keys)
+        if st.pending_declared_s is not None and not st.final:
+            st.declared_s = st.pending_declared_s         # the agent declared the wait while this request ran
+            st.pending_declared_s = None
         if st.final or st.declared_s is None:
             st.state = FINISHED
             st.stall_start = now
@@ -150,6 +157,31 @@ class SessionRegistry:
             st.t_return = now + st.declared_s
             st.stalls += 1
         return st
+
+    def declare(self, sid: str, declared_s: float | None, now: float) -> tuple[SessionState, bool]:
+        """The agent side declares the wait that follows the session's last request (tool start).
+        Returns (state, applied): applied when the session was stalled (or had been marked finished
+        by a request that declared nothing) -- its return time becomes stall_start + declared_s and
+        the caller re-runs the stall gate; not applied when the request is still running, in which
+        case the value is kept and used when it finishes. A declaration of None means "no further
+        request" and finishes a stalled session."""
+        st = self.get_or_create(sid)
+        if st.state == ACTIVE or st.state == IDLE:
+            st.pending_declared_s = declared_s
+            return st, False
+        started = st.stall_start if st.stall_start is not None else now
+        st.declared_s = declared_s
+        if declared_s is None:
+            st.state = FINISHED
+            st.t_return = None
+            st.jit_at = None
+            return st, True
+        if st.state == FINISHED:
+            st.stalls += 1
+        st.state = STALLED
+        st.stall_start = started
+        st.t_return = started + declared_s
+        return st, True
 
     # --- the declared-need clock (mirrors predicted_reuse._session_key, predictor="known") ---
     def need_at(self, sid: str, now: float) -> float:

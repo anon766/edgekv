@@ -76,9 +76,11 @@ class DeclaredNeedCachePolicy(LRUCachePolicy):
                             reused_keys: set[OffloadKey], req_context: ReqContext) -> None:
         super().on_request_finished(key_groups, insertion_only_keys, reused_keys, req_context)
         ordered = order_request_keys(key_groups, req_context)
+        p = parse_params(req_context.kv_transfer_params)
+        if p is not None and p["declare"]:
+            return                                        # a control request: not the session's chain
         self._claim(ordered, req_context)
         sid = self._sid(req_context)
-        p = parse_params(req_context.kv_transfer_params)
         if sid is not None and p is not None and not p["jit"]:
             # the session's chain as the staging tier holds it, head to tail
             self.registry.set_keys(sid, [k for k in ordered if k in self.chunks])

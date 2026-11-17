@@ -49,16 +49,22 @@ class FakeClock:
         return self.t
 
 
-def _config(tmp_path, n_chunks, link="lan_10g", mode="lazy", K=1.0, extra=None, tier_extra=None):
+def _config(tmp_path, n_chunks, link="lan_10g", mode="lazy", K=1.0, extra=None, tier_extra=None, remote_port=None):
     chunk_bytes = KV_PER_BLOCK * BLOCKS_PER_CHUNK
+    if remote_port is not None:                   # the server tier is the blob service (edgekv.kvserver) over TCP
+        tier = {"type": "RemoteKVTier", "module_path": "edgekv.vllm_ext.remote_tier", "host": "127.0.0.1", "port": remote_port,
+                "link_profile": link, "K": K, "n_read_threads": 2, "n_write_threads": 2, "connect_timeout_s": 1.0,
+                "counters_path": str(tmp_path / "link_counters.json")}
+    else:
+        tier = {"type": "LinkShapedFsTier", "module_path": "edgekv.vllm_ext.link_tier",
+                "root_dir": str(tmp_path / "server"), "link_profile": link, "K": K,
+                "n_read_threads": 2, "n_write_threads": 2,
+                "counters_path": str(tmp_path / "link_counters.json")}
     ec = {"spec_name": "EdgeKVOffloadingSpec", "spec_module_path": "edgekv.vllm_ext.spec",
           "cpu_bytes_to_use": n_chunks * chunk_bytes, "block_size": 16 * BLOCKS_PER_CHUNK,
           "eviction_policy": "DeclaredNeedCachePolicy", "cache_policy_module_path": "edgekv.vllm_ext.policy",
           "tier_poll_interval_s": 0,              # no poll thread: the test drives steps itself
-          "secondary_tiers": [{"type": "LinkShapedFsTier", "module_path": "edgekv.vllm_ext.link_tier",
-                               "root_dir": str(tmp_path / "server"), "link_profile": link, "K": K,
-                               "n_read_threads": 2, "n_write_threads": 2,
-                               "counters_path": str(tmp_path / "link_counters.json")}],
+          "secondary_tiers": [tier],
           "edgekv": {"mode": mode, "calibration": "pace_gpu", "model": "qwen2.5-7b", "device": "server_gpu",
                      "link_profile": link, "K": K, "headroom_chunks": 4, "jit_slack": 1.0,
                      "log_dir": str(tmp_path)}}
@@ -592,3 +598,94 @@ def test_shared_chunk_is_judged_for_its_live_holder_not_the_finished_one(harness
     assert "hold" in h.events("b") or "writeback" in h.events("b")   # ... judged for B, who is preserving
     assert h.mgr.reg.sessions["b"].preserve_marked
     h.mgr.on_request_finished(ctx_c)
+
+
+# --- the `declare` control request (edgekv_client.DeclarationSink -> plugin), 2026-11-17 ---------------------------
+def _declare(sid, declared_s, n=1):
+    return ReqContext(req_id=f"declare:{sid}:{n}", kv_transfer_params={"session_id": sid, "declare": True, "declared_duration_s": declared_s})
+
+
+def test_declare_control_request_moves_the_return_without_touching_the_session(harness):
+    """A real agent learns the tool wait only at tool start, after the request has finished; the
+    DeclarationSink then sends a one-token completion with declare=true. The plugin must treat it as a
+    message about the stalled session, not as its next request: no ACTIVE transition, no reset of the
+    marks, no change to the recorded prefix or ordinal, no load from any tier; just a new t_return,
+    the stall gate re-run and the JIT timer re-armed."""
+    from edgekv.vllm_ext.manager import NO_TIERS
+    h = harness(n_chunks=16, link="lan_10g", extra={"recompute_scale": 1e6})
+    a = [_key("a", i) for i in range(4)]
+    h.request("a", 0, a, declared=5000.0)                     # request-time guess: 5000 s
+    st = h.mgr.reg.sessions["a"]
+    t_stall = st.stall_start
+    st.preserve_marked = True                                 # a stall-scoped mark that must survive
+    h.clock.t += 10.0
+    ctl = _declare("a", 60.0)
+    h.mgr.on_new_request(ctl)                                 # the agent says: the tool takes 60 s
+    assert ctl.load_tier_filter is NO_TIERS
+    assert st.state == sess_mod.STALLED and st.t_return == t_stall + 60.0 and st.declared_s == 60.0
+    assert st.keys == a and st.ordinal == 0 and st.preserve_marked and st.pending_declared_s is None
+    assert h.events("a").count("retain") == 2 and "declare" in h.events("a")   # stall gate re-run (lazy: retain)
+    assert h.mgr.counters["declare"] == 1
+    h.mgr.on_request_finished(ctl)                            # the control request completes: nothing happens
+    assert st.state == sess_mod.STALLED and st.keys == a and "session_end" not in h.events("a")
+    h.mgr.on_new_request(_declare("a", None, 2))              # None = no further request
+    assert st.state == sess_mod.FINISHED and "session_end" in h.events("a")
+
+
+def test_declaration_during_a_running_request_is_applied_when_it_finishes(harness):
+    h = harness(n_chunks=16, link="lan_10g", extra={"recompute_scale": 1e6})
+    a = [_key("a", i) for i in range(4)]
+    ctx = _ctx("a", 0, 50.0, a)
+    h.mgr.on_new_request(ctx)                                 # ACTIVE, request-time guess 50 s
+    st = h.mgr.reg.sessions["a"]
+    h.mgr.on_new_request(_declare("a", 777.0))                # the declaration raced ahead of the request's end
+    assert st.state == sess_mod.ACTIVE and st.pending_declared_s == 777.0 and st.t_return is None
+    for k in a:
+        out = h.mgr.prepare_store([k], ctx)
+        h.mgr.complete_store(out.keys_to_store, ctx, True)
+    h.mgr.on_request_finished(ctx)
+    assert st.state == sess_mod.STALLED and st.declared_s == 777.0 and st.t_return == st.stall_start + 777.0
+    assert st.pending_declared_s is None and st.keys == a
+
+
+# --- the manager on the remote KV tier (edgekv.kvserver over TCP), 2026-11-17 ----------------------------------
+def test_manager_writes_back_and_fetches_through_the_remote_tier(harness, tmp_path):
+    from edgekv.kvserver import KVServer
+    try:
+        srv = KVServer("127.0.0.1", 0, capacity_bytes=64 * KV_PER_BLOCK * BLOCKS_PER_CHUNK, stats_path=str(tmp_path / "kv_stats.json"), stats_every_s=1000)
+    except PermissionError:
+        pytest.skip("sandbox does not permit binding a localhost server")
+    srv.serve_in_thread()
+    try:
+        h = harness(n_chunks=8, link="lan_10g", extra={"recompute_scale": 1e6, "headroom_chunks": 4}, remote_port=srv.port)
+        assert type(h.tier).__name__ == "RemoteKVTier"
+        a = [_key("a", i) for i in range(4)]
+        b = [_key("b", i) for i in range(4)]
+        c = [_key("c", i) for i in range(4)]
+        h.request("a", 0, a, declared=5000.0)
+        h.request("b", 0, b, declared=50.0)                   # pressure: A (needed latest) is written back ...
+        assert "writeback" in h.events("a"), h.decisions()
+        st_a = h.mgr.reg.sessions["a"]
+        h.settle()                                            # ... the bytes cross TCP now ...
+        assert srv.store.snapshot()["n_keys"] == 4            # ... and the service holds them
+        assert h.tier.lookup(a[0], ReqContext(req_id="probe", kv_transfer_params={"session_id": "a", "jit": True})) is LookupResult.RETRY
+        h.step(dt=5.0)                                        # ... but the 10 GbE link delivers only now
+        assert st_a.server_keys == set(a) and "job_done" in h.events("a") and st_a.jit_at is not None
+        h.request("c", 0, c, declared=50.0)                   # A evicted: server copy valid -> release, no second write-back
+        assert h.events("a").count("writeback") == 1 and any(h.mgr.policy.get(k) is None for k in a)
+        h.clock.t = st_a.jit_at + 0.01
+        h.step()
+        assert "jit_fired" in h.events("a")
+        assert h.until(lambda: not h.mgr._jit_pending, dt=1.0), h.mgr.edgekv_counters()
+        h.settle(); h.step(dt=10.0, n=2)
+        assert h.until(lambda: all(h.mgr.policy.get(k) is not None and h.mgr.policy.get(k).is_ready for k in a), dt=1.0)
+        ctx = _ctx("a", 1, 100.0, a)
+        h.mgr.on_new_request(ctx)
+        assert all(h.mgr.lookup(k, ctx) is LookupResult.HIT for k in a)
+        cnt = h.tier.counters()
+        # B's and C's chunks are preserve-eligible too and may have been written back under pressure: up >= 1
+        assert cnt["released"]["up"] >= 1 and cnt["released"]["down"] == 1 and cnt["failed_jobs"] == {"up": 0, "down": 0}
+        assert cnt["server"]["hits"] == 4 and cnt["server"]["bytes_in"] >= 4 * KV_PER_BLOCK * BLOCKS_PER_CHUNK
+        assert cnt["completed_bytes"]["down"] == 4 * KV_PER_BLOCK * BLOCKS_PER_CHUNK
+    finally:
+        srv.stop()

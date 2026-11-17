@@ -42,7 +42,7 @@ class EdgeKVOffloadingSpec(TieringOffloadingSpec):
         if "edgekv" not in self.extra_config:
             logger.warning("kv_connector_extra_config has no 'edgekv' block; using defaults (lazy, campus_wan_phoenix)")
         if not self.secondary_tier_configs:
-            raise ValueError("EdgeKVOffloadingSpec needs one LinkShapedFsTier in secondary_tiers")
+            raise ValueError("EdgeKVOffloadingSpec needs one server tier (LinkShapedFsTier or RemoteKVTier) in secondary_tiers")
 
     def get_manager(self) -> OffloadingManager:
         if self._manager is not None:

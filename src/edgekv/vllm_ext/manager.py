@@ -55,9 +55,16 @@ class EdgeKVOffloadingManager(TieringOffloadingManager):
         self.log = log
         self.clock = clock
         self.reg: SessionRegistry = get_registry()
-        if not self.secondary_tiers or not isinstance(self.secondary_tiers[0], LinkShapedFsTier):
-            raise TypeError("EdgeKVOffloadingManager needs secondary_tiers[0] to be a LinkShapedFsTier")
-        self.tier: LinkShapedFsTier = self.secondary_tiers[0]
+        # the server tier: LinkShapedFsTier (files behind the emulated link) or RemoteKVTier (the blob service over
+        # TCP) -- anything with the manager-facing surface the gates and the run record read
+        needed = ("backlog_s", "broken", "last_results", "job_keys", "forget_job", "counters", "write_counters",
+                  "submit_store", "consecutive_failures")
+        tier0 = self.secondary_tiers[0] if self.secondary_tiers else None
+        missing = [a for a in needed if not hasattr(tier0, a)]
+        if tier0 is None or missing:
+            raise TypeError(f"EdgeKVOffloadingManager needs secondary_tiers[0] to be a server tier "
+                            f"(LinkShapedFsTier / RemoteKVTier); got {type(tier0).__name__} missing {missing}")
+        self.tier: LinkShapedFsTier = tier0        # typed as the fs tier for the editor; RemoteKVTier matches the surface
         self.policy = self.primary_tier._policy
         self.policy.clock = clock
         if hasattr(self.policy, "pool"):
@@ -151,6 +158,22 @@ class EdgeKVOffloadingManager(TieringOffloadingManager):
         if p is None or p["jit"]:
             return ctx
         now = self._now()
+        if p["declare"]:
+            # The agent-side declaration channel (edgekv_client.DeclarationSink): a one-token control request
+            # carrying the wait that follows the session's last request. It is NOT a request of the session:
+            # it loads from no tier, leaves the recorded prefix, the ordinal and the stall marks alone, and
+            # only moves the declared return -- then the stall gate and the JIT timer are re-evaluated.
+            req_context.load_tier_filter = NO_TIERS
+            st, applied = self.reg.declare(p["session_id"], p["declared_s"], now)
+            self.log.log("declare", st.sid, st.ordinal, chunks=len(st.keys), reason="applied" if applied else "kept for request end",
+                         declared_s=p["declared_s"], t_return=st.t_return, state=st.state)
+            self.counters["declare"] += 1
+            if applied and st.state != FINISHED:
+                self._apply_stall_gate(st, now)
+            elif applied:
+                self.log.log("session_end", st.sid, st.ordinal, chunks=len(st.keys), reason="declared: no further request")
+                self.counters["session_end"] += 1
+            return ctx
         st = self.reg.on_request_start(req_context.kv_transfer_params, now, req_context.req_id)
         if st is None:
             return ctx
@@ -206,7 +229,7 @@ class EdgeKVOffloadingManager(TieringOffloadingManager):
     def on_request_finished(self, req_context: ReqContext, *, exclude_tier_idx: int | None = None) -> None:
         super().on_request_finished(req_context, exclude_tier_idx=exclude_tier_idx)
         p = parse_params(req_context.kv_transfer_params)
-        if p is None or p["jit"]:
+        if p is None or p["jit"] or p["declare"]:
             return
         now = self._now()
         st = self.reg.on_request_finished(p["session_id"], None, now)     # keys were recorded by the policy
@@ -214,6 +237,11 @@ class EdgeKVOffloadingManager(TieringOffloadingManager):
             self.log.log("session_end", st.sid, st.ordinal, chunks=len(st.keys), reason="final request")
             self.counters["session_end"] += 1
             return
+        self._apply_stall_gate(st, now)
+
+    def _apply_stall_gate(self, st: SessionState, now: float) -> None:
+        """Tool-call start (or a later declaration of its duration): the design's retain / offload /
+        drop decision for the stalled session, then the JIT timer."""
         up, down = self._backlogs()
         d = gates.stall_decision(st, self.reg, self.costs, mode=self.mode, now=now, resident=self.policy.chunks,
                                  free_chunks=self._free_chunks(), backlog_up_s=up, backlog_down_s=down,
