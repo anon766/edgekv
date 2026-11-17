@@ -36,7 +36,7 @@ from vllm.v1.kv_offload.base import LookupResult, OffloadKey, ReqContext
 from vllm.v1.kv_offload.tiering.base import JobResult, TransferJob
 from vllm.v1.kv_offload.tiering.fs.manager import FileSystemTierManager
 
-from .linkshape import LinkSchedule
+from .linkshape import IORateMeter, LinkSchedule
 
 
 class LinkShapedFsTier(FileSystemTierManager):
@@ -65,6 +65,7 @@ class LinkShapedFsTier(FileSystemTierManager):
         self.completed_bytes = {"up": 0, "down": 0}     # bytes of jobs that really landed
         self.failed_jobs = {"up": 0, "down": 0}
         self.consecutive_failures = 0
+        self.io = IORateMeter()                         # real disk+queue rate per direction (fix (n))
         self._last_counters_write = 0.0
 
     @property
@@ -97,6 +98,10 @@ class LinkShapedFsTier(FileSystemTierManager):
     def get_finished_jobs(self) -> Iterable[JobResult]:
         for r in super().get_finished_jobs():
             self._held[r.job_id] = r
+            submit = self._job_submit.get(r.job_id)
+            if r.success and submit is not None:            # the real I/O is done; the link decides release
+                self.io.observe(self._job_dir.get(r.job_id, "up"),
+                                len(self._job_keys.get(r.job_id, ())) * self.block_size_bytes, time.monotonic() - submit)
         due = self.sched.release_due(set(self._held))
         out: list[JobResult] = []
         for job_id in due:
@@ -143,8 +148,13 @@ class LinkShapedFsTier(FileSystemTierManager):
     def backlog_s(self, direction: str) -> float:
         return self.sched.backlog_s(direction)
 
+    def io_rate_bps(self, direction: str) -> float | None:
+        """Observed real transfer rate (None until a job of >= 8 MiB has completed)."""
+        return self.io.bps(direction)
+
     def counters(self) -> dict:
         d = self.sched.snapshot()                 # "bytes"/"jobs" there = reserved on the shaper
+        d["io_rate"] = self.io.snapshot()
         d["released"] = dict(self.released)
         d["completed_bytes"] = dict(self.completed_bytes)
         d["failed_jobs"] = dict(self.failed_jobs)

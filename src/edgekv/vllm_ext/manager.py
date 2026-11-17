@@ -321,6 +321,15 @@ class EdgeKVOffloadingManager(TieringOffloadingManager):
                 hint = (st.n_tokens // self.costs.chunk_tokens) if st is not None and st.state == ACTIVE else None
                 d = gates.victim_action(st, ks, self.costs, backlog_up_s=up, backlog_down_s=down,
                                         server_available=self._server_ok(), prefix_hint=hint)
+                if d.action == gates.WRITEBACK and st.state == STALLED:
+                    # fix (m), 2026-11-17 (15764211 s3/2): the prefix cache stops at the first hole, so a
+                    # write-back of chunks BEHIND a chunk that already left staging without a server copy
+                    # (dropped by an earlier verdict, e.g. under a backlog spike) buys nothing: 262 chunks
+                    # were written back and fetched for a return that hit 0. Head gone -> drop the rest.
+                    gone = self._head_gone(st, ks)
+                    if gone:
+                        d = gates.Decision(gates.DROP, f"head gone: {gone} chunk(s) ahead of these have no copy anywhere we can see",
+                                           len(ks), {**d.estimates, "head_gone": gone, "whole_prefix": True})
                 # The prefix is the unit: its first verdict in a stall is THE verdict for the stall (fixes
                 # (e), (i)). Not while ACTIVE (fix (k): 15719911 s1/2 -- a DROP priced on the stale 6-chunk
                 # prefix during the next request's prefill was marked and survived into the stall, where it
@@ -349,6 +358,31 @@ class EdgeKVOffloadingManager(TieringOffloadingManager):
         if start_writebacks:
             self._flush_writebacks()
         return held
+
+    def _head_gone(self, st: SessionState, ks: list[OffloadKey]) -> int:
+        """How many chunks ahead of `ks` in the session's prefix are in neither staging nor on the server
+        nor on their way there. (A chunk can still sit in the GPU cache -- the manager cannot see that
+        tier -- so this is a lower bound on the usable prefix, and the event is logged for the audit.)"""
+        if not st.keys:
+            return 0
+        pos = {k: i for i, k in enumerate(st.keys)}
+        idx = [pos[k] for k in ks if k in pos]
+        if not idx:
+            return 0
+        inflight = self._inflight_up_keys(st)
+        return sum(1 for k in st.keys[:min(idx)]
+                   if k not in st.server_keys and k not in inflight and not self._in_staging(k))
+
+    def _usable_prefix(self, st: SessionState) -> list[OffloadKey]:
+        """The prefix up to its first hole (same visibility caveat as _head_gone)."""
+        inflight = self._inflight_up_keys(st)
+        out = []
+        for k in st.keys:
+            if k in st.server_keys or k in inflight or self._in_staging(k):
+                out.append(k)
+            else:
+                break
+        return out
 
     def _verdict(self, keys: list[OffloadKey]) -> set[OffloadKey]:
         """policy.evict() asks: which of these must not go yet?"""
@@ -413,16 +447,24 @@ class EdgeKVOffloadingManager(TieringOffloadingManager):
         if not self.jit_enabled or not st.stalled:
             return
         n = len(st.server_keys | self._inflight_up_keys(st))
-        t = gates.jit_time(st, n, self.costs, now=self._now(), backlog_down_s=self.tier.backlog_s("down"), slack=self.jit_slack)
+        # fix (n): the tier's observed real rate floors the fetch time (15764211 s6/4, s3/5: the fetch
+        # priced at the link's 5 GB/s took 0.8 s at the disk's 2.5 GB/s and landed at the return)
+        floor = self._io_floor_bps("down")
+        t = gates.jit_time(st, n, self.costs, now=self._now(), backlog_down_s=self.tier.backlog_s("down"), slack=self.jit_slack,
+                           io_floor_bps=floor)
         if t is None:
             st.jit_at = None
             return
         if st.jit_at is None or abs(t - st.jit_at) > 1e-6:
             st.jit_at = t
             st.jit_lead_s = st.t_return - t if st.t_return is not None else None
-            self.log.log("jit_armed", st.sid, st.ordinal, chunks=n, reason="t_return - F(n) - backlog", at=t,
-                         lead_s=st.jit_lead_s)
+            self.log.log("jit_armed", st.sid, st.ordinal, chunks=n, reason="t_return - max(F(n), bytes/io_floor) - backlog", at=t,
+                         lead_s=st.jit_lead_s, io_floor_bps=(round(floor) if floor else None))
             self.counters["jit_armed"] += 1
+
+    def _io_floor_bps(self, direction: str) -> float | None:
+        f = getattr(self.tier, "io_rate_bps", None)
+        return f(direction) if callable(f) else None
 
     def _fire_timers(self) -> None:
         now = self._now()
@@ -438,9 +480,18 @@ class EdgeKVOffloadingManager(TieringOffloadingManager):
                 self.log.log("jit_skipped", st.sid, st.ordinal, reason="server tier unavailable")
                 self.counters["jit_skipped"] += 1
                 continue
-            keys = [k for k in st.keys if k in st.server_keys and not self._in_staging(k)]
+            usable = self._usable_prefix(st)
+            keys = [k for k in usable if k in st.server_keys and not self._in_staging(k)]
+            behind = sum(1 for k in st.keys[len(usable):] if k in st.server_keys and not self._in_staging(k))
+            if behind:
+                # fix (m): server copies behind the first hole are not fetched ahead of time (the prefix
+                # cache will not reach them); the return's own lookup still can, if the hole is on the GPU
+                self.log.log("jit_truncated", st.sid, st.ordinal, chunks=behind, reason="server copies behind the first hole",
+                             hole_at=len(usable), fetched=len(keys))
+                self.counters["jit_truncated"] += 1
             if not keys:
-                self.log.log("jit_skipped", st.sid, st.ordinal, reason="nothing on the server to fetch")
+                self.log.log("jit_skipped", st.sid, st.ordinal, reason="nothing on the server to fetch" if not behind
+                             else "prefix head gone: nothing ahead of the first hole to fetch")
                 self.counters["jit_skipped"] += 1
                 continue
             down = self.tier.backlog_s("down")

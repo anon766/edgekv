@@ -24,9 +24,9 @@ from edgekv.vllm_ext.gates import (
     stall_decision,
     victim_action,
 )
-from edgekv.vllm_ext.linkshape import LinkSchedule
+from edgekv.vllm_ext.linkshape import IORateMeter, LinkSchedule
 from edgekv.vllm_ext.prompts import synth_prompt
-from edgekv.vllm_ext.sessions import FINISHED, STALLED, SessionRegistry
+from edgekv.vllm_ext.sessions import ACTIVE, FINISHED, STALLED, SessionRegistry
 
 CAMPUS = "campus_wan_phoenix"
 
@@ -192,6 +192,60 @@ def test_victim_action_and_fetch_gate():
     assert ok and est["F_s"] < est["R_s"]
     assert not fetch_allowed(50, campus, backlog_down_s=0.0)[0]
     assert not fetch_allowed(0, lan, backlog_down_s=0.0)[0]
+
+
+def test_new_chain_stored_by_a_running_request_is_priced_as_its_prefix():
+    """Fix (l), 15764211 s3/1: the running request's chunks did not extend the recorded prefix (a new
+    chain), so they were priced as a 31-chunk batch (R 47 ms) -> DROP, while the same prefix priced whole
+    (293 chunks) is preserve-eligible at 40 GbE. With the request's prompt size as the hint they are the
+    prefix being built; nothing of a new chain is on the server yet."""
+    lan = CostTables(calibration="pace_gpu", link_profile="lan_10g")
+    reg = SessionRegistry()
+    st = reg.on_request_start(_params("s"), now=0.0)
+    old = [("s", i) for i in range(27)]
+    reg.on_request_finished("s", old, now=1.0)
+    reg.on_request_start(_params("s", ordinal=1, n=64 * 500), now=100.0)          # a 500-chunk prompt, new chain
+    assert st.state == ACTIVE and st.keys == old
+    fresh = [("s2", i) for i in range(31)]                                      # none of these is in st.keys
+    alone = victim_action(st, fresh, lan, backlog_up_s=0, backlog_down_s=0)
+    assert alone.action == DROP and not alone.estimates["whole_prefix"]           # the old behaviour, for reference
+    d = victim_action(st, fresh, lan, backlog_up_s=0, backlog_down_s=0, prefix_hint=500)
+    assert d.action == WRITEBACK and d.estimates["whole_prefix"] and d.estimates["new_chain"]
+    assert d.estimates["prefix_chunks"] == 500 and d.estimates["missing_chunks"] == 500
+    # a stalled session's unrelated old chain is still priced alone (the hint only applies while ACTIVE)
+    reg.on_request_finished("s", [("s2", i) for i in range(500)], now=200.0)
+    assert st.state == STALLED
+    assert not victim_action(st, old, lan, backlog_up_s=0, backlog_down_s=0, prefix_hint=500).estimates["whole_prefix"]
+
+
+def test_jit_time_floors_the_fetch_at_the_observed_io_rate():
+    """Fix (n): F(n) at the link's rate started 15764211's fetches too late when the disk read at half the
+    link's speed; the tier's observed rate floors the lead. A floor above the link's rate changes nothing."""
+    lan = CostTables(calibration="pace_gpu", link_profile="lan_10g")
+    reg = SessionRegistry()
+    st = reg.on_request_start(_params("s", d=1000.0), now=0.0)
+    reg.on_request_finished("s", [("s", i) for i in range(500)], now=1.0)
+    base = jit_time(st, 500, lan, now=1.0, backlog_down_s=0.0)
+    assert base == pytest.approx(st.t_return - lan.fetch_s(500))
+    slow = jit_time(st, 500, lan, now=1.0, backlog_down_s=0.0, io_floor_bps=lan.bytes(500) / (4 * lan.fetch_s(500)))
+    assert slow == pytest.approx(st.t_return - 4 * lan.fetch_s(500))
+    fast = jit_time(st, 500, lan, now=1.0, backlog_down_s=0.0, io_floor_bps=1e15)
+    assert fast == pytest.approx(base)
+    assert jit_time(st, 500, lan, now=1.0, backlog_down_s=0.0, io_floor_bps=None) == pytest.approx(base)
+
+
+def test_io_rate_meter_learns_from_large_jobs_only():
+    m = IORateMeter(alpha=0.5, min_bytes=1000)
+    assert m.bps("down") is None
+    m.observe("down", 100, 1.0)                       # latency-dominated: ignored
+    assert m.bps("down") is None and m.jobs["down"] == 0
+    m.observe("down", 4000, 2.0)                      # 2000 B/s
+    m.observe("down", 8000, 2.0)                      # 4000 B/s -> EWMA 3000
+    assert m.bps("down") == pytest.approx(3000) and m.min_rate["down"] == 2000 and m.jobs["down"] == 2
+    m.observe("up", 5000, 0.0)                        # no time, no sample
+    assert m.bps("up") is None
+    snap = m.snapshot()
+    assert snap["bps"] == {"up": None, "down": 3000} and snap["jobs"] == {"up": 0, "down": 2}
 
 
 def test_jit_time_is_return_minus_fetch_minus_backlog():

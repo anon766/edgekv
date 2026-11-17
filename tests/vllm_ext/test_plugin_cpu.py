@@ -600,6 +600,56 @@ def test_shared_chunk_is_judged_for_its_live_holder_not_the_finished_one(harness
     h.mgr.on_request_finished(ctx_c)
 
 
+def test_writeback_behind_a_gone_head_is_dropped_and_jit_skips_it(harness, monkeypatch):
+    """Fix (m), 15764211 s3/2: 31 head chunks of a stalled session's prefix had been dropped (a batch-priced
+    verdict, see fix (l)); the remaining 262 were then judged whole -> WRITEBACK, written back (0.96 GB) and
+    fetched by JIT (0.96 GB) for a return that hit nothing: the prefix cache stops at the first hole. Now a
+    write-back verdict behind a gone head becomes DROP (and drop-marks the stall), and the JIT fetch never
+    asks for server copies behind the first hole."""
+    h = harness(n_chunks=4, link="lan_10g", extra={"recompute_scale": 1e6, "headroom_chunks": 1})
+    pol: DeclaredNeedCachePolicy = h.mgr.policy
+    a = [_key("a", i) for i in range(4)]
+    _stall_no_step(h, "a", 0, a, declared=1000.0)             # A fills staging and stalls (preserve-eligible)
+    st = h.mgr.reg.sessions["a"]
+    assert st.stalled and st.keys == a
+    # pressure from B evicts A's first chunk under a verdict that says DROP without the whole-prefix mark --
+    # the batch-priced verdict of defect (l) -- so nothing else of A is decided yet
+    monkeypatch.setattr(gates_mod, "victim_action",
+                        lambda st_, keys, costs, **kw: gates_mod.Decision(gates_mod.DROP, "forced batch drop", len(keys),
+                                                                           {"prefix_chunks": len(keys), "whole_prefix": False}))
+    b = [_key("b", i) for i in range(3)]
+    ctx_b = _ctx("b", 0, 50.0, b)
+    h.mgr.on_new_request(ctx_b)
+    pol.hold.update(a[1:])                                    # pin the tail so the HEAD chunk is the victim
+    out = h.mgr.prepare_store([b[0]], ctx_b)
+    assert out is not None and list(out.keys_to_store) == [b[0]]
+    h.mgr.complete_store([b[0]], ctx_b, True)
+    pol.hold.difference_update(a[1:])
+    assert not st.drop_marked and not h.mgr._in_staging(a[0]) and a[0] not in st.server_keys   # the head is gone
+    assert all(h.mgr._in_staging(k) for k in a[1:])
+    monkeypatch.undo()                                        # the real verdict again: WRITEBACK for A's prefix
+    assert gates_mod.victim_action(st, [a[1]], h.mgr.costs, backlog_up_s=0, backlog_down_s=0).action == gates_mod.WRITEBACK
+    out = h.mgr.prepare_store([b[1]], ctx_b)                  # next victim: a[1], behind the hole
+    assert out is not None and list(out.keys_to_store) == [b[1]]
+    h.mgr.complete_store([b[1]], ctx_b, True)
+    drops = [d for d in h.decisions() if d["sid"] == "a" and d["event"] == "drop" and d["reason"].startswith("head gone")]
+    assert drops and drops[0]["head_gone"] == 1
+    assert st.drop_marked and "a" not in h.mgr._pending_wb and not (pol.hold & set(a))
+    assert "hold" not in h.events("a") and "writeback" not in h.events("a")
+    h.mgr.on_request_finished(ctx_b)
+    # JIT: server copies behind a hole are not fetched ahead of the return
+    h.mgr.reg.on_request_start({"session_id": "a", "ordinal": 1, "declared_duration_s": 1000.0, "n_tokens": 256}, h.clock.t, "a-1")
+    h.mgr.reg.on_request_finished("a", a, h.clock.t)
+    st.server_keys = {a[2], a[3]}                             # copies exist behind the (still gone) head
+    st.jit_at = h.clock.t - 1.0
+    h.mgr._fire_timers()
+    ev = [d for d in h.decisions() if d["sid"] == "a" and d["event"] in ("jit_truncated", "jit_skipped", "jit_fired")]
+    assert [d["event"] for d in ev][-2:] == ["jit_truncated", "jit_skipped"], ev
+    # (how many of a[2], a[3] are still in staging depends on what B's stores evicted; what matters is the hole)
+    assert ev[-2]["chunks"] >= 1 and ev[-2]["hole_at"] == 0 and ev[-2]["fetched"] == 0
+    assert ev[-1]["reason"].startswith("prefix head gone")
+
+
 # --- the `declare` control request (edgekv_client.DeclarationSink -> plugin), 2026-11-17 ---------------------------
 def _declare(sid, declared_s, n=1):
     return ReqContext(req_id=f"declare:{sid}:{n}", kv_transfer_params={"session_id": sid, "declare": True, "declared_duration_s": declared_s})

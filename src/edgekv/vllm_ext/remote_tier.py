@@ -38,7 +38,7 @@ from vllm.v1.kv_offload.tiering.fs.thread_pool import DualQueueThreadPool
 
 from edgekv.kvproto import KVClient
 
-from .linkshape import LinkSchedule
+from .linkshape import IORateMeter, LinkSchedule
 
 logger = init_logger(__name__)
 
@@ -106,6 +106,7 @@ class RemoteKVTier(SecondaryTierManager):
         self.transfer_s = {"up": 0.0, "down": 0.0}       # wall time of the real transfers (sum)
         self.consecutive_failures = 0
         self.lookup_failures = 0
+        self.io = IORateMeter()                          # real TCP transfer + queue rate per direction (fix (n))
         self._last_counters_write = 0.0
         logger.info("RemoteKVTier -> %s:%d shaped=%s chunk=%d B", host, port, self.shaped, self.block_size_bytes)
 
@@ -172,6 +173,9 @@ class RemoteKVTier(SecondaryTierManager):
                 n_ok = self._load_progress.pop(job_id, 0)
                 r.successful_keys = tuple(keys[:n_ok]) if n_ok else None
                 self._lookup.mark_miss(keys[n_ok:])
+            submit = self._job_submit.get(job_id)
+            if success and submit is not None:
+                self.io.observe(self._job_dir.get(job_id, "up"), r.transfer_bytes, time.monotonic() - submit)
             self._held[job_id] = r
         due = self.sched.release_due(set(self._held)) if self.sched is not None else list(self._held)
         out: list[JobResult] = []
@@ -235,8 +239,12 @@ class RemoteKVTier(SecondaryTierManager):
     def backlog_s(self, direction: str) -> float:
         return self.sched.backlog_s(direction) if self.sched is not None else 0.0
 
+    def io_rate_bps(self, direction: str) -> float | None:
+        return self.io.bps(direction)
+
     def counters(self) -> dict:
         d = self.sched.snapshot() if self.sched is not None else {"shaped": False}
+        d["io_rate"] = self.io.snapshot()
         d["released"] = dict(self.released)
         d["completed_bytes"] = dict(self.completed_bytes)
         d["failed_jobs"] = dict(self.failed_jobs)

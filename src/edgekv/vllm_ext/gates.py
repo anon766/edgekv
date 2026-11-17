@@ -101,14 +101,25 @@ def victim_action(st: SessionState | None, keys: list, costs: CostTables, *, bac
     # dropped. `keys` only says which chunks are being evicted now.
     in_prefix = set(st.keys)
     whole = any(k in in_prefix for k in keys)
+    new_chain = False
     if whole:
         n_prefix = max(len(st.keys), prefix_hint or 0)
         m_total = sum(1 for k in st.keys if k not in st.server_keys) + max(0, n_prefix - len(st.keys))
+    elif st.state == ACTIVE and prefix_hint:
+        # fix (l), 2026-11-17 (15764211 s3/1): chunks the RUNNING request has just stored and that do not
+        # extend the recorded prefix are a new chain -- the prefix the request is building, not an old
+        # one. Priced alone, 31 of a 293-chunk prefix said DROP (R 47 ms); the other 262 were then written
+        # back and fetched for nothing. Nothing of a new chain is on the server yet.
+        whole, new_chain = True, True
+        n_prefix = max(n, prefix_hint)
+        m_total = n_prefix
     else:                                                    # an older chain of the session: price it alone
         n_prefix, m_total = n, m
     est = {"R_s": costs.recompute_s(n_prefix), "U_s": costs.upload_s(m_total, backlog_up_s),
            "F_s": costs.fetch_s(n_prefix, backlog_down_s), "prefix_chunks": n_prefix, "missing_chunks": m_total,
            "whole_prefix": whole}
+    if new_chain:
+        est["new_chain"] = True
     if est["U_s"] + est["F_s"] < est["R_s"]:
         return Decision(WRITEBACK, "loaded upload + reload of the prefix < its recompute", m, est)
     return Decision(DROP, "recompute of the prefix cheaper than loaded round trip", m, est)
@@ -119,9 +130,16 @@ def fetch_allowed(n_missing: int, costs: CostTables, *, backlog_down_s: float) -
     return (n_missing > 0 and est["F_s"] < est["R_s"]), est
 
 
-def jit_time(st: SessionState, n_server: int, costs: CostTables, *, now: float, backlog_down_s: float, slack: float = 1.0) -> float | None:
-    """When to start the just-in-time fetch: t_return - fetch time (x slack) - down-link backlog."""
+def jit_time(st: SessionState, n_server: int, costs: CostTables, *, now: float, backlog_down_s: float, slack: float = 1.0,
+             io_floor_bps: float | None = None) -> float | None:
+    """When to start the just-in-time fetch: t_return - fetch time (x slack) - down-link backlog.
+    `io_floor_bps`: the server tier's observed real transfer rate (linkshape.IORateMeter); when it is below
+    the link's, the fetch takes bytes / floor, not F(n) -- 15764211 s6/4 and s3/5 landed at the return
+    instant because the node-local disk reads at 2.5 GB/s against a 5 GB/s link (fix (n), 2026-11-17)."""
     if st.t_return is None or n_server <= 0:
         return None
-    lead = slack * costs.fetch_s(n_server) + backlog_down_s
+    fetch = costs.fetch_s(n_server)
+    if io_floor_bps:
+        fetch = max(fetch, costs.bytes(n_server) / io_floor_bps)
+    lead = slack * fetch + backlog_down_s
     return max(now, st.t_return - lead)

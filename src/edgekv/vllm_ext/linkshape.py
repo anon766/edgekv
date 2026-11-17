@@ -88,3 +88,41 @@ class LinkSchedule:
                 "busy_s": {"up": self.up.busy_s, "down": self.down.busy_s},
                 "max_backlog_s": {"up": self.up.max_backlog_s, "down": self.down.max_backlog_s},
                 "pending": self.pending()}
+
+
+class IORateMeter:
+    """What the server tier's transfers really achieve, in bytes/s per direction, learned from the
+    tier's own completed jobs (submit -> real I/O done, queueing in the tier's thread pool included).
+
+    The link profile prices F(n) at the link's rate, but on this testbed the file tier is bound by the
+    node-local disk: 15764211 s6/4 fetched 1.99 GB in 0.8 s (2.5 GB/s) where lan_40g says 0.4 s, so
+    the JIT fetch, started at t_return - F(n), landed at the return instant. The meter gives the JIT
+    timer an in-situ floor (`gates.jit_time(io_floor_bps=...)`); the eligibility gates keep pricing on
+    the link, which is what the design's server is (KV in memory, not on a disk). Not a calibration
+    constant (CLAUDE.md rule 7): it is measured here, every run, and written to link_counters.json.
+    Jobs below `min_bytes` are latency-dominated and ignored; the EWMA follows the recent regime."""
+
+    def __init__(self, alpha: float = 0.3, min_bytes: int = 8 << 20):
+        self.alpha = float(alpha)
+        self.min_bytes = int(min_bytes)
+        self.rate: dict[str, float | None] = {"up": None, "down": None}
+        self.min_rate: dict[str, float | None] = {"up": None, "down": None}
+        self.jobs = {"up": 0, "down": 0}
+
+    def observe(self, direction: str, nbytes: int, seconds: float) -> None:
+        if nbytes < self.min_bytes or seconds <= 0:
+            return
+        r = nbytes / seconds
+        prev = self.rate[direction]
+        self.rate[direction] = r if prev is None else prev + self.alpha * (r - prev)
+        m = self.min_rate[direction]
+        self.min_rate[direction] = r if m is None else min(m, r)
+        self.jobs[direction] += 1
+
+    def bps(self, direction: str) -> float | None:
+        return self.rate[direction]
+
+    def snapshot(self) -> dict:
+        return {"bps": {d: (round(v) if v is not None else None) for d, v in self.rate.items()},
+                "min_bps": {d: (round(v) if v is not None else None) for d, v in self.min_rate.items()},
+                "jobs": dict(self.jobs), "min_bytes": self.min_bytes, "alpha": self.alpha}
