@@ -60,7 +60,24 @@ case "$ARM" in
     *) echo "unknown ARM=$ARM"; exit 2 ;;
 esac
 MODE=lazy; [ "$ARM" = edgekv_proactive ] && MODE=proactive
-PORT=$(( 20000 + SLURM_JOB_ID % 20000 ))
+# Two ports (vLLM API, local kv server = PORT+1) that are free *now* on this node. The old
+# 20000 + JOBID % 20000 put consecutive job ids one apart, so two cells of one submission landing on the same
+# node collided (15807965: its API port was 15807964's kv server; "Address already in use", 49 s of H200).
+PORT=$("$VLLM_ENV/bin/python" - <<'PY'
+import random, socket
+for _ in range(200):
+    p = random.randint(20000, 39000)
+    try:
+        with socket.socket() as a, socket.socket() as b:
+            a.bind(("127.0.0.1", p)); b.bind(("127.0.0.1", p + 1))
+        print(p); break
+    except OSError:
+        continue
+else:
+    raise SystemExit("no free port pair")
+PY
+) || { echo "no free port pair"; exit 1; }
+echo "== ports: api $PORT, kv server $(( PORT + 1 ))"
 DIR=results/raw/pace/runner/${NAME}_${SLURM_JOB_ID}
 mkdir -p "$DIR"; echo "$SLURM_JOB_ID" > "$DIR/owner.job"
 # The code this run executes. SRC_SNAPSHOT (set by e6_grid.sh at SUBMISSION time) is a copy of src/ taken when the

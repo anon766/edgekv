@@ -1,6 +1,8 @@
 """edgekv.kvserver / edgekv.kvproto: the blob service and its client, in-process (no vLLM)."""
 import os
+import socket
 import threading
+import time
 
 import pytest
 
@@ -146,6 +148,39 @@ def test_server_unreachable_raises_quickly():
     c = kvproto.KVClient("127.0.0.1", 1, connect_timeout_s=0.5)
     with pytest.raises(OSError):
         c.has([b"k"])
+
+
+def test_idle_connection_outlives_the_server_io_timeout(tmp_path):
+    """A worker thread's pooled connection sits idle for minutes between jobs; the server's io timeout must
+    apply inside a frame, not between frames (ekv9i 15807964/15807966: idle sockets dropped after 120 s,
+    then EPIPE on the next store)."""
+    try:
+        srv = KVServer("127.0.0.1", 0, capacity_bytes=10 * 4096, stats_path=None, io_timeout_s=0.2)
+    except PermissionError:
+        pytest.skip("sandbox does not permit binding a localhost server")
+    srv.serve_in_thread()
+    try:
+        with kvproto.KVClient("127.0.0.1", srv.port) as c:
+            assert c.put([b"k1"], [b"a" * 100]) == [True]
+            time.sleep(0.6)                                   # 3x the server io timeout, idle
+            assert c.put([b"k2"], [b"b" * 100]) == [True]     # same connection, still served
+            assert c.has([b"k1", b"k2"]) == [True, True]
+    finally:
+        srv.stop()
+
+
+def test_reused_connection_killed_by_the_peer_is_retried_once(server):
+    """The client cannot see a dead pooled connection until it writes to it; since every op is idempotent it
+    retries once on a fresh connection instead of failing the job. A fresh connection that fails still raises."""
+    c = kvproto.KVClient("127.0.0.1", server.port)
+    assert c.put([b"k"], [b"x" * 64]) == [True]
+    c.sock.shutdown(socket.SHUT_RDWR)                        # peer-side death, as seen by this client
+    assert c.get([b"k"]) == [b"x" * 64]                      # retried on a new connection
+    assert c.sock is not None
+    c.close()
+    dead = kvproto.KVClient("127.0.0.1", 1, connect_timeout_s=0.5)
+    with pytest.raises(OSError):
+        dead.has([b"k"])                                     # fresh connection failure: no retry loop, raises
 
 
 def test_store_alone():

@@ -98,10 +98,16 @@ class _Handler(socketserver.BaseRequestHandler):
             srv.clients += 1                                   # type: ignore[attr-defined]
         try:
             while not srv.stopping:                            # type: ignore[attr-defined]
+                # Between frames a client may stay idle for as long as it likes (a tier worker thread with
+                # nothing to move for minutes keeps its connection); the io timeout applies once a frame has
+                # started. Idle connections used to hit the 120 s timeout and be dropped, and the client only
+                # found out on its next store (EPIPE) — the failed jobs of ekv9i 15807964/15807966.
+                sock.settimeout(None)
                 try:
                     hdr = P.recv_exact(sock, P._HDR.size)
                 except (ConnectionError, OSError):
                     return
+                sock.settimeout(srv.io_timeout_s)              # type: ignore[attr-defined]
                 magic, op, n = P._HDR.unpack(hdr)
                 store.stats["frames"] += 1
                 if magic != P.MAGIC_REQ or op not in (P.PUT, P.GET, P.HAS, P.STAT) or n > 1_000_000:

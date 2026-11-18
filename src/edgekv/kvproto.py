@@ -83,6 +83,10 @@ def recv_into_exact(sock: socket.socket, view: memoryview) -> None:
         got += r
 
 
+class ProtocolError(ConnectionError):
+    """The server answered, and the answer says the request was refused or malformed — not a dead connection."""
+
+
 class KVClient:
     """Blocking client over one connection. Not thread-safe: one per worker thread."""
 
@@ -133,18 +137,37 @@ class KVClient:
         assert self.sock is not None
         magic, status, n = _HDR.unpack(recv_exact(self.sock, _HDR.size))
         if magic != MAGIC_RESP:
-            raise ConnectionError("bad response magic")
+            raise ProtocolError("bad response magic")
         if status != 0:
-            raise ConnectionError(f"server refused the request (status {status})")
+            raise ProtocolError(f"server refused the request (status {status})")
         if expect_n is not None and n != expect_n:
-            raise ConnectionError(f"server answered {n} entries for {expect_n}")
+            raise ProtocolError(f"server answered {n} entries for {expect_n}")
         return n
 
     def _call(self, fn, *args):
-        """Run a round trip; drop the connection on any failure so the next call reconnects."""
+        """Run a round trip; drop the connection on any failure so the next call reconnects.
+
+        A connection that sat idle in a worker thread may have been closed by the peer meanwhile (server idle
+        timeout, server restart, middlebox); that shows up only when the next request is written to it
+        (EPIPE / ECONNRESET / EOF before the response). Every operation on this protocol is idempotent (PUT
+        replaces, GET/HAS/STAT read), so such a failure on a *reused* connection is retried once on a fresh one.
+        Not retried: a timeout (it would double the wait), a server *answer* that refuses the request
+        (ProtocolError — the connection is alive, the request is wrong), and any failure on a brand-new connection.
+        ekv9i 15807964/15807966 (2026-11-18) lost 12–26 store jobs this way with the server's 120 s idle timeout.
+        """
+        reused = self.sock is not None
         try:
             return fn(*args)
-        except (OSError, ConnectionError, struct.error):
+        except (TimeoutError, ProtocolError, struct.error):
+            self.close()
+            raise
+        except OSError:                                  # EPIPE / ECONNRESET / EOF before a response
+            self.close()
+            if not reused:
+                raise
+        try:
+            return fn(*args)
+        except (OSError, struct.error):
             self.close()
             raise
 

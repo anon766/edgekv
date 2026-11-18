@@ -33,11 +33,13 @@ PREFIX=${PREFIX:-ekv}
 # One copy of src/ per invocation, taken NOW: the jobs run this code whenever they start (edgekv_vllm.sbatch
 # SRC_SNAPSHOT), so the working tree is free to change while they queue. 2026-11-17.
 SNAP_DIR=${SNAP_DIR:-results/raw/pace/runner/snapshots}
+SRC_DIR=${SRC_DIR:-src}          # another checkout's src/ (e.g. ../edgekv-integrate/src) runs from THIS launch tree's results/
 if [ "${SUBMIT:-0}" = 1 ]; then
     SRC_SNAPSHOT="$PWD/$SNAP_DIR/src_$(date +%Y%m%dT%H%M%S)_$$"
-    mkdir -p "$SRC_SNAPSHOT" && cp -r src/. "$SRC_SNAPSHOT/"
-    printf 'git %s%s taken %s by %s\n' "$(git rev-parse --short HEAD 2>/dev/null)" "$([ -n "$(git status --porcelain src 2>/dev/null)" ] && echo '+uncommitted' || echo '')" "$(date -Is)" "${PREFIX}" > "$SRC_SNAPSHOT/.snapshot"
-    echo "# src snapshot for this submission: $SRC_SNAPSHOT ($(cat "$SRC_SNAPSHOT/.snapshot"))"
+    mkdir -p "$SRC_SNAPSHOT" && cp -r "$SRC_DIR/." "$SRC_SNAPSHOT/"
+    # (not ".snapshot": PACE project storage exposes a virtual .snapshot directory in every folder -> EEXIST)
+    printf 'git %s%s (%s) taken %s by %s\n' "$(git -C "$SRC_DIR" rev-parse --short HEAD 2>/dev/null)" "$([ -n "$(git -C "$SRC_DIR" status --porcelain . 2>/dev/null)" ] && echo '+uncommitted' || echo '')" "$(git -C "$SRC_DIR" branch --show-current 2>/dev/null)" "$(date -Is)" "${PREFIX}" > "$SRC_SNAPSHOT/SNAPSHOT.txt"
+    echo "# src snapshot for this submission: $SRC_SNAPSHOT ($(cat "$SRC_SNAPSHOT/SNAPSHOT.txt"))"
 else
     SRC_SNAPSHOT=""
 fi
