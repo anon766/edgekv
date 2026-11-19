@@ -2575,3 +2575,60 @@ server tier behind an emulated link on one node, AgentX-retimed synthetic prompt
   within ±30 ms of the fs tiering cell at 40 GbE (0.336 / 0.34 s p50) — the shaper, not the transport, sets completion
   time; (3) `transfer_s` per direction well under the shaped time (localhost is tens of Gb/s); if (2) fails, the
   difference is the serialisation/GIL cost of the write-through cascade in the engine-core process, which is a finding.
+
+---
+
+## 2026-11-18 — malhar (Claude session) — integration — wire the E6 LabGen trace into the sweep
+
+**Why.** `src/edgekv/traces/malhar_bridge.py` (on `mahmed/t4-throughput`) and the E6 LabGen
+trace (on `mj/e6-larger-context`) were written against each other but have never been on the
+same branch, and `tier_sweep --trace` had therefore never been run. The bridge's default path
+was `data/malhar-trace/trace.json`, which does not exist in any branch: `data/` is gitignored.
+Branch `mj/labgen-sweep-integration`, cut from `mahmed/t4-throughput`.
+
+**What was done.** Cherry-picked `experiments/E6-larger-context/` and the two committed runs
+(`results/e6/job_6425462_h100`, `job_6425463_a100`) onto the branch — *not* a merge of
+`mj/e6-larger-context`, which conflicts in `engine.py`, `radix.py`, `tier_sweep.py` and
+`predicted_reuse.py` and is Dax's call. Pointed `DEFAULT_TRACE` at the committed H100 run and
+pinned all three files in `data/manifest.yaml` (`verify_data.sh`: 3 OK, 0 mismatched).
+
+**Two defects found and fixed, both silent.**
+
+1. *Regime double-retiming.* `one_cell` retimed every `--trace` cell onto a regime, redrawing
+   each gap from one distribution. LabGen samples durations per STEP with real shared-instrument
+   queueing, so this destroys the tool-name → duration correlation that `trace_profile_by_tool`,
+   `residual_life_estimator` and every declared-duration arm depend on. The one unretimed branch
+   was `--regime coding`, which would have filed a lab-timescale run under the label `coding`.
+   Added a `native` regime (pass-through, default when `--trace` is set, refused without it) and
+   made `coding` + `--trace` a hard error.
+2. *Arrival-window override.* `--arrival-window` defaulted to 7200 s and was applied
+   unconditionally, so `rescale_arrivals` replaced LabGen's generated exponential arrival stream
+   with uniform-random starts on every run. `none` is now accepted and is the default under
+   `--trace`; the rescale survives as an explicit sensitivity axis.
+
+Both changes are additive: with no `--trace`, defaults and outputs are unchanged, so the T4
+AgentX rows stay byte-reproducible. Six regression tests in
+`tests/test_labgen_sweep_integration.py`. Suite: 154 passed, 3 pre-existing environmental
+failures (missing AgentX data, missing `Uni-Lab-OS` submodule, missing `httpx`) that fail
+identically on the unmodified branch.
+
+**Smoke runs (validation only — scratch output, not results).** `edge_gpu`, `campus_wan_ice`,
+seed 0, `native`, 12/48/120 sessions (>12 tiles the 12 sessions, so those are copies, not
+samples), `jetson_orin_8g` and `rtx3090_24g`.
+
+| sessions | device | lru_drop | return_aware_drop | `blocked` (RA) |
+|---|---|---|---|---|
+| 12 | both | 94.0 / 95.5 % | 94.4 / 95.5 % | 0 |
+| 48 | jetson / 3090 | 39.3 / 79.1 % | 41.1 / **71.6** % | 413 / 74 |
+| 120 | jetson / 3090 | 13.9 / 30.3 % | 17.7 / 33.1 % | 2,521 / 1,434 |
+
+**Failures / notes — do not cite the table above.** At 12 sessions there is no memory pressure
+at all and every policy is identical; the trace needs regenerating at `REQUESTS=120` before any
+labgen policy comparison means anything. More important: `return_aware_drop` reports a large
+`blocked` count (radix: "could not free space at all" — `select_victim` returned nothing) while
+`lru_drop` reports zero, and at 48 sessions on the 3090 it *loses* 7.5 points to LRU. A policy
+that cannot find a victim leaves its own blocks resident, which inflates its hit rate while the
+blocks that could not be inserted are simply never cached, so the hit-rate column is not
+comparable across these two policies. Needs Masih: either the policy genuinely deadlocks under
+pressure when every leaf has a predicted return (LabGen declares one for every step, unlike
+AgentX), or the eligibility path needs a fallback. Not diagnosed here.

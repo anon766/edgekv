@@ -95,7 +95,15 @@ def vllm_kv_budget(device: str) -> float:
 # Link profiles: the two measured, plus constrained points to bracket them.
 LINKS = ["campus_wan_phoenix", "campus_wan_ice", "constrained_100m", "constrained_10m"]
 
+# "native" (2026-11-18): replay a trace with its OWN durations, retiming nothing. Added
+# for the E6 LabGen trace, whose gaps are already lab-scale and are sampled per STEP
+# (heatchill hours, filter minutes) with real shared-instrument queueing. Retiming it
+# onto a regime redraws every gap from one distribution and destroys the tool-name ->
+# duration correlation that trace_profile_by_tool, residual_life_estimator and any
+# declared-duration policy depend on. Not in the default list: AgentX has no native
+# lab timescale, so `native` there is just the coding trace under another name.
 REGIMES = ["coding", "lab_fast", "lab_mid", "lab_slow", "lab_mixed"]
+ALL_REGIMES = REGIMES + ["native"]
 
 POLICIES = {
     "lru_drop": lambda ev: LRULeafDrop(),
@@ -191,6 +199,22 @@ def git_sha() -> str:
         return "unknown"
 
 
+_UNSET = object()   # argparse runs `type` over a string default; an object sentinel avoids that
+
+
+def _arrival_window(value: str):
+    """`--arrival-window none` keeps a trace's own arrival process.
+
+    rescale_arrivals() gives every session a uniform-random start in [0, window), which
+    for the E6 LabGen trace discards its generated exponential arrival stream. That is a
+    sensitivity axis worth having, but it must be opt-in rather than silently applied to
+    every run, so --trace defaults it off.
+    """
+    if str(value).strip().lower() in {"none", "null", ""}:
+        return None
+    return float(value)
+
+
 def one_cell(cell: dict, _policy=None) -> dict:
     """Run a single sweep cell. Module-level so it pickles for a process pool.
     `_policy` (diagnostics only) replaces the registry instance, e.g. one with an eviction log."""
@@ -208,7 +232,17 @@ def one_cell(cell: dict, _policy=None) -> dict:
             arrival_window_s=cell["arrival_window_s"], seed=cell["seed"])
     else:
         base, bs = load_events(cell["sessions"], cell["arrival_window_s"], cell["seed"])
-    if cell["regime"] == "coding":
+    if cell["regime"] == "native":
+        # The trace's own durations, unretimed. Only meaningful with --trace.
+        ev = base
+    elif cell["regime"] == "coding" and cell.get("trace"):
+        # Guard, not a fallback. The coding branch passes `base` through unretimed, so this
+        # combination would file a lab-timescale run under the label "coding" -- the
+        # mislabelling class of error that CLAUDE.md rule 3 exists for. Use --regimes native.
+        raise ValueError("--regimes coding is not valid with --trace: the trace's gaps are "
+                         "already lab-scale and would be recorded under the wrong regime "
+                         "label. Use 'native' to replay them as generated.")
+    elif cell["regime"] == "coding":
         ev = base
     elif cell.get("trace"):
         # The Malhar trace labels its tool waits directly; its gaps do not need the
@@ -385,13 +419,16 @@ def main() -> None:
     ap.add_argument("--topologies", default="server_only,edge_gpu,edge_cpu")
     ap.add_argument("--devices", default=",".join(DEVICES))
     ap.add_argument("--links", default=",".join(LINKS))
-    ap.add_argument("--regimes", default=",".join(REGIMES))
+    ap.add_argument("--regimes", default=None,
+                    help=f"default {','.join(REGIMES)}; with --trace the default is 'native'")
     ap.add_argument("--policies", default=",".join(DEFAULT_POLICIES),
                     help=f"any of {','.join(POLICIES)}")
     ap.add_argument("--sessions", default="120")
     ap.add_argument("--trace", type=pathlib.Path, default=None,
                     help="optional named-tool trace JSON (Malhar format); default uses AgentX")
-    ap.add_argument("--arrival-window", type=float, default=7200.0)
+    ap.add_argument("--arrival-window", type=_arrival_window, default=_UNSET,
+                    help="seconds to spread session starts over, or 'none' to keep the "
+                         "trace's own arrivals (default for --trace; AgentX has none to keep)")
     ap.add_argument("--seed", type=int, default=0)
     ap.add_argument("--model", default="qwen2.5-7b")
     ap.add_argument("--cost-model", choices=["v2", "v2_unconstrained", "legacy"], default="v2",
@@ -426,6 +463,19 @@ def main() -> None:
                     help="run every cell even if a row for it already exists in --out")
     ap.add_argument("--dry-run", action="store_true")
     a = ap.parse_args()
+
+    # --trace changes two defaults, because the E6 LabGen trace carries its own durations
+    # and its own arrival process and both would otherwise be overwritten. An explicit flag
+    # always wins, so an AgentX sweep with no --trace behaves exactly as before.
+    if a.arrival_window is _UNSET:
+        a.arrival_window = None if a.trace else 7200.0
+    if a.regimes is None:
+        a.regimes = "native" if a.trace else ",".join(REGIMES)
+    for reg in a.regimes.split(","):
+        if reg not in ALL_REGIMES:
+            raise SystemExit(f"unknown regime {reg!r}; have {ALL_REGIMES}")
+    if "native" in a.regimes.split(",") and not a.trace:
+        raise SystemExit("--regimes native needs --trace: AgentX has no native lab timescale")
 
     for pol in a.policies.split(","):
         if pol not in POLICIES:
