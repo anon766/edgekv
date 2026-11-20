@@ -2724,3 +2724,7 @@ are shorter, so real GiB ≈ fake × 1.33):
 At 24 copies all three gaps queue ≤ 3 %, so a single setting (COPIES=24) makes the start gap the
 only thing setting pressure. 24 copies is not a realistic lab; it stands for "instruments are never
 the bottleneck". Not yet run with the real model.
+
+**Decision (malhar, same day):** E6 runs use 24 instrument copies. `run_e6.sbatch` now defaults to
+COPIES=24; LabGen's own default stays 1 so earlier traces reproduce. LabGen admits every request at
+its arrival time (no admission rule); with 24 copies queues are rare, so this seldom matters.

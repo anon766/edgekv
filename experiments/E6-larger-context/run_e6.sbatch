@@ -11,7 +11,7 @@
 # Settings (pass with --export=ALL,NAME=value,...). Defaults are the 2026-11-20 plan:
 #   REQUESTS=120  SEED=0  GAP_MIN=20 (average minutes between request starts; 60/15/3 = slight/moderate/high pressure)
 #   PROCESSES=the 4 that share instruments  ARRIVAL_MODE=random|batch|file (ARRIVAL_FILE for file)
-#   COPIES=1 (identical copies of every instrument)  FANOUT=1 (K>1: K parallel calls after each analysis step)  DECLARED_SIGMA=0  CALL_TIME=fixed|measured
+#   COPIES=24 (identical copies of every instrument; 1 = old behaviour)  FANOUT=1 (K>1: K parallel calls after each analysis step)  DECLARED_SIGMA=0  CALL_TIME=fixed|measured
 # Example, moderate pressure, seed 1, bursty:
 #   sbatch --account=coc --qos=coc-ice --partition=ice-gpu --gres=gpu:h100:1 \
 #          --export=ALL,GAP_MIN=15,SEED=1,ARRIVAL_MODE=batch run_e6.sbatch
@@ -34,7 +34,7 @@ GAP_MIN=${GAP_MIN:-20}
 PROCESSES=${PROCESSES:-grignard_workup,recrystallization,two_step_synthesis,electrolyte_foundry}
 ARRIVAL_MODE=${ARRIVAL_MODE:-random}
 FANOUT=${FANOUT:-1}
-COPIES=${COPIES:-1}
+COPIES=${COPIES:-24}           # 24: instruments never the bottleneck (queue <= 3% at gaps 60/15/3); 1 = old single queues
 DECLARED_SIGMA=${DECLARED_SIGMA:-0}
 CALL_TIME=${CALL_TIME:-fixed}
 if [ "${SMOKE:-0}" = "1" ]; then REQUESTS=2; TRIALS_MAX=1; MAXCALLS=15; fi
