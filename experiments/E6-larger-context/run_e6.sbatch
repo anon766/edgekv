@@ -39,6 +39,7 @@ CALL_TIME=${CALL_TIME:-fixed}
 if [ "${SMOKE:-0}" = "1" ]; then REQUESTS=2; TRIALS_MAX=1; MAXCALLS=15; fi
 EXTRA=()
 [ "$ARRIVAL_MODE" = "file" ] && EXTRA+=(--arrival-file "${ARRIVAL_FILE:?ARRIVAL_MODE=file needs ARRIVAL_FILE}")
+[ "$ARRIVAL_MODE" = "batch" ] && EXTRA+=(--batch-min "${BATCH_MIN:-2}" --batch-max "${BATCH_MAX:-6}" --batch-spread-min "${BATCH_SPREAD:-0.5}")
 OUT=results/job_${SLURM_JOB_ID:-local}_gap${GAP_MIN}_${ARRIVAL_MODE}_fan${FANOUT}_seed${SEED}$([ "${SMOKE:-0}" = "1" ] && echo _smoke)
 mkdir -p "$OUT"
 PORT=$(( 20000 + ${SLURM_JOB_ID:-0} % 20000 ))

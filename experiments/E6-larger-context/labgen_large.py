@@ -579,12 +579,20 @@ def arrival_times(a) -> list[float]:
     # batch: groups of batch_min..batch_max at one moment; the gap between groups is stretched by
     # the mean group size so the average start rate equals one per --mean-gap-min.
     rng = random.Random(f"arrivals-{a.seed}")
+    srng = random.Random(f"spread-{a.seed}")         # own stream: spread 0 leaves batch output unchanged
     mean_k = (a.batch_min + a.batch_max) / 2
     out, t = [], 0.0
     while len(out) < a.requests:
-        out += [t] * rng.randint(a.batch_min, a.batch_max)
+        k = rng.randint(a.batch_min, a.batch_max)
+        if a.batch_spread_min > 0:                   # burst spread over a short window
+            s = t
+            for _ in range(k):
+                out.append(s)
+                s += srng.expovariate(1.0 / (a.batch_spread_min * 60))
+        else:
+            out += [t] * k
         t += rng.expovariate(1.0 / (a.mean_gap_min * 60 * mean_k))
-    return out[:a.requests]
+    return sorted(out)[:a.requests]
 
 
 def main(a):
@@ -643,7 +651,7 @@ def main(a):
         system_prompt_tokens={p: len(tok.ids(systems[p])) for p in sorted(systems)}, tok_per_block=TOK_PER_BLOCK,
         assumptions="durations: ASSUMED base medians per step (lab_mid), lognormal sigma 0.3; "
                     + ({"random": f"request arrival gaps: ASSUMED exponential mean {a.mean_gap_min} min; ",
-                        "batch": f"request arrivals: ASSUMED batches of {a.batch_min}-{a.batch_max} at once, average one per {a.mean_gap_min} min; ",
+                        "batch": f"request arrivals: ASSUMED batches of {a.batch_min}-{a.batch_max} {'at once' if a.batch_spread_min <= 0 else f'spread ~{a.batch_spread_min} min apart'}, average one per {a.mean_gap_min} min; ",
                         "file": f"request arrivals: start times read from {a.arrival_file}; "}[a.arrival_mode])
                     + (f"agent time per model call: ASSUMED {a.call_s} s (virtual clock); " if a.call_time == "fixed"
                        else "agent time per model call: MEASURED vLLM wall time; ")
@@ -690,6 +698,8 @@ if __name__ == "__main__":
                     help="random = original exponential gaps; batch = groups arriving together; file = --arrival-file")
     ap.add_argument("--batch-min", type=int, default=2)
     ap.add_argument("--batch-max", type=int, default=6)
+    ap.add_argument("--batch-spread-min", type=float, default=0.0,
+                    help="batch mode: mean minutes between starts inside a group (0 = all at once)")
     ap.add_argument("--arrival-file", help="start times in seconds, one per line (for --arrival-mode file)")
     ap.add_argument("--fanout", type=int, default=1, help="parallel calls after each analysis step (1 = off)")
     ap.add_argument("--declared-sigma", type=float, default=0.0,

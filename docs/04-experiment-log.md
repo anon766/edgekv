@@ -2666,3 +2666,43 @@ rather than a property of the policy. Not yet confirmed on a real-model trace.
 
 **Failures / notes.** None of the fake runs failed. The sbatch was dry-run locally with the vLLM
 server stubbed out; it has not yet run on ICE.
+
+---
+
+## 2026-11-20 — malhar (ICE runs) + Claude session — E6 LabGen — first 120-request traces
+
+**Runs.** ICE A100, seed 0, 120 requests over the 4-process shortlist, random arrivals, gaps 60 /
+15 / 3 min: jobs 7187173 / 7187174 / 7187175, each 3,497 calls, none truncated, real model
+(`results/` in `~/experiments/E6-gpu-comparison-20261120-010146/a100` on ICE; not in git — trace
+data). Batch-mode jobs 7202217–20 queued. vLLM's own KV pool in these runs: 20.76 GiB
+(388,672 tokens). Code changes made on ICE and brought into the branch: `--batch-spread-min`
+(and BATCH_MIN / BATCH_MAX / BATCH_SPREAD in the sbatch), and `replay_check.py`.
+
+**Simulator check against the real vLLM cache (next step 5).** Each trace replayed through
+`tier_sweep`, `server_only`, one tier sized to vLLM's 20.76 GiB pool, `lru_drop`; compared with the
+`cached_prefix_tokens` vLLM reported during the run (which already includes vLLM's own evictions):
+
+| gap | vLLM cached / input tokens | simulator hit rate | infinite cache |
+|---|---|---|---|
+| 60 | 88.93 % | 88.67 % | 95.35 % |
+| 15 | 83.59 % | 83.35 % | 95.35 % |
+| 3  | 84.22 % | 83.93 % | 95.35 % |
+
+The simulator is 0.24–0.29 pt below vLLM at every level, consistent with its 64-token blocks
+against vLLM's 16 (a partial block is never a hit). First validation of the simulator on LabGen,
+and under real evictions rather than an empty-cache case.
+
+**Pressure sweep (edge_gpu, campus link, seed 0, no tiling).** Hit rate, LRU → return-aware (drop):
+Jetson Orin 74.8→77.5 / 73.9→76.3 / 73.2→76.5; RTX 3090 79.6→82.7 / 78.3→80.3 / 79.1→80.9;
+Jetson AGX 95.35→95.29 / 90.9→92.1 / 89.4→91.1; A100 95.35 at every gap (no pressure).
+`blocked` = 0 in every cell: the 18 Nov counts (2,521 / 1,434) came from tiled copies, which start
+at the same instants with identical step times. return-aware still reads TRUE durations here.
+
+**Failure / finding — the instruments are overloaded.** 91 / 94 / 95 % of step time is spent
+waiting in an instrument queue; median experiment length 80 / 142 / 171 h (the 12-request E6
+trace: ~9 h); runs last ~270 h at every gap. Four processes sharing single heatchill_1,
+heatplat_1 and pump_1 cannot serve 120 experiments, so memory pressure is set by the instrument
+backlog, not the start rate — which is why gaps 15 and 3 look alike (average live KV 19.7 / 28.8 /
+31.5 GiB). The earlier resampled estimate (7 / 19 / 31 GiB) under-estimated gap 60 for the same
+reason. Decide before citing: more instrument copies, fewer processes per instrument, or an
+admission rule.
