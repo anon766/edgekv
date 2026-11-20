@@ -2728,3 +2728,12 @@ the bottleneck". Not yet run with the real model.
 **Decision (malhar, same day):** E6 runs use 24 instrument copies. `run_e6.sbatch` now defaults to
 COPIES=24; LabGen's own default stays 1 so earlier traces reproduce. LabGen admits every request at
 its arrival time (no admission rule); with 24 copies queues are rare, so this seldom matters.
+
+**ICE submission, same day.** ICE runs from a copied folder
+(`~/experiments/E6-gpu-comparison-20261120-010146/a100`), not a git clone, so the copies change was
+applied there by a paste-in patch (same edits as this branch; backups `*.before_cp24`).
+Failure: first submission (jobs 7203081–86) omitted the GPU flags, because `run_e6.sbatch` has no
+`#SBATCH --gres` line and the flags go on the command line; the jobs landed on CPU partitions
+and were cancelled (7203081/82 had started; their result folders hold only a failed vLLM start).
+Resubmitted with `--account=coc --qos=coc-ice --partition=ice-gpu --gres=gpu:a100:1`, COPIES=24, seed 0:
+random 7203097 / 98 / 99 and batch 7203100 / 01 / 02 for gaps 60 / 15 / 3.
