@@ -78,3 +78,47 @@ def test_native_regime_requires_a_trace():
     assert "native" in tier_sweep.ALL_REGIMES
     assert "native" not in tier_sweep.REGIMES, \
         "native must stay out of the default regime list so AgentX sweeps are unchanged"
+
+
+# --- LabGen generator options (2026-11-20) -------------------------------------------------
+# The generator is an experiment script, not a package module, so it is run as a subprocess in
+# its fake (no GPU) mode. Each run takes about a second.
+import json as _json
+import subprocess as _subprocess
+import sys as _sys
+
+_LABGEN = pathlib.Path(__file__).resolve().parents[1] / "experiments" / "E6-larger-context" / "labgen_large.py"
+
+
+def _labgen(tmp_path, *args):
+    out = tmp_path / "out"
+    _subprocess.run([_sys.executable, str(_LABGEN), "--fake", "--out", str(out), *args],
+                    check=True, capture_output=True, text=True, timeout=300)
+    return _json.loads((out / "trace.json").read_text())
+
+
+def test_labgen_batch_arrivals_group_starts_and_fanout_shares_a_moment(tmp_path):
+    trace = _labgen(tmp_path, "--requests", "20", "--arrival-mode", "batch", "--fanout", "3",
+                    "--processes", "recrystallization,two_step_synthesis")
+    starts = [s["request_arrival_s"] for s in trace]
+    assert len(set(starts)) < len(starts), "batch mode should start several requests together"
+    fan = [r for s in trace for r in s["requests"] if "fanout" in r]
+    assert fan and all(r["fanout"]["size"] == 3 for r in fan)
+    groups = {}
+    for r in fan:
+        groups.setdefault(r["fanout"]["group"], set()).add(r["arrival_time"])
+    assert all(len(t) == 1 for t in groups.values()), "a fan-out group is sent at one moment"
+
+
+def test_labgen_records_declared_time_without_changing_the_true_time(tmp_path):
+    trace = _labgen(tmp_path, "--requests", "4", "--declared-sigma", "0.3")
+    calls = [t for s in trace for r in s["requests"] for t in r["tool_calls"]]
+    assert all("declared_duration_s" in t and "duration_s" in t and "queue_wait_s" in t for t in calls)
+    assert any(abs(t["declared_duration_s"] - t["duration_s"]) > 1 for t in calls)
+
+
+def test_bridge_passes_the_declared_time_to_policies(tmp_path):
+    _labgen(tmp_path, "--requests", "3", "--declared-sigma", "0.2")
+    events, _ = load_malhar_events(tmp_path / "out" / "trace.json")
+    labelled = [e[5] for e in events if e[5].tool_name]
+    assert labelled and all(c.declared_duration_s is not None for c in labelled)

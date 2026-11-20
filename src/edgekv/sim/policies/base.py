@@ -50,6 +50,10 @@ class ToolCallContext:
 
     tool_name: str | None = None
     protocol: str | None = None
+    # The duration the lab orchestrator announces when the tool call starts (LabGen
+    # --declared-sigma). Not the true duration: a policy that reads this is not an oracle.
+    # None when the trace has no declaration (AgentX, older LabGen traces).
+    declared_duration_s: float | None = None
 
 
 class Policy(ABC):

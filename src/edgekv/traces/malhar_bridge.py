@@ -77,8 +77,10 @@ def load_malhar_events(trace_path: str | pathlib.Path = DEFAULT_TRACE, *,
 
                 protocol = request.get("protocol") or fallback_protocol
                 if len(calls) == 1 and calls[0].get("name"):
+                    declared = calls[0].get("declared_duration_s")
                     context = ToolCallContext(tool_name=str(calls[0]["name"]),
-                                              protocol=str(protocol) if protocol else None)
+                                              protocol=str(protocol) if protocol else None,
+                                              declared_duration_s=None if declared is None else float(declared))
                 else:
                     # The whole gap cannot be assigned to one tool.
                     context = ToolCallContext(protocol=str(protocol) if protocol else None)

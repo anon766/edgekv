@@ -30,6 +30,23 @@ DIFFERENCE FROM E3 (disclosed): E3 makes up to two model calls per step (planner
 checker). Here there is ONE call per step; the reply carries a note, the next step and a safety
 verdict. So "rounds" = model calls = steps.
 
+OPTIONS ADDED 2026-11-20 (all OFF by default, so a default run writes the same trace as before,
+plus three extra fields per record that nothing old reads):
+  * --arrival-mode random|batch|file   when requests start. `random` is the original (one about every
+    --mean-gap-min minutes). `batch` sends groups of --batch-min..--batch-max requests at the same
+    moment, with the gap between groups stretched so the AVERAGE start rate is unchanged. `file`
+    reads start times (seconds, one per line) from --arrival-file, e.g. AgentX session starts.
+  * --fanout K                          after an analysis step (analyzer_1, plate_reader_1) the agent
+    sends K model calls at the same moment, one per sample, all on the same context, then adds all
+    K answers to the context. Models parallel calls from one agent (the AgentX burst pattern).
+  * --declared-sigma S                  every tool call records `declared_duration_s`: the step's
+    typical time (the "usually about N min" the agent is shown) times lognormal error with sigma S.
+    S=0 means the typical time exactly. The TRUE time stays in `duration_s`.
+  * --call-time fixed|measured          every model call records `measured_llm_s` (real wall time of
+    the vLLM call). `fixed` (default) keeps --call-s on the virtual clock; `measured` uses the real
+    time instead. `llm_latency_s` always holds the value the virtual clock actually used.
+  * `queue_wait_s` on every tool call: how long the step waited for its instrument to be free.
+
 Usage:
   python labgen_large.py --fake --requests 12 --out /tmp/e6_fake            # no GPU, fake model
   python labgen_large.py --url http://localhost:8000 --model qwen \
@@ -163,6 +180,11 @@ PROCESSES: dict[str, list[Step]] = {
         S("flush_cell", "Drain and flush the cell", "pump_1", 300, False, ["analyze_2"]),
     ],
 }
+# Steps on these instruments are "analysis" steps; --fanout K adds K parallel calls after them.
+ANALYSIS_INSTRUMENTS = {"analyzer_1", "plate_reader_1"}
+# The four processes that share the most instruments (all use heatchill_1, heatplat_1, pump_1),
+# chosen 2026-11-20 so requests really queue for instruments. Passed by run_e6.sbatch by default.
+SHORTLIST = ["grignard_workup", "recrystallization", "two_step_synthesis", "electrolyte_foundry"]
 CYCLE = ["grignard_workup", "recrystallization", "serial_dilution", "two_step_synthesis", "electrolyte_foundry", "electrolyzer_loop"]
 
 # ----------------------------------------------------------------------------------------
@@ -441,18 +463,66 @@ class Request:
     finish: float | None = None
     tool_s: float = 0.0     # total time this request spent waiting on tools / instruments
     truncated: bool = False
+    pending_fanout: tuple | None = None   # (step id, instrument): K parallel calls owed at next service
+
+
+def timed_complete(llm, prompt, seed, hint):
+    """One model call; returns (completion, measured wall seconds)."""
+    t = time.perf_counter()
+    c = llm.complete(prompt, seed, hint)
+    return c, time.perf_counter() - t
+
+
+def virtual_call_s(a, measured):
+    return measured if a.call_time == "measured" else a.call_s
+
+
+def serve_fanout(r, now, a, llm, tok, call_idx):
+    """K model calls sent at the same moment after an analysis step, one per sample.
+
+    Each prompt is the request's context plus one question, so all K share the same prefix and
+    none sees another's answer (they run in parallel). Afterwards all K turns join the context.
+    The agent is busy for the slowest of the K calls. Returns (time the agent is free, calls made).
+    """
+    step_id, inst = r.pending_fanout
+    r.pending_fanout = None
+    k = a.fanout
+    group = f"{r.rid}:{len(r.calls)}"
+    turns, used = [], []
+    for i in range(1, k + 1):
+        pending = (f"Request {r.rid}: step {step_id} on {inst} returned {k} samples. "
+                   f"Interpret sample {i} of {k} in one line.\nYour reply:")
+        ids = r.prompt.ids(pending, verify=((call_idx + i - 1) % a.verify_every == 0))
+        c, measured = timed_complete(llm, r.prompt.render(pending), r.rng.randrange(2 ** 31), None)
+        call_s = virtual_call_s(a, measured)
+        used.append(call_s)
+        r.calls.append(dict(session_id=r.rid, request_id=r.rid, round_idx=len(r.calls), global_call=call_idx + i - 1,
+                            arrival_time=now, block_hashes=block_hashes(ids), input_tokens=len(ids),
+                            output_tokens=len(tok.ids(c.text)), cached_prefix_tokens=c.cached_tokens, tool_calls=[],
+                            trial=r.trial, protocol=r.pname, step=f"{step_id}:sample_{i}",
+                            fanout=dict(group=group, index=i, size=k),
+                            llm_latency_s=call_s, measured_llm_s=round(measured, 4)))
+        turns.append(f"{pending} {c.text}")
+    for t in turns:                                   # parallel calls: no answer was visible to another
+        r.prompt.add(t)
+    return now + max(used), k
 
 
 def serve_one(r, now, a, llm, tok, shared, log_rows, call_idx):
     """One model call for request r (the agent works on r only), then r's tool call starts.
     Returns the virtual time when the agent is free again."""
+    extra = 0
+    if r.pending_fanout is not None:
+        now, extra = serve_fanout(r, now, a, llm, tok, call_idx)
+        call_idx += extra
     steps = {s.id: s for s in PROCESSES[r.pname]}
     ready = [s for s in steps.values() if s.id not in r.done and all(x in r.done for x in s.after)]
     listing = "\n".join(f"- {s.id}: {s.inst}; {s.text} (usually about {s.base_s / 60:.0f} min)" for s in ready)
     pending = (f"Request {r.rid}: protocol {r.pname}, trial {r.trial} of {r.trials}, "
                f"{len(r.done)} of {len(steps)} steps done.\nReady steps:\n{listing}\nYour reply:")
     ids = r.prompt.ids(pending, verify=(call_idx % a.verify_every == 0))
-    c = llm.complete(r.prompt.render(pending), r.rng.randrange(2 ** 31), [s.id for s in ready])
+    c, measured = timed_complete(llm, r.prompt.render(pending), r.rng.randrange(2 ** 31), [s.id for s in ready])
+    call_s = virtual_call_s(a, measured)
     out_ids = tok.ids(c.text)
     m = re.search(r"NEXT:\s*([A-Za-z0-9_]+)", c.text)
     step = steps[m.group(1)] if m and m.group(1) in {s.id for s in ready} else ready[0]
@@ -460,16 +530,21 @@ def serve_one(r, now, a, llm, tok, shared, log_rows, call_idx):
     req = dict(session_id=r.rid, request_id=r.rid, round_idx=len(r.calls), global_call=call_idx,
                arrival_time=now, block_hashes=block_hashes(ids), input_tokens=len(ids),
                output_tokens=len(out_ids), cached_prefix_tokens=c.cached_tokens, tool_calls=[],
-               trial=r.trial, protocol=r.pname, step=step.id)
+               trial=r.trial, protocol=r.pname, step=step.id,
+               llm_latency_s=call_s, measured_llm_s=round(measured, 4))
     r.prompt.add(f"{pending} {c.text}")             # the turn recorded is EXACTLY what was prompted plus the reply
-    free_at = now + a.call_s                          # agent busy for the (ASSUMED) model-call time
+    free_at = now + call_s                            # agent busy for the model-call time (ASSUMED --call-s unless measured)
     dur = lognormal(r.rng, step.base_s)
     start = max(free_at, shared.get(step.inst, 0.0)) if step.inst != "chemist" else free_at
     end = start + dur
     if step.inst != "chemist":
         shared[step.inst] = end                       # instruments are shared by all requests, first come first served
     status = "flagged" if verdict == "FLAG" else "ok"
-    req["tool_calls"].append(dict(name=step.id, start_time=start, duration_s=dur, status=status))
+    # declared = what a lab orchestrator would announce: the step's typical time, optionally with error.
+    # No random draw at sigma 0, so a default run consumes exactly the random numbers it always did.
+    declared = step.base_s * (math.exp(r.rng.gauss(0, a.declared_sigma)) if a.declared_sigma > 0 else 1.0)
+    req["tool_calls"].append(dict(name=step.id, start_time=start, duration_s=dur, status=status,
+                                  declared_duration_s=declared, queue_wait_s=start - free_at))
     readings, n_rows = make_readings(step.inst, step, dur, r.rng, anomaly=r.rng.random() < 0.04, n_sample=a.readings_per_step)
     for t, name, val in readings:
         log_rows.append((r.rid, len(r.calls), name, t, val))
@@ -485,7 +560,31 @@ def serve_one(r, now, a, llm, tok, shared, log_rows, call_idx):
             r.trial, r.done = r.trial + 1, set()
         else:
             r.finish = end
-    return free_at, c
+    if a.fanout > 1 and step.inst in ANALYSIS_INSTRUMENTS and r.finish is None:
+        r.pending_fanout = (step.id, step.inst)       # interpreted when the request is next served
+    return free_at, c, 1 + extra
+
+
+def arrival_times(a) -> list[float]:
+    """Start times for the non-default arrival modes (seconds, first request at 0).
+
+    Uses its own random stream, so it does not shift the numbers the experiments themselves draw.
+    """
+    if a.arrival_mode == "file":
+        with open(a.arrival_file) as f:
+            ts = sorted(float(x) for x in f.read().split())
+        if len(ts) < a.requests:
+            raise SystemExit(f"--arrival-file has {len(ts)} start times, need {a.requests}")
+        return [x - ts[0] for x in ts[:a.requests]]
+    # batch: groups of batch_min..batch_max at one moment; the gap between groups is stretched by
+    # the mean group size so the average start rate equals one per --mean-gap-min.
+    rng = random.Random(f"arrivals-{a.seed}")
+    mean_k = (a.batch_min + a.batch_max) / 2
+    out, t = [], 0.0
+    while len(out) < a.requests:
+        out += [t] * rng.randint(a.batch_min, a.batch_max)
+        t += rng.expovariate(1.0 / (a.mean_gap_min * 60 * mean_k))
+    return out[:a.requests]
 
 
 def main(a):
@@ -499,9 +598,12 @@ def main(a):
     if a.order == "random":
         order = [rng.choice(names) for _ in range(a.requests)]
     systems = {p: build_system_prompt(p) for p in set(order)}
+    starts = arrival_times(a) if a.arrival_mode != "random" else None
     reqs, t = [], 0.0
     for i, p in enumerate(order):
-        if i:
+        if starts is not None:
+            t = starts[i]
+        elif i:
             t += rng.expovariate(1.0 / (a.mean_gap_min * 60))      # ASSUMED arrival gaps (exponential)
         rr = random.Random(rng.randrange(2 ** 31))
         pr = Prompt(tok)
@@ -519,9 +621,10 @@ def main(a):
             now = min(r.next_ready for r in live)                   # agent idle until a request is ready
             continue
         r = min(cands, key=lambda x: (x.next_ready, x.rid))         # the request that has waited longest
-        now, c = serve_one(r, now, a, llm, tok, shared, log_rows, ncalls)
-        ncalls += 1
-        if ncalls % 25 == 0:
+        before = ncalls
+        now, c, made = serve_one(r, now, a, llm, tok, shared, log_rows, ncalls)
+        ncalls += made
+        if ncalls // 25 != before // 25:
             print(f"  call {ncalls}: {r.rid} ({r.pname}) prompt {r.calls[-1]['input_tokens']} tok, cached {c.cached_tokens}, "
                   f"virtual time {now / 3600:.1f} h, requests done {sum(x.finish is not None for x in reqs)}/{len(reqs)}", flush=True)
     import os
@@ -538,12 +641,18 @@ def main(a):
         generated_utc=time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()),
         wall_seconds=round(time.time() - t0, 1), args=vars(a), tokenizer=tok.name, fake_model=a.fake,
         system_prompt_tokens={p: len(tok.ids(systems[p])) for p in sorted(systems)}, tok_per_block=TOK_PER_BLOCK,
-        assumptions="durations: ASSUMED base medians per step (lab_mid), lognormal sigma 0.3; request arrival gaps: ASSUMED exponential "
-                    f"mean {a.mean_gap_min} min; agent time per model call: ASSUMED {a.call_s} s (virtual clock); "
-                    "agent serves one request per model call, longest-waiting ready request first; a finished request releases its cache",
+        assumptions="durations: ASSUMED base medians per step (lab_mid), lognormal sigma 0.3; "
+                    + ({"random": f"request arrival gaps: ASSUMED exponential mean {a.mean_gap_min} min; ",
+                        "batch": f"request arrivals: ASSUMED batches of {a.batch_min}-{a.batch_max} at once, average one per {a.mean_gap_min} min; ",
+                        "file": f"request arrivals: start times read from {a.arrival_file}; "}[a.arrival_mode])
+                    + (f"agent time per model call: ASSUMED {a.call_s} s (virtual clock); " if a.call_time == "fixed"
+                       else "agent time per model call: MEASURED vLLM wall time; ")
+                    + (f"after analysis steps the agent sends {a.fanout} parallel calls; " if a.fanout > 1 else "")
+                    + f"declared step time = typical time x lognormal(sigma {a.declared_sigma}); "
+                    + "agent serves one request per model call, longest-waiting ready request first; a finished request releases its cache",
         readings="synthetic values; field names from Uni-Lab-OS 0.12.3 virtual devices (code scan); "
                  "plate_reader and electrolyzer are NOT in Uni-Lab-OS; no hardware involved",
-        calls_per_step=1, difference_from_E3="one model call per step instead of planner + safety checker",
+        calls_per_step=(1 if a.fanout <= 1 else f"1, plus {a.fanout} parallel calls after each analysis step"), difference_from_E3="one model call per step instead of planner + safety checker",
         total_calls=ncalls,
         requests=[dict(request_id=r.rid, process=r.pname, arrival_s=r.arrival, finish_s=r.finish, trials=r.trials,
                        calls=len(r.calls), truncated=r.truncated, tool_wait_s=round(r.tool_s),
@@ -577,5 +686,15 @@ if __name__ == "__main__":
     ap.add_argument("--max-tokens", type=int, default=160)
     ap.add_argument("--seed", type=int, default=0)
     ap.add_argument("--verify-every", type=int, default=20)
+    ap.add_argument("--arrival-mode", choices=["random", "batch", "file"], default="random",
+                    help="random = original exponential gaps; batch = groups arriving together; file = --arrival-file")
+    ap.add_argument("--batch-min", type=int, default=2)
+    ap.add_argument("--batch-max", type=int, default=6)
+    ap.add_argument("--arrival-file", help="start times in seconds, one per line (for --arrival-mode file)")
+    ap.add_argument("--fanout", type=int, default=1, help="parallel calls after each analysis step (1 = off)")
+    ap.add_argument("--declared-sigma", type=float, default=0.0,
+                    help="lognormal error on the declared step time (0 = the step's typical time exactly)")
+    ap.add_argument("--call-time", choices=["fixed", "measured"], default="fixed",
+                    help="virtual time per model call: fixed --call-s, or the measured vLLM wall time")
     ap.add_argument("--out", required=True)
     main(ap.parse_args())

@@ -8,26 +8,45 @@
 # verify-every 1: every prompt is tokenized in full (exact token ids); the smoke test showed the shortcut (tokenize pieces, then join) can differ.
 # Other GPU types: swap h100 for a100 or h200. Calls are one at a time, so memory is not the limit.
 #
+# Settings (pass with --export=ALL,NAME=value,...). Defaults are the 2026-11-20 plan:
+#   REQUESTS=120  SEED=0  GAP_MIN=20 (average minutes between request starts; 60/15/3 = slight/moderate/high pressure)
+#   PROCESSES=the 4 that share instruments  ARRIVAL_MODE=random|batch|file (ARRIVAL_FILE for file)
+#   FANOUT=1 (K>1: K parallel calls after each analysis step)  DECLARED_SIGMA=0  CALL_TIME=fixed|measured
+# Example, moderate pressure, seed 1, bursty:
+#   sbatch --account=coc --qos=coc-ice --partition=ice-gpu --gres=gpu:h100:1 \
+#          --export=ALL,GAP_MIN=15,SEED=1,ARRIVAL_MODE=batch run_e6.sbatch
+#
 #SBATCH --job-name=edgekv-e6
 #SBATCH --cpus-per-task=8
 #SBATCH --mem=64G
-#SBATCH --time=02:00:00
+#SBATCH --time=08:00:00
 #SBATCH --output=slurm-%j.out
 set -uo pipefail
 cd "${SLURM_SUBMIT_DIR:-$(dirname "$0")}"
 source ./ice_env.sh
 export VLLM_USE_FLASHINFER_SAMPLER=0   # H100 + FlashInfer sampler failed to start in job 6301846
 
-REQUESTS=${REQUESTS:-12}           # requests in the stream (cycled through the 6 processes)
+REQUESTS=${REQUESTS:-120}          # requests in the stream (cycled through PROCESSES)
 TRIALS_MAX=${TRIALS_MAX:-4}        # a request repeats its protocol 1..TRIALS_MAX times (bigger context)
-MAXCALLS=${MAXCALLS:-3000}
+MAXCALLS=${MAXCALLS:-8000}         # 120 requests need ~3,500 calls (~4,300 with FANOUT=3); 3,000 cut runs short
+SEED=${SEED:-0}
+GAP_MIN=${GAP_MIN:-20}
+PROCESSES=${PROCESSES:-grignard_workup,recrystallization,two_step_synthesis,electrolyte_foundry}
+ARRIVAL_MODE=${ARRIVAL_MODE:-random}
+FANOUT=${FANOUT:-1}
+DECLARED_SIGMA=${DECLARED_SIGMA:-0}
+CALL_TIME=${CALL_TIME:-fixed}
 if [ "${SMOKE:-0}" = "1" ]; then REQUESTS=2; TRIALS_MAX=1; MAXCALLS=15; fi
-OUT=results/job_${SLURM_JOB_ID:-local}$([ "${SMOKE:-0}" = "1" ] && echo _smoke)
+EXTRA=()
+[ "$ARRIVAL_MODE" = "file" ] && EXTRA+=(--arrival-file "${ARRIVAL_FILE:?ARRIVAL_MODE=file needs ARRIVAL_FILE}")
+OUT=results/job_${SLURM_JOB_ID:-local}_gap${GAP_MIN}_${ARRIVAL_MODE}_fan${FANOUT}_seed${SEED}$([ "${SMOKE:-0}" = "1" ] && echo _smoke)
 mkdir -p "$OUT"
 PORT=$(( 20000 + ${SLURM_JOB_ID:-0} % 20000 ))
 SNAP=$(ls -d "$HF_HOME"/hub/models--${MODEL//\//--}/snapshots/* 2>/dev/null | head -1)
 
 echo "== $(date -Is) job ${SLURM_JOB_ID:-local} on $(hostname) requests=$REQUESTS trials_max=$TRIALS_MAX max_calls=$MAXCALLS"
+echo "   seed=$SEED gap_min=$GAP_MIN arrival=$ARRIVAL_MODE fanout=$FANOUT declared_sigma=$DECLARED_SIGMA call_time=$CALL_TIME"
+echo "   processes=$PROCESSES"
 nvidia-smi --query-gpu=name,memory.total --format=csv
 [ -n "$SNAP" ] || { echo "model $MODEL not found in $HF_HOME"; exit 3; }
 
@@ -48,7 +67,10 @@ done
 echo "== $(date -Is) server up"
 
 "$PY" labgen_large.py --url "http://127.0.0.1:$PORT" --model qwen --requests "$REQUESTS" \
-    --trials-max "$TRIALS_MAX" --max-calls "$MAXCALLS" --seed 0 --verify-every 1 --out "$OUT" 2>&1 | tee "$OUT/generator.log"
+    --trials-max "$TRIALS_MAX" --max-calls "$MAXCALLS" --seed "$SEED" --verify-every 1 \
+    --processes "$PROCESSES" --mean-gap-min "$GAP_MIN" --arrival-mode "$ARRIVAL_MODE" --fanout "$FANOUT" \
+    --declared-sigma "$DECLARED_SIGMA" --call-time "$CALL_TIME" "${EXTRA[@]}" \
+    --out "$OUT" 2>&1 | tee "$OUT/generator.log"
 echo "== $(date -Is) generator exit ${PIPESTATUS[0]}"
 cp "$0" "$OUT/run_e6.sbatch.copy" 2>/dev/null
 kill $SERVER_PID 2>/dev/null; wait $SERVER_PID 2>/dev/null

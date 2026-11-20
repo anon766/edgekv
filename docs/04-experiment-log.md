@@ -2632,3 +2632,37 @@ blocks that could not be inserted are simply never cached, so the hit-rate colum
 comparable across these two policies. Needs Masih: either the policy genuinely deadlocks under
 pressure when every leaf has a predicted return (LabGen declares one for every step, unlike
 AgentX), or the eligibility path needs a fallback. Not diagnosed here.
+
+---
+
+## 2026-11-20 — malhar (Claude session) — E6 LabGen — generator options for pressure levels and bursts
+
+**Why.** The 18 Nov integration showed the 12-request E6 trace never fills GPU memory, and that
+policy comparisons at higher session counts rely on copying those 12 requests. Plan agreed with
+the team on 19 Nov: regenerate on ICE with 120 distinct requests, 4 processes that share
+instruments, three pressure levels, and optional bursts.
+
+**What changed (branch `mj/labgen-sweep-integration`).** `labgen_large.py`: `--arrival-mode
+random|batch|file`, `--fanout K` (K parallel calls after analyzer/plate-reader steps),
+`--declared-sigma` (records `declared_duration_s` = the step's typical time × lognormal error),
+`--call-time fixed|measured` (records `measured_llm_s`; `llm_latency_s` = the value the virtual
+clock used), and `queue_wait_s` on every tool call. `run_e6.sbatch`: SEED, GAP_MIN, PROCESSES
+(default: grignard_workup, recrystallization, two_step_synthesis, electrolyte_foundry),
+ARRIVAL_MODE, FANOUT, DECLARED_SIGMA, CALL_TIME; REQUESTS 120, MAXCALLS 8000, 8 h. `base.py`:
+`ToolCallContext.declared_duration_s` (optional, default None). `malhar_bridge.py` passes it.
+All options default off: a default fake-mode run is identical to the old script on all 355 records
+apart from the new fields. 3 tests added; suite 163 passed, same 3 environmental failures.
+
+**Fake-mode checks (regex tokenizer, fake model — plumbing only, not results).** 120 requests,
+GAP_MIN 15: ~3,500 calls (4,334 with FANOUT 3), so the old MAXCALLS 3000 would have truncated
+every 120-request run. ~40 % of steps waited for an instrument with the 4-process shortlist.
+
+**Finding worth checking on real traces.** `return_aware_drop` reported `blocked` = 0 on 120
+*distinct* fake requests (Jetson and 3090, campus link), but 722 / 146 when 12 fake requests were
+tiled to 120. Tiled copies start at exactly their originals' times with identical step times
+(the bridge offsets block IDs, not times), so ten identical sessions arrive together. The 18 Nov
+`blocked` counts (2,521 / 1,434) were all on tiled sessions, so they may be a tiling artefact
+rather than a property of the policy. Not yet confirmed on a real-model trace.
+
+**Failures / notes.** None of the fake runs failed. The sbatch was dry-run locally with the vLLM
+server stubbed out; it has not yet run on ICE.
