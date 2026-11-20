@@ -2706,3 +2706,21 @@ backlog, not the start rate — which is why gaps 15 and 3 look alike (average l
 31.5 GiB). The earlier resampled estimate (7 / 19 / 31 GiB) under-estimated gap 60 for the same
 reason. Decide before citing: more instrument copies, fewer processes per instrument, or an
 admission rule.
+
+**Follow-up, same day — instrument copies.** Team choice (malhar): keep memory pressure coming from
+sessions being online, not from instrument backlog, so add instrument copies. New
+`--instrument-copies N` (sbatch `COPIES`, default 1; a step takes the copy that frees first). With
+N=1 the trace is identical to before apart from the two wall-clock fields (`start_time`,
+`measured_llm_s`). Fake-model sweep, 120 requests, shortlist, random arrivals, seed 0 (the fake
+model reproduces the real traces' timing exactly at N=1; its KV is ~25% lower because fake replies
+are shorter, so real GiB ≈ fake × 1.33):
+
+| gap | copies for queue ≤ 3 % | live KV avg / peak (fake GiB) | peak live sessions |
+|---|---|---|---|
+| 60 | 4 | 3.1 / 6.6 | 15 |
+| 15 | 12 | 8.4 / 15.6 | 37 |
+| 3  | 24 | 15.8 / 31.4 | 96 |
+
+At 24 copies all three gaps queue ≤ 3 %, so a single setting (COPIES=24) makes the start gap the
+only thing setting pressure. 24 copies is not a realistic lab; it stands for "instruments are never
+the bottleneck". Not yet run with the real model.

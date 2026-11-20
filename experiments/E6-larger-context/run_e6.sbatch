@@ -11,7 +11,7 @@
 # Settings (pass with --export=ALL,NAME=value,...). Defaults are the 2026-11-20 plan:
 #   REQUESTS=120  SEED=0  GAP_MIN=20 (average minutes between request starts; 60/15/3 = slight/moderate/high pressure)
 #   PROCESSES=the 4 that share instruments  ARRIVAL_MODE=random|batch|file (ARRIVAL_FILE for file)
-#   FANOUT=1 (K>1: K parallel calls after each analysis step)  DECLARED_SIGMA=0  CALL_TIME=fixed|measured
+#   COPIES=1 (identical copies of every instrument)  FANOUT=1 (K>1: K parallel calls after each analysis step)  DECLARED_SIGMA=0  CALL_TIME=fixed|measured
 # Example, moderate pressure, seed 1, bursty:
 #   sbatch --account=coc --qos=coc-ice --partition=ice-gpu --gres=gpu:h100:1 \
 #          --export=ALL,GAP_MIN=15,SEED=1,ARRIVAL_MODE=batch run_e6.sbatch
@@ -34,19 +34,20 @@ GAP_MIN=${GAP_MIN:-20}
 PROCESSES=${PROCESSES:-grignard_workup,recrystallization,two_step_synthesis,electrolyte_foundry}
 ARRIVAL_MODE=${ARRIVAL_MODE:-random}
 FANOUT=${FANOUT:-1}
+COPIES=${COPIES:-1}
 DECLARED_SIGMA=${DECLARED_SIGMA:-0}
 CALL_TIME=${CALL_TIME:-fixed}
 if [ "${SMOKE:-0}" = "1" ]; then REQUESTS=2; TRIALS_MAX=1; MAXCALLS=15; fi
 EXTRA=()
 [ "$ARRIVAL_MODE" = "file" ] && EXTRA+=(--arrival-file "${ARRIVAL_FILE:?ARRIVAL_MODE=file needs ARRIVAL_FILE}")
 [ "$ARRIVAL_MODE" = "batch" ] && EXTRA+=(--batch-min "${BATCH_MIN:-2}" --batch-max "${BATCH_MAX:-6}" --batch-spread-min "${BATCH_SPREAD:-0.5}")
-OUT=results/job_${SLURM_JOB_ID:-local}_gap${GAP_MIN}_${ARRIVAL_MODE}_fan${FANOUT}_seed${SEED}$([ "${SMOKE:-0}" = "1" ] && echo _smoke)
+OUT=results/job_${SLURM_JOB_ID:-local}_gap${GAP_MIN}_${ARRIVAL_MODE}_fan${FANOUT}_cp${COPIES}_seed${SEED}$([ "${SMOKE:-0}" = "1" ] && echo _smoke)
 mkdir -p "$OUT"
 PORT=$(( 20000 + ${SLURM_JOB_ID:-0} % 20000 ))
 SNAP=$(ls -d "$HF_HOME"/hub/models--${MODEL//\//--}/snapshots/* 2>/dev/null | head -1)
 
 echo "== $(date -Is) job ${SLURM_JOB_ID:-local} on $(hostname) requests=$REQUESTS trials_max=$TRIALS_MAX max_calls=$MAXCALLS"
-echo "   seed=$SEED gap_min=$GAP_MIN arrival=$ARRIVAL_MODE fanout=$FANOUT declared_sigma=$DECLARED_SIGMA call_time=$CALL_TIME"
+echo "   seed=$SEED gap_min=$GAP_MIN arrival=$ARRIVAL_MODE fanout=$FANOUT copies=$COPIES declared_sigma=$DECLARED_SIGMA call_time=$CALL_TIME"
 echo "   processes=$PROCESSES"
 nvidia-smi --query-gpu=name,memory.total --format=csv
 [ -n "$SNAP" ] || { echo "model $MODEL not found in $HF_HOME"; exit 3; }
@@ -69,7 +70,7 @@ echo "== $(date -Is) server up"
 
 "$PY" labgen_large.py --url "http://127.0.0.1:$PORT" --model qwen --requests "$REQUESTS" \
     --trials-max "$TRIALS_MAX" --max-calls "$MAXCALLS" --seed "$SEED" --verify-every 1 \
-    --processes "$PROCESSES" --mean-gap-min "$GAP_MIN" --arrival-mode "$ARRIVAL_MODE" --fanout "$FANOUT" \
+    --processes "$PROCESSES" --mean-gap-min "$GAP_MIN" --arrival-mode "$ARRIVAL_MODE" --fanout "$FANOUT" --instrument-copies "$COPIES" \
     --declared-sigma "$DECLARED_SIGMA" --call-time "$CALL_TIME" "${EXTRA[@]}" \
     --out "$OUT" 2>&1 | tee "$OUT/generator.log"
 echo "== $(date -Is) generator exit ${PIPESTATUS[0]}"

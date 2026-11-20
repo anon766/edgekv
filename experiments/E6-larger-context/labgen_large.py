@@ -535,16 +535,25 @@ def serve_one(r, now, a, llm, tok, shared, log_rows, call_idx):
     r.prompt.add(f"{pending} {c.text}")             # the turn recorded is EXACTLY what was prompted plus the reply
     free_at = now + call_s                            # agent busy for the model-call time (ASSUMED --call-s unless measured)
     dur = lognormal(r.rng, step.base_s)
-    start = max(free_at, shared.get(step.inst, 0.0)) if step.inst != "chemist" else free_at
-    end = start + dur
+    copy = None
     if step.inst != "chemist":
-        shared[step.inst] = end                       # instruments are shared by all requests, first come first served
+        # each instrument has --instrument-copies identical copies; a step takes the copy that frees first
+        # (first come first served). With 1 copy this is exactly the old single queue.
+        q = shared.setdefault(step.inst, [0.0] * a.instrument_copies)
+        copy = min(range(len(q)), key=q.__getitem__)
+        start = max(free_at, q[copy])
+    else:
+        start = free_at
+    end = start + dur
+    if copy is not None:
+        q[copy] = end
     status = "flagged" if verdict == "FLAG" else "ok"
     # declared = what a lab orchestrator would announce: the step's typical time, optionally with error.
     # No random draw at sigma 0, so a default run consumes exactly the random numbers it always did.
     declared = step.base_s * (math.exp(r.rng.gauss(0, a.declared_sigma)) if a.declared_sigma > 0 else 1.0)
     req["tool_calls"].append(dict(name=step.id, start_time=start, duration_s=dur, status=status,
-                                  declared_duration_s=declared, queue_wait_s=start - free_at))
+                                  declared_duration_s=declared, queue_wait_s=start - free_at,
+                                  instrument_copy=copy))
     readings, n_rows = make_readings(step.inst, step, dur, r.rng, anomaly=r.rng.random() < 0.04, n_sample=a.readings_per_step)
     for t, name, val in readings:
         log_rows.append((r.rid, len(r.calls), name, t, val))
@@ -656,6 +665,7 @@ def main(a):
                     + (f"agent time per model call: ASSUMED {a.call_s} s (virtual clock); " if a.call_time == "fixed"
                        else "agent time per model call: MEASURED vLLM wall time; ")
                     + (f"after analysis steps the agent sends {a.fanout} parallel calls; " if a.fanout > 1 else "")
+                    + f"each instrument has {a.instrument_copies} identical cop{'y' if a.instrument_copies == 1 else 'ies'}, first come first served; "
                     + f"declared step time = typical time x lognormal(sigma {a.declared_sigma}); "
                     + "agent serves one request per model call, longest-waiting ready request first; a finished request releases its cache",
         readings="synthetic values; field names from Uni-Lab-OS 0.12.3 virtual devices (code scan); "
@@ -701,6 +711,8 @@ if __name__ == "__main__":
     ap.add_argument("--batch-spread-min", type=float, default=0.0,
                     help="batch mode: mean minutes between starts inside a group (0 = all at once)")
     ap.add_argument("--arrival-file", help="start times in seconds, one per line (for --arrival-mode file)")
+    ap.add_argument("--instrument-copies", type=int, default=1,
+                    help="identical copies of every instrument (1 = one shared queue per instrument, as before)")
     ap.add_argument("--fanout", type=int, default=1, help="parallel calls after each analysis step (1 = off)")
     ap.add_argument("--declared-sigma", type=float, default=0.0,
                     help="lognormal error on the declared step time (0 = the step's typical time exactly)")
