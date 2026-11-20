@@ -2737,3 +2737,7 @@ Failure: first submission (jobs 7203081–86) omitted the GPU flags, because `ru
 and were cancelled (7203081/82 had started; their result folders hold only a failed vLLM start).
 Resubmitted with `--account=coc --qos=coc-ice --partition=ice-gpu --gres=gpu:a100:1`, COPIES=24, seed 0:
 random 7203097 / 98 / 99 and batch 7203100 / 01 / 02 for gaps 60 / 15 / 3.
+A100 jobs waited 1 h 45 min on Priority with no start estimate, so the same six runs were also
+submitted on L40S (`--gres=gpu:l40s:1`), A100 jobs kept: random 7205116 / 17 / 18 and batch
+7205119 / 20 / 21 for gaps 60 / 15 / 3. The two GPU sets double as a hardware check; vLLM's pool
+size differs between them, so the simulator check must read each job's own pool from its log.
