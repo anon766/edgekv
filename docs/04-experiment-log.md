@@ -2861,3 +2861,38 @@ keep "e6" in their paths.
 Also checked Dax's point 1 on this branch: the `native` regime keeps the declared-time error
 (`pred_declared_s0` on the seed-0 gap-3 L40S trace: declared_n 3,377, hit 47.24 % vs 48.12 % exact),
 because `one_cell` only drops the error in `coding`. integrate-masih has no `native` regime.
+
+---
+
+## 2026-11-22 — Claude session — E7: how much planned-time error the declared-return policy tolerates
+
+**What.** Dax's declared-return retention policy (`PredictedReuseDrop("declared")`, already on this
+branch) with error levels beyond his ±10 % model, added by
+`experiments/E7-larger-context/declared_error_sweep.py` (extra registry entries only; nothing in
+`src/` changed): e ~ U(−X, +X) on every step, no tail, X = 10/20/30/50/100 %, 3 error seeds each; and a
+fixed bias, every step declared 30 % early (e = −0.30) or 30 % late (+0.30). Native regime (error
+confirmed applied: declared_n 3,772 per cell, mean e ≈ 0 for the uniform arms). The six L40S
+random-arrival 24-copy traces (seeds 0–2, gaps 15 / 3), Orin 8G and RTX 3090, campus link: 216 cells.
+
+**Results** — hit %, mean over workload seeds (× error seeds); "kept" = (arm − LRU) / (exact − LRU):
+
+| arm | Orin g15 | Orin g3 | 3090 g15 | 3090 g3 | kept |
+|---|---|---|---|---|---|
+| LRU | 37.1 | 22.8 | 59.6 | 39.1 | — |
+| return-aware (Masih, TRUE times) | 51.6 | 39.2 | 72.7 | 58.5 | 72–79 % |
+| exact declared time | 57.3 | 44.4 | 77.8 | 63.7 | 100 % |
+| ±10 % | 56.8 | 44.0 | 77.4 | 63.2 | 97–98 % |
+| ±20 % | 56.2 | 43.4 | 77.0 | 62.6 | 94–96 % |
+| ±30 % | 55.6 | 42.9 | 76.7 | 62.1 | 91–94 % |
+| ±50 % | 54.4 | 41.5 | 75.8 | 61.0 | 85–89 % |
+| ±100 % | 50.7 | 36.8 | 73.4 | 57.0 | 65–76 % |
+| all 30 % early | 52.3 | 39.8 | 73.6 | 58.5 | 75–79 % |
+| all 30 % late | 57.2 | 44.2 | 77.8 | 63.6 | 99–100 % |
+
+Random error costs little: ±50 % still keeps ~85–89 % of the gain, and only ±100 % falls to the
+level of Masih's policy with true times. A systematic UNDER-estimate (steps run longer than
+declared) costs 21–25 % of the gain; an over-estimate costs nothing. Likely mechanism, not yet
+checked with an eviction log: once a step overruns its declaration the session looks overdue and
+the policy no longer ranks it by return time (`declared_noise_diag.py` on integrate-masih reads
+victims' fates and could confirm). Spread across error seeds is small (sd across 9 runs ≈ the
+workload-seed sd). Uniform error shape and the bias levels are assumptions; random arrivals only.
