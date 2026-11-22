@@ -2778,3 +2778,33 @@ are far lower than in the 1-copy runs (Orin gap 3: 25 % vs 73 %): with single in
 live sessions sat in queues and only a few were making calls, so the working set was small; with
 24 copies ~96 sessions step every few minutes. return-aware gains up to 17 pt here but still reads
 TRUE step times (oracle). Burstiness changes hit rate by a few points either way; single seed.
+
+---
+
+## 2026-11-22 — malhar (ICE) + Claude session — E6 LabGen — seeds 1 and 2
+
+**Runs.** L40S, COPIES=24, seeds 1 and 2, random and batch, gaps 60 / 15 / 3: jobs 7233043–54,
+all complete (120 sessions; 3,824 / 3,748 calls for seed 1 random / batch, 3,892 / 3,628 for seed 2).
+Queueing 0–4 %. Live KV avg / peak (random): 5.4 / 10.7, 14.1 / 27.9, 24.5 / 51.8 GiB (seed 1);
+4.8 / 12.5, 12.7 / 29.6, 22.4 / 51.0 GiB (seed 2) — larger than seed 0.
+
+**Simulator vs vLLM.** Within 0.05–0.34 pt on all 12; vLLM evicted in 6 of them (79.4–94.4 %).
+Running total: 24 of 24 runs within 0.35 pt, 8 with real evictions.
+
+**Pressure sweep, 3 seeds** (L40S traces 7205116–21 + 7233043–54; mean ± sd over seeds; LRU hit
+rate and return-aware gain in points):
+
+| device | arrivals | gap 60 | gap 15 | gap 3 |
+|---|---|---|---|---|
+| Jetson Orin 8G | random | 74.5±6.2, +4.9±2.1 | 37.1±3.9, +14.5±0.8 | 22.8±2.2, +16.4±0.5 |
+| Jetson Orin 8G | batch  | 75.4±3.5, +5.0±0.8 | 41.4±4.8, +13.9±0.9 | 24.2±1.8, +16.3±0.6 |
+| RTX 3090 | random | 93.1±2.0, +0.3±0.5 | 59.6±4.9, +13.1±1.5 | 39.1±3.9, +19.4±1.3 |
+| RTX 3090 | batch  | 93.0±1.3, +0.4±0.4 | 66.6±6.8, +10.8±2.9 | 40.7±2.4, +19.2±0.5 |
+| Jetson AGX 64G | random | no pressure | no pressure | 91.9±1.5, +1.4±0.9 |
+| Jetson AGX 64G | batch  | no pressure | no pressure | 93.2±1.3, +0.8±0.6 |
+| A100 80G | both | no pressure | no pressure | no pressure |
+
+`blocked` = 0 in all 192 cells (seeds 0–2). The return-aware gain is stable across seeds (sd ≤ 3
+pt); absolute LRU hit rates move 2–7 pt between seeds. Random vs batch differences are inside the
+seed spread at n = 3 — no burstiness effect can be claimed yet. return-aware still reads TRUE step
+times (oracle); its gain is an upper bound until it uses `declared_duration_s`.
