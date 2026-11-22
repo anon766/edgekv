@@ -2741,3 +2741,40 @@ A100 jobs waited 1 h 45 min on Priority with no start estimate, so the same six 
 submitted on L40S (`--gres=gpu:l40s:1`), A100 jobs kept: random 7205116 / 17 / 18 and batch
 7205119 / 20 / 21 for gaps 60 / 15 / 3. The two GPU sets double as a hardware check; vLLM's pool
 size differs between them, so the simulator check must read each job's own pool from its log.
+
+---
+
+## 2026-11-21 — malhar (ICE) + Claude session — E6 LabGen — 24-copy traces
+
+**Runs.** 12 jobs, all complete (120 sessions, real model, COPIES=24, seed 0): A100 random 7203097–99,
+A100 batch 7203100–02, L40S random 7205116–18, L40S batch 7205119–21, gaps 60 / 15 / 3 min.
+Random runs 3,497 calls, batch runs 3,473. Trace data in `~/experiments/E6-gpu-comparison-20261120-010146/a100/results`
+on ICE (not in git). vLLM pool: A100 ~1.06 M tokens (56.5 GiB; an 80 GB card, unlike the
+388,672-token A100 of 7187173–75), L40S 472,192 tokens (25.2 GiB).
+
+**Instruments no longer the bottleneck.** Queueing 0 / 0 / 3 % of step time; median experiment
+5.6–6.3 h. Live KV avg / peak 4.1 / 9.1, 11.3 / 20.7, 21.2 / 41.9 GiB (random) — as predicted
+from the fake-model sweep. Batch arrivals raise peak live sessions at gap 15 (43 vs 36) and peak
+KV at gap 3 (45 vs 42 GiB); averages barely move.
+
+**Simulator vs vLLM.** Each job replayed at its own pool size (server_only, lru_drop): within
+0.2–0.35 pt on all 12. Only L40S gap 3 evicted in vLLM: 85.37 vs 85.12 (random), 84.34 vs 84.15 (batch).
+
+**A100 vs L40S traces.** Identical timing (virtual clock); only 7–8 % of prompts identical
+(model replies differ by GPU). Sweep results agree within 0.2 pt, so they do not depend on the
+exact replies.
+
+**Pressure sweep** (edge_gpu, campus link, LRU → return-aware drop, A100-trace numbers):
+
+| device | gap 60 random / batch | gap 15 random / batch | gap 3 random / batch |
+|---|---|---|---|
+| Jetson Orin 8G | 81.7→84.1 / 77.1→81.4 | 41.6→55.8 / 42.0→55.8 | 25.5→42.2 / 25.0→40.9 |
+| RTX 3090 | 95.0→94.9 / 94.0→94.0 | 65.2→76.8 / 67.6→77.7 | 43.7→61.7 / 41.8→60.7 |
+| Jetson AGX 64G | no pressure | no pressure | 93.8→94.1 / 92.6→93.7 |
+| A100 80G | no pressure | no pressure | no pressure |
+
+`blocked` = 0 in all 96 cells. The gap now sets pressure as intended. Hit rates under pressure
+are far lower than in the 1-copy runs (Orin gap 3: 25 % vs 73 %): with single instruments most
+live sessions sat in queues and only a few were making calls, so the working set was small; with
+24 copies ~96 sessions step every few minutes. return-aware gains up to 17 pt here but still reads
+TRUE step times (oracle). Burstiness changes hit rate by a few points either way; single seed.
