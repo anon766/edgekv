@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Replay an E6 trace through an LRU prefix cache; compare with vLLM's cached_prefix_tokens."""
+"""Replay an E7 trace through an LRU prefix cache; compare with vLLM's cached_prefix_tokens."""
 import json, os, sys, argparse
 from collections import OrderedDict, Counter
 

@@ -96,7 +96,7 @@ def vllm_kv_budget(device: str) -> float:
 LINKS = ["campus_wan_phoenix", "campus_wan_ice", "constrained_100m", "constrained_10m"]
 
 # "native" (2026-11-18): replay a trace with its OWN durations, retiming nothing. Added
-# for the E6 LabGen trace, whose gaps are already lab-scale and are sampled per STEP
+# for the E7 LabGen trace, whose gaps are already lab-scale and are sampled per STEP
 # (heatchill hours, filter minutes) with real shared-instrument queueing. Retiming it
 # onto a regime redraws every gap from one distribution and destroys the tool-name ->
 # duration correlation that trace_profile_by_tool, residual_life_estimator and any
@@ -206,7 +206,7 @@ def _arrival_window(value: str):
     """`--arrival-window none` keeps a trace's own arrival process.
 
     rescale_arrivals() gives every session a uniform-random start in [0, window), which
-    for the E6 LabGen trace discards its generated exponential arrival stream. That is a
+    for the E7 LabGen trace discards its generated exponential arrival stream. That is a
     sensitivity axis worth having, but it must be opt-in rather than silently applied to
     every run, so --trace defaults it off.
     """
@@ -464,7 +464,7 @@ def main() -> None:
     ap.add_argument("--dry-run", action="store_true")
     a = ap.parse_args()
 
-    # --trace changes two defaults, because the E6 LabGen trace carries its own durations
+    # --trace changes two defaults, because the E7 LabGen trace carries its own durations
     # and its own arrival process and both would otherwise be overwritten. An explicit flag
     # always wins, so an AgentX sweep with no --trace behaves exactly as before.
     if a.arrival_window is _UNSET:

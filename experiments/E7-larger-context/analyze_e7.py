@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Plot the E6 request stream: per-request context vs time, the sum of live contexts against edge memory,
+"""Plot the E7 request stream: per-request context vs time, the sum of live contexts against edge memory,
 and the fetch-versus-recompute tipping point.  Also counts tier moves under ONE simple policy (LRU-demote).
 
 What the trace is: a stream of lab requests (Grignard, recrystallization, ...) served one model call at a time
@@ -21,7 +21,7 @@ Fetch    = RTT + tokens * KV_BYTES_PER_TOKEN * 8 / link_bits_per_s     (bytes x 
 Recompute= prefill time of the same tokens on the server GPU (L40S, Qwen2.5-7B, calibration/pace_gpu.yaml).
            Primary fit = quadratic (4% max error); the power law the simulator uses (up to 26.6% error) is the other edge of a band.
 
-Usage:  python analyze_e6.py --trace RESULT_DIR --out plot.png [--edge-gib 1,2,4]
+Usage:  python analyze_e7.py --trace RESULT_DIR --out plot.png [--edge-gib 1,2,4]
 """
 import argparse
 import json

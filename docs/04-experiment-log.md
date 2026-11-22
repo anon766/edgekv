@@ -2846,3 +2846,18 @@ not run; it needs a GPU.
 
 **Naming clash.** integrate-masih has `experiments/E6-edgekv-vllm`; this branch has
 `experiments/E6-larger-context`. One should be renumbered before any merge.
+
+---
+
+## 2026-11-22 — rename: E6-larger-context → E7-larger-context
+
+Agreed with Dax: `integrate-masih` already has `experiments/E6-edgekv-vllm`, so this branch's LabGen
+experiment becomes E7. Moved `experiments/E6-larger-context` → `experiments/E7-larger-context`,
+`results/e6` → `results/e7`, `run_e6.sbatch` → `run_e7.sbatch`, `analyze_e6.py` → `analyze_e7.py`;
+manifest names `labgen-e6-*` → `labgen-e7-*` (files and sha256 unchanged). Earlier entries in this
+log keep the name E6 as written. ICE job folders and the `results/job_*` names produced before today
+keep "e6" in their paths.
+
+Also checked Dax's point 1 on this branch: the `native` regime keeps the declared-time error
+(`pred_declared_s0` on the seed-0 gap-3 L40S trace: declared_n 3,377, hit 47.24 % vs 48.12 % exact),
+because `one_cell` only drops the error in `coding`. integrate-masih has no `native` regime.

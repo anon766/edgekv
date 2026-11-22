@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""LabGen, larger-context version (E6).  A STREAM OF LAB REQUESTS arriving at ONE edge agent.
+"""LabGen, larger-context version (E7; was E6 until 2026-11-22).  A STREAM OF LAB REQUESTS arriving at ONE edge agent.
 
 THE WORKLOAD (what the user asked for, Oct 16):
   * A request is one lab process run: Grignard workup, recrystallization, serial dilution, ...
@@ -11,7 +11,7 @@ THE WORKLOAD (what the user asked for, Oct 16):
     call (minutes to hours), the agent serves another request that is ready. So several requests
     are live at once and their caches add up.
   * When the caches together are bigger than edge memory, some move to the next tier (the server).
-    This script writes the requests and their contexts. analyze_e6.py adds up the live caches,
+    This script writes the requests and their contexts. analyze_e7.py adds up the live caches,
     draws edge-memory lines and counts the moves (LRU-demote, characterization only).
   * A finished request releases its cache (ASSUMPTION, not confirmed).
 
@@ -48,7 +48,7 @@ plus three extra fields per record that nothing old reads):
   * `queue_wait_s` on every tool call: how long the step waited for its instrument to be free.
 
 Usage:
-  python labgen_large.py --fake --requests 12 --out /tmp/e6_fake            # no GPU, fake model
+  python labgen_large.py --fake --requests 12 --out /tmp/e7_fake            # no GPU, fake model
   python labgen_large.py --url http://localhost:8000 --model qwen \
         --requests 12 --out results_dir                                      # real run (vLLM)
 """
@@ -183,7 +183,7 @@ PROCESSES: dict[str, list[Step]] = {
 # Steps on these instruments are "analysis" steps; --fanout K adds K parallel calls after them.
 ANALYSIS_INSTRUMENTS = {"analyzer_1", "plate_reader_1"}
 # The four processes that share the most instruments (all use heatchill_1, heatplat_1, pump_1),
-# chosen 2026-11-20 so requests really queue for instruments. Passed by run_e6.sbatch by default.
+# chosen 2026-11-20 so requests really queue for instruments. Passed by run_e7.sbatch by default.
 SHORTLIST = ["grignard_workup", "recrystallization", "two_step_synthesis", "electrolyte_foundry"]
 CYCLE = ["grignard_workup", "recrystallization", "serial_dilution", "two_step_synthesis", "electrolyte_foundry", "electrolyzer_loop"]
 
@@ -654,7 +654,7 @@ def main(a):
         for row in log_rows:
             f.write(json.dumps(row) + "\n")
     meta = dict(
-        what="E6 larger-context LabGen trace: a stream of requests, one edge agent, one KV cache per request",
+        what="E7 larger-context LabGen trace: a stream of requests, one edge agent, one KV cache per request",
         generated_utc=time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()),
         wall_seconds=round(time.time() - t0, 1), args=vars(a), tokenizer=tok.name, fake_model=a.fake,
         system_prompt_tokens={p: len(tok.ids(systems[p])) for p in sorted(systems)}, tok_per_block=TOK_PER_BLOCK,

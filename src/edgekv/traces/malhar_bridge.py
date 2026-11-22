@@ -8,11 +8,11 @@ from ..sim.policies.base import ToolCallContext
 from .retime import rescale_arrivals
 
 ROOT = pathlib.Path(__file__).resolve().parents[3]
-# The E6 LabGen run committed on mj/e6-larger-context (job 6425462, ICE H100,
+# The E7 LabGen run committed on mj/e6-larger-context (job 6425462, ICE H100,
 # 2026-10-20): 12 requests over 6 lab processes, 355 model calls, real Qwen
 # tokenizer. data/ is gitignored, so the trace is read where it is version
 # controlled rather than copied into data/. Pinned in data/manifest.yaml.
-DEFAULT_TRACE = ROOT / "results" / "e6" / "job_6425462_h100" / "trace.json"
+DEFAULT_TRACE = ROOT / "results" / "e7" / "job_6425462_h100" / "trace.json"
 TOK_PER_BLOCK_DEFAULT = 64
 
 

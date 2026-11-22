@@ -1,9 +1,9 @@
 #!/usr/bin/env bash
-# E6: generate the request-stream LabGen trace (one edge agent, one KV cache per request) with a REAL model (Qwen2.5-7B-Instruct, vLLM, YaRN)
+# E7: generate the request-stream LabGen trace (one edge agent, one KV cache per request) with a REAL model (Qwen2.5-7B-Instruct, vLLM, YaRN)
 # on ICE.  Needs the E5 environment (vLLM venv + weights in ~/scratch/edgekv_e5), which exists.
 #
-# Run from ~/experiments/E6-larger-context on ICE (ice_env.sh, copied from E5-ice-capacity, must sit next to it):
-#   sbatch --account=coc --qos=coc-ice --partition=ice-gpu --gres=gpu:h100:1 run_e6.sbatch
+# Run from ~/experiments/E7-larger-context on ICE (ice_env.sh, copied from E5-ice-capacity, must sit next to it):
+#   sbatch --account=coc --qos=coc-ice --partition=ice-gpu --gres=gpu:h100:1 run_e7.sbatch
 # Quick test first (a few minutes):  add  --export=ALL,SMOKE=1
 # verify-every 1: every prompt is tokenized in full (exact token ids); the smoke test showed the shortcut (tokenize pieces, then join) can differ.
 # Other GPU types: swap h100 for a100 or h200. Calls are one at a time, so memory is not the limit.
@@ -14,9 +14,9 @@
 #   COPIES=24 (identical copies of every instrument; 1 = old behaviour)  FANOUT=1 (K>1: K parallel calls after each analysis step)  DECLARED_SIGMA=0  CALL_TIME=fixed|measured
 # Example, moderate pressure, seed 1, bursty:
 #   sbatch --account=coc --qos=coc-ice --partition=ice-gpu --gres=gpu:h100:1 \
-#          --export=ALL,GAP_MIN=15,SEED=1,ARRIVAL_MODE=batch run_e6.sbatch
+#          --export=ALL,GAP_MIN=15,SEED=1,ARRIVAL_MODE=batch run_e7.sbatch
 #
-#SBATCH --job-name=edgekv-e6
+#SBATCH --job-name=edgekv-e7
 #SBATCH --cpus-per-task=8
 #SBATCH --mem=64G
 #SBATCH --time=08:00:00
@@ -74,6 +74,6 @@ echo "== $(date -Is) server up"
     --declared-sigma "$DECLARED_SIGMA" --call-time "$CALL_TIME" "${EXTRA[@]}" \
     --out "$OUT" 2>&1 | tee "$OUT/generator.log"
 echo "== $(date -Is) generator exit ${PIPESTATUS[0]}"
-cp "$0" "$OUT/run_e6.sbatch.copy" 2>/dev/null
+cp "$0" "$OUT/run_e7.sbatch.copy" 2>/dev/null
 kill $SERVER_PID 2>/dev/null; wait $SERVER_PID 2>/dev/null
 ls -la "$OUT"

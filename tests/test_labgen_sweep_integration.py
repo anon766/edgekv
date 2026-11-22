@@ -1,4 +1,4 @@
-"""The E6 LabGen trace must reach the sweep with its own durations and its own arrivals.
+"""The E7 LabGen trace must reach the sweep with its own durations and its own arrivals.
 
 Both properties were silently violated when the bridge and the trace were first wired
 together (2026-11-18):
@@ -30,9 +30,9 @@ def _trace() -> pathlib.Path:
     return DEFAULT_TRACE
 
 
-def test_default_trace_is_the_committed_e6_run():
+def test_default_trace_is_the_committed_e7_run():
     """The bridge reads the trace where it is version controlled; data/ is gitignored."""
-    assert DEFAULT_TRACE.parts[-3:] == ("e6", "job_6425462_h100", "trace.json")
+    assert DEFAULT_TRACE.parts[-3:] == ("e7", "job_6425462_h100", "trace.json")
 
 
 def test_arrival_window_none_keeps_the_traces_own_arrivals():
@@ -67,7 +67,7 @@ def test_native_regime_does_not_retime():
 
 def test_coding_regime_with_a_trace_is_refused():
     """The mislabelling guard: coding+trace passed `base` through under the wrong label."""
-    cell = {"regime": "coding", "trace": "results/e6/job_6425462_h100/trace.json",
+    cell = {"regime": "coding", "trace": "results/e7/job_6425462_h100/trace.json",
             "sessions": 12, "seed": 0, "arrival_window_s": None,
             "gpu_calib": "pace_gpu", "model": "qwen2.5-7b", "topology": "edge_gpu"}
     with pytest.raises(ValueError, match="not valid with --trace"):
@@ -87,7 +87,7 @@ import json as _json
 import subprocess as _subprocess
 import sys as _sys
 
-_LABGEN = pathlib.Path(__file__).resolve().parents[1] / "experiments" / "E6-larger-context" / "labgen_large.py"
+_LABGEN = pathlib.Path(__file__).resolve().parents[1] / "experiments" / "E7-larger-context" / "labgen_large.py"
 
 
 def _labgen(tmp_path, *args):
