@@ -2808,3 +2808,41 @@ rate and return-aware gain in points):
 pt); absolute LRU hit rates move 2–7 pt between seeds. Random vs batch differences are inside the
 seed spread at n = 3 — no burstiness effect can be claimed yet. return-aware still reads TRUE step
 times (oracle); its gain is an upper bound until it uses `declared_duration_s`.
+
+---
+
+## 2026-11-22 — Claude session — integrate-masih policies on the LabGen traces (CPU, simulator only)
+
+**What.** Dax's `integrate-masih` (9fc4ae7, copied to the fork) run in a separate checkout on the six
+L40S random-arrival 24-copy traces (seeds 0–2, gaps 15 and 3), Orin 8G and RTX 3090, campus link.
+Not merged into this branch. Runner: `experiments/E6-larger-context/run_integrate_masih_on_labgen.py`.
+
+**Reproduction check.** Its `lru_drop` / `return_aware_drop` on the seed-0 gap-3 trace give
+25.36 / 42.10 (Orin) and 43.58 / 61.52 (3090) — identical to this branch.
+
+**Failure caught: the declared-time error was silently off.** integrate-masih's `--trace` path
+retimes unless regime is `coding`, and in `coding` `one_cell` sets `pol.noise = None`
+(tier_sweep.py l.265), so `pred_declared_s*` = `pred_known` exactly (declared_n = 0). Its bridge
+also squeezes arrivals into `--arrival-window`. The runner therefore replaces `rescale_arrivals`
+and `retime_events` with identity and uses regime `lab_mid`; the error is then applied
+(declared_n 3,704 per cell, mean e ≈ 0, 5.2–5.6 % outliers). Flag for Dax: a no-retime mode for
+named-tool traces that keeps the error model.
+
+**Results** (hit %, mean ± sd over 3 seeds):
+
+| policy | Orin gap 15 | Orin gap 3 | 3090 gap 15 | 3090 gap 3 |
+|---|---|---|---|---|
+| LRU | 37.1 ± 3.9 | 22.8 ± 2.2 | 59.6 ± 4.9 | 39.1 ± 3.9 |
+| return-aware (Masih, TRUE times) | 51.6 ± 3.5 | 39.2 ± 2.5 | 72.7 ± 3.4 | 58.5 ± 2.7 |
+| pred_cond (history only, no declared time) | 37.5 ± 3.6 | 25.1 ± 2.1 | 58.3 ± 5.1 | 39.9 ± 2.9 |
+| pred_known (Dax, exact declared time) | 57.3 ± 3.7 | 44.4 ± 3.3 | 77.8 ± 3.5 | 63.7 ± 3.1 |
+| pred_declared s0/s1/s2 (±10 %, 5 % tail to 50 %) | 56.4–56.6 | 43.6–43.7 | 77.2–77.3 | 62.9–63.1 |
+
+Dax's retention policy with realistic declaration error loses ≈ 0.7 pt against exact times and
+stays ≈ 5 pt above Masih's return-aware even though that one reads true times; history alone
+(pred_cond) is no better than LRU. On LabGen the gain comes from the declared return time.
+Single error model (Dax's), random arrivals only. The vLLM plugin itself (E6-edgekv-vllm) was
+not run; it needs a GPU.
+
+**Naming clash.** integrate-masih has `experiments/E6-edgekv-vllm`; this branch has
+`experiments/E6-larger-context`. One should be renumbered before any merge.
