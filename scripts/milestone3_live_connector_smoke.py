@@ -86,12 +86,104 @@ def validate_http_retries_and_overlapping_tools(base_url: str) -> None:
     print("HTTP event retry and overlapping-tool checks passed.")
 
 
+def validate_global_edf_across_sessions(
+    base_url: str, model: str, run_id: str
+) -> None:
+    """Seed two sessions, then overlap tool waits on the same worker link."""
+    late_session = f"{run_id}-edf-late"
+    early_session = f"{run_id}-edf-early"
+    sessions = (
+        (late_session, "later", 0.70),
+        (early_session, "earlier", 0.45),
+    )
+
+    for session_id, label, _ in sessions:
+        prefix = (
+            f"Remember the unique {label} EDF session {session_id}: "
+            + f"context-{label} " * 100
+        )
+        response = chat_completion(
+            base_url,
+            model,
+            {
+                "model": model,
+                "messages": [{"role": "user", "content": prefix}],
+                "max_tokens": 2,
+                "vllm_xargs": {"edgekv_session_id": session_id},
+            },
+        )
+        print(f"Seeded {label}-deadline session:", response["id"], session_id)
+
+    start_path = "/edgekv/tool_start"
+    end_path = "/edgekv/tool_end"
+    active = []
+    try:
+        # Start the later deadline first so the earlier session must reorder
+        # pending work already waiting on the shared worker downlink.
+        for session_id, label, duration_s in sessions:
+            tool_call_id = f"{run_id}-{label}-deadline-tool"
+            accepted = post_event(
+                base_url,
+                start_path,
+                {
+                    "session_id": session_id,
+                    "tool_call_id": tool_call_id,
+                    "tool_name": f"{label}_deadline_smoke",
+                    "duration_s": duration_s,
+                },
+            )
+            assert accepted == {"accepted": True}, (session_id, accepted)
+            active.append((session_id, tool_call_id))
+
+        print(
+            "Started two sessions on one worker link: earlier deadline=0.45s, "
+            "later deadline=0.70s. Check EDF logs for the earlier session "
+            "scheduled ahead of the later session."
+        )
+        time.sleep(0.55)
+        # End the earlier session first after its expected return window.
+        session_id, tool_call_id = active.pop(1)
+        assert post_event(
+            base_url,
+            end_path,
+            {
+                "session_id": session_id,
+                "tool_call_id": tool_call_id,
+                "status": "ok",
+            },
+        ) == {"accepted": True}
+        time.sleep(0.30)
+        session_id, tool_call_id = active.pop(0)
+        assert post_event(
+            base_url,
+            end_path,
+            {
+                "session_id": session_id,
+                "tool_call_id": tool_call_id,
+                "status": "ok",
+            },
+        ) == {"accepted": True}
+    finally:
+        for session_id, tool_call_id in active:
+            post_event(
+                base_url,
+                end_path,
+                {
+                    "session_id": session_id,
+                    "tool_call_id": tool_call_id,
+                    "status": "cancelled",
+                },
+            )
+    print("Cross-session global EDF smoke completed.")
+
+
 def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--base-url", default="http://127.0.0.1:8000")
     parser.add_argument("--model", default="edgekv-smoke")
     parser.add_argument("--session-id", default="milestone3-live-smoke")
     args = parser.parse_args()
+    run_id = f"{args.session_id}-{time.time_ns()}"
 
     client = EdgeKVClient(base_url=args.base_url)
     prompt = "Remember this context: " + " edgekv-session-prefix" * 80
@@ -134,10 +226,13 @@ def main() -> None:
         print("Resumed vllm_xargs:", json.dumps(resume_args.get("vllm_xargs", {})))
         print(
             "Check the server log for `EdgeKV captured`, `tool_start`, "
-            "`cancelled pending simulated fetches`, `simulated_transfer_complete`, "
-            "and `tool_end`."
+            "`EdgeKV queued synthetic JIT fetch for global EDF`, "
+            "`EdgeKV EDF scheduled fetch`, `edgekv_blocks_protected`, "
+            "`simulated_upload_complete`, `simulated_transfer_complete`, "
+            "cancellation on early return, and `tool_end`."
         )
         validate_http_retries_and_overlapping_tools(args.base_url)
+        validate_global_edf_across_sessions(args.base_url, args.model, run_id)
     finally:
         client.close()
 

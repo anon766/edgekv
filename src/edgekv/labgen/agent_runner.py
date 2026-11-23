@@ -17,15 +17,19 @@ that signal for later analysis instead.
 """
 from __future__ import annotations
 
+import argparse
 import asyncio
 import json
+import math
 import random
 import subprocess
 import time
 import zlib
+from pathlib import Path
 
 from edgekv.labgen.devices import Device, HumanGate, default_device_pool
 from edgekv.labgen.workflow import ProtocolGraph, grignard_workup_protocol
+from edgekv.traces.io import dump_trace
 from edgekv.traces.schema import Request, Session, ToolCall
 
 URL = "http://localhost:8080"
@@ -67,6 +71,25 @@ def _block_hashes(text: str, tok_per_block: int = TOK_PER_BLOCK) -> list[int]:
     return [zlib.crc32(b.encode()) for b in blocks]
 
 
+def _planned_duration(actual_s: float, rng: random.Random,
+                      error_sigma: float) -> float:
+    """Make a positive, mean-unbiased noisy plan around the sampled actual time.
+
+    ``error_sigma`` is the standard deviation in log space. The default 0.2 is
+    about 20% relative standard deviation. This is a synthetic forecast-error
+    model; actual duration remains separately recorded for outcome measurement.
+    """
+    if not math.isfinite(error_sigma) or error_sigma < 0:
+        raise ValueError("planning_error_sigma must be finite and non-negative")
+    if not math.isfinite(actual_s) or actual_s < 0:
+        raise ValueError("actual tool duration must be finite and non-negative")
+    if actual_s == 0 or error_sigma == 0:
+        return actual_s
+    return actual_s * math.exp(
+        rng.gauss(-0.5 * error_sigma**2, error_sigma)
+    )
+
+
 async def _plan_next(ready_ids: list[str], descriptions: dict[str, str]) -> tuple[str, str, int, int]:
     """Returns (chosen_id, prompt_used, input_tokens, output_tokens)."""
     if len(ready_ids) == 1:
@@ -92,7 +115,12 @@ async def run_session(
     human_gate: HumanGate,
     rng: random.Random,
     narrate: bool = True,
+    planning_rng: random.Random | None = None,
+    planning_error_sigma: float = 0.2,
 ) -> Session:
+    if not math.isfinite(planning_error_sigma) or planning_error_sigma < 0:
+        raise ValueError("planning_error_sigma must be finite and non-negative")
+    planning_rng = planning_rng or random.Random(0)
     session = Session(session_id=session_id, start_time=time.time())
     completed: set[str] = set()
     round_idx = 0
@@ -123,18 +151,29 @@ async def run_session(
         tool_start = clock
         if node.device_role is None:
             duration = await human_gate.run(rng)
+            planned_duration = _planned_duration(
+                duration, planning_rng, planning_error_sigma
+            )
             tool_calls.append(ToolCall(name="human_signoff", start_time=tool_start,
-                                        duration_s=duration, status=status))
+                                        duration_s=duration, status=status,
+                                        planned_duration_s=planned_duration,
+                                        planning_error_sigma=planning_error_sigma))
         else:
             device = devices[node.device_role]
             duration = await device.run(node.node_id, rng)
+            planned_duration = _planned_duration(
+                duration, planning_rng, planning_error_sigma
+            )
             tool_calls.append(ToolCall(name=node.node_id, start_time=tool_start,
-                                        duration_s=duration, status=status))
+                                        duration_s=duration, status=status,
+                                        planned_duration_s=planned_duration,
+                                        planning_error_sigma=planning_error_sigma))
         clock += duration
 
         if narrate:
             print(f"  [{session_id}] round {round_idx}: ran '{node.node_id}' "
-                  f"({node.description}) -- {duration:.1f}s real duration, status={status}")
+                  f"({node.description}) -- planned {planned_duration:.1f}s, "
+                  f"actual {duration:.1f}s, status={status}")
 
         session.requests.append(Request(
             session_id=session_id, round_idx=round_idx, arrival_time=clock - duration,
@@ -147,26 +186,44 @@ async def run_session(
     return session
 
 
-async def run_demo(n_concurrent_sessions: int = 1, speed_factor: float = 200.0) -> list[Session]:
+async def run_demo(n_concurrent_sessions: int = 1, speed_factor: float = 200.0,
+                   planning_error_sigma: float = 0.2, seed: int = 0) -> list[Session]:
     """Runs `n_concurrent_sessions` copies of the Grignard workup concurrently,
     sharing one device pool -- with more than one session, the shared instruments
     (liquid_handler, heatchill, filter_station, dryer) will genuinely contend."""
     devices = default_device_pool(speed_factor=speed_factor)
     human_gate = HumanGate(speed_factor=speed_factor)
-    rng = random.Random(0)
+    rng = random.Random(seed)
 
     sessions = await asyncio.gather(*[
-        run_session(f"session-{i}", grignard_workup_protocol(), devices, human_gate, rng)
+        run_session(
+            f"session-{i}", grignard_workup_protocol(), devices, human_gate, rng,
+            planning_rng=random.Random(seed + 1_000_003 + i),
+            planning_error_sigma=planning_error_sigma,
+        )
         for i in range(n_concurrent_sessions)
     ])
     return list(sessions)
 
 
 if __name__ == "__main__":
-    import sys
-
-    n = int(sys.argv[1]) if len(sys.argv) > 1 else 1
-    results = asyncio.run(run_demo(n_concurrent_sessions=n))
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("n_concurrent_sessions", nargs="?", type=int, default=1)
+    parser.add_argument("--planning-error-sigma", type=float, default=0.2,
+                        help="log-space forecast error; 0 disables plan error")
+    parser.add_argument("--seed", type=int, default=0)
+    parser.add_argument("--output", type=Path,
+                        help="optional JSON trace path; stores actual and planned durations")
+    args = parser.parse_args()
+    results = asyncio.run(run_demo(
+        n_concurrent_sessions=args.n_concurrent_sessions,
+        planning_error_sigma=args.planning_error_sigma,
+        seed=args.seed,
+    ))
+    if args.output:
+        args.output.parent.mkdir(parents=True, exist_ok=True)
+        dump_trace(args.output, results)
+        print(f"Saved LabGen trace to {args.output}")
     for s in results:
         total = sum(tc.duration_s for r in s.requests for tc in r.tool_calls)
         print(f"\n{s.session_id}: {len(s.requests)} rounds, "

@@ -166,7 +166,7 @@ CELL_KEY = ("topology", "device", "link", "regime", "policy", "sessions", "seed"
             "cost_model", "edge_prefill_slowdown", "kv_bytes_scale", "arrival_window_s",
             "edge_nvme_bytes", "server_hbm_bytes", "server_dram_bytes",
             "data_footprint", "device_kv_budget_from", "data_footprint_sha",
-            "gpu_model", "gpu_calib", "trace")
+            "gpu_model", "gpu_calib", "trace", "duration_source")
 
 # Edge local storage behind the device. Until 2026-10-12 this was a literal 1 TB, which
 # happens to equal the 40-session working set (1.08 TB unique KV), so "offload never
@@ -300,9 +300,14 @@ def one_cell(cell: dict, _policy=None) -> dict:
         # No literature error model exists for coding tool calls: the declared arm declares
         # exactly there, so its coding cell equals pred_known's (that equality is a check).
         pol.noise = None
+    duration_source = cell.get("duration_source", "auto")
+    oracle_stalls = (
+        duration_source == "oracle"
+        or (duration_source == "auto" and cell["policy"] in ORACLE_POLICIES)
+    )
     r = Engine(ev, stack, pol, bs, kvb, calib,
                occupancy_every=0, legacy=legacy,
-               oracle_stalls=cell["policy"] in ORACLE_POLICIES,
+               oracle_stalls=oracle_stalls,
                recompute_scale=scale,
                record_requests=gpu_model != "none").run()
     gpu = {}
@@ -316,7 +321,7 @@ def one_cell(cell: dict, _policy=None) -> dict:
            "policy_stats": pstats,
            "block_size": bs, "kv_bytes_per_token": kvb,
            "device_blocks": int(cell["device_bytes"] / (bs * kvb)),
-           "oracle_stalls": cell["policy"] in ORACLE_POLICIES,
+           "oracle_stalls": oracle_stalls,
            "declared_noise": (pstats or {}).get("declared_noise") if isinstance(pstats, dict) else None,
            "data_footprint_sha": fp.sha256,
            **gpu,
@@ -351,6 +356,7 @@ def build_grid(a) -> list[dict]:
                 "data_footprint_sha": fp_sha,
                 "gpu_model": a.gpu_model,
                 "gpu_calib": a.gpu_calib,
+            "duration_source": getattr(a, "duration_source", "auto"),
             }
             if getattr(a, "trace", None):
                 cell["trace"] = str(a.trace)
@@ -375,7 +381,8 @@ def cell_key(row: dict) -> tuple:
                 "server_hbm_bytes": DEFAULT_SERVER_HBM_BYTES,
                 "server_dram_bytes": DEFAULT_SERVER_DRAM_BYTES,
                 "data_footprint": "none", "device_kv_budget_from": "spec", "data_footprint_sha": "",
-                "gpu_model": "none", "gpu_calib": "pace_gpu", "trace": None}
+                "gpu_model": "none", "gpu_calib": "pace_gpu", "trace": None,
+                "duration_source": "auto"}
     key = []
     for k in CELL_KEY:
         v = row.get(k, defaults.get(k))
@@ -426,6 +433,10 @@ def main() -> None:
     ap.add_argument("--sessions", default="120")
     ap.add_argument("--trace", type=pathlib.Path, default=None,
                     help="optional named-tool trace JSON (Malhar format); default uses AgentX")
+    ap.add_argument("--duration-source", choices=["auto", "planned", "oracle"],
+                    default="auto",
+                    help="auto preserves policy-specific oracle arms; planned passes each "
+                         "trace's planned_duration_s; oracle gives every policy the true gap")
     ap.add_argument("--arrival-window", type=_arrival_window, default=_UNSET,
                     help="seconds to spread session starts over, or 'none' to keep the "
                          "trace's own arrivals (default for --trace; AgentX has none to keep)")

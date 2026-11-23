@@ -16,11 +16,13 @@ from dataclasses import dataclass, field
 class ToolCall:
     name: str
     start_time: float
-    duration_s: float          # the axis prediction P2 rests on; see traces/retime.py
+    duration_s: float          # actual duration; see traces/retime.py
     status: str = "ok"
     # --- added 2026-10-13 for the executed runner (all optional; older traces load) ---
     wall_duration_s: float | None = None   # wall seconds actually waited under time compression
     device_id: str | None = None
+    planned_duration_s: float | None = None  # estimate available to the policy at tool start
+    planning_error_sigma: float | None = None  # LabGen's log-normal noise parameter
 
 
 @dataclass

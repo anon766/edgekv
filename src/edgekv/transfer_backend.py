@@ -92,6 +92,11 @@ class _SimulatedQueue:
         self.latency_s = latency_s
         self._available_at = time.monotonic()
 
+    def estimate_service_time(self, size_bytes: int) -> float:
+        if size_bytes < 0:
+            raise ValueError("transfer size must be non-negative")
+        return self.latency_s + size_bytes / self.bandwidth_bytes_s
+
     @property
     def queued_s(self) -> float:
         return max(0.0, self._available_at - time.monotonic())
@@ -100,7 +105,7 @@ class _SimulatedQueue:
         now = time.monotonic()
         start_at = max(now, self._available_at)
         queue_wait_s = start_at - now
-        service_time_s = self.latency_s + size_bytes / self.bandwidth_bytes_s
+        service_time_s = self.estimate_service_time(size_bytes)
         self._available_at = start_at + service_time_s
         return queue_wait_s, service_time_s, queue_wait_s + service_time_s
 
@@ -142,6 +147,11 @@ class SimulatedLinkBackend(KVTransferBackend):
     @property
     def q_down_s(self) -> float:
         return self.Q_down
+
+    def estimate_transfer_time(self, direction: Direction, size_bytes: int) -> float:
+        """Estimate link service time without queue delay for JIT scheduling."""
+        link = self._uplink if direction == "upload" else self._downlink
+        return link.estimate_service_time(size_bytes)
 
     async def upload(
         self,

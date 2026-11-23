@@ -76,14 +76,24 @@ def load_malhar_events(trace_path: str | pathlib.Path = DEFAULT_TRACE, *,
                         f"request {sid}/{request.get('round_idx')} has no response duration")
 
                 protocol = request.get("protocol") or fallback_protocol
+                # Masih's LabGen writes planned_duration_s; E7 LabGen writes declared_duration_s.
+                planned = [call.get("planned_duration_s", call.get("declared_duration_s")) for call in calls]
+                planned = [float(value) for value in planned if value is not None]
+                planned_duration_s = (
+                    sum(planned) if planned and len(planned) == len(calls) else None
+                )
                 if len(calls) == 1 and calls[0].get("name"):
                     declared = calls[0].get("declared_duration_s")
                     context = ToolCallContext(tool_name=str(calls[0]["name"]),
                                               protocol=str(protocol) if protocol else None,
-                                              declared_duration_s=None if declared is None else float(declared))
+                                              declared_duration_s=None if declared is None else float(declared),
+                                              planned_duration_s=planned_duration_s)
                 else:
                     # The whole gap cannot be assigned to one tool.
-                    context = ToolCallContext(protocol=str(protocol) if protocol else None)
+                    context = ToolCallContext(
+                        protocol=str(protocol) if protocol else None,
+                        planned_duration_s=planned_duration_s,
+                    )
 
                 chain = tuple(int(x) for x in request.get("block_hashes", []))
                 if copy_round:

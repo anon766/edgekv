@@ -1,8 +1,9 @@
-# EdgeKV vLLM Runbook: Milestones 1–3
+# EdgeKV vLLM Runbook: Milestones 1–4
 
-This guide covers the current request-argument, scheduler, and simulated
-connector checks. Milestone 3 moves **synthetic bytes** through the simulated
-link. It does not save or restore actual vLLM KV tensors.
+This guide covers the request-argument, scheduler, and simulated connector
+checks. Milestones 3–4 move **synthetic bytes** through the simulated link and
+exercise transfer timing and block protection. They do not save or restore
+actual vLLM KV tensors.
 
 ## Before you start
 
@@ -113,15 +114,61 @@ events:
 
 The live script creates a session prefix, exercises an early tool return and
 a later return, sends a resumed request, and checks duplicate and overlapping
-tool events. In the server log, look for captured session block keys,
-`simulated_transfer_cancelled`, and `simulated_transfer_complete`. The
-`bytes` field reflects the cache group's configured block size (for example,
-the validated run reported 524288 bytes per block).
+tool events. It also seeds two distinct sessions with cached blocks, starts the
+later-deadline session first, and then starts an earlier-deadline session.
+Check that both sessions have captured keys and that the earlier session's
+fetches are scheduled before the later session's pending fetches. In the
+server log, look for captured session block keys, `EdgeKV EDF scheduled fetch`,
+`simulated_transfer_cancelled`, and `simulated_transfer_complete`. The `bytes`
+field reflects the cache group's configured block size (for example, the
+validated run reported 524288 bytes per block).
 
 These are simulated transfers of synthetic bytes. They do not prove that vLLM
 can copy KV tensors to a remote tier, restore them to newly allocated blocks,
 or produce output equal to recomputation. Those checks require tensor staging
 and a suitable GPU setup.
+
+## Milestone 4: idle JIT timing and safe blocks under allocation pressure
+
+Milestone 4 adds tensor-free control flow to the live connector path:
+
+- At tool start, each block is queued with its session's expected return
+  deadline. The worker's EDF planner orders ready fetches from all sessions
+  sharing that worker's downlink, accounting for transfer service time and
+  current queue backlog.
+- Worker event-loop timers run independently of model steps, so the JIT fetch
+  can start while EngineCore is idle. The EngineCore polls completions during
+  idle waits while a source block is pinned.
+- The scheduler temporarily pins cached session blocks while synthetic uploads
+  are pending. This keeps vLLM's block pool from recycling those source pages
+  during the upload. Completion or cancellation releases the pin; ordinary
+  vLLM allocation and preemption policy then continues.
+- Allocation-pressure logs report protected in-flight blocks and eligible
+  leaves. The logs make the control decision inspectable; they do not replace
+  vLLM's victim selection with EdgeKV cost-based eviction.
+
+Run the live check with the server from above:
+
+```bash
+./vllm/.venv/bin/python scripts/milestone3_live_connector_smoke.py \
+  --base-url http://127.0.0.1:8000 --model edgekv-smoke
+```
+
+Look for `EdgeKV queued synthetic JIT fetch for global EDF`,
+`EdgeKV EDF scheduled fetch`, `EdgeKV synthetic JIT fetch fired`,
+`edgekv_blocks_protected`,
+`simulated_upload_complete`, and `simulated_transfer_cancelled` for the early
+return case. The fetch log includes its scheduled start, actual start, and
+lateness relative to the expected return. Allocation-pressure events are only
+emitted when vLLM's normal allocation attempt fails; the smoke may not create
+enough pressure to produce one. Unit coverage verifies that a pinned cached
+block cannot be reused by the pool until its upload completes.
+
+This milestone validates deadline calculation, idle timer execution, upload
+completion/cancellation handling, and source-page lifetime control. It does
+not validate tensor upload, remote restore into new KV pages, computation
+resumption from restored KV, output equivalence, profile-based cost decisions,
+or a real network/cache backend. Those remain later work.
 
 ## Tests
 
