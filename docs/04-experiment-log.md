@@ -2987,3 +2987,11 @@ uploaded, 10,328 s of upload queueing in total, worst backlog 236 s, so returns 
 kept memory on the GPU by declared return time: +4.6 pt reuse over LRU with the lowest TTFT of the three.
 On the fast link the order is reversed (tiering best on latency). EdgeKV's advantage is adapting to the
 link, not beating tiering on a fast one. One run per arm; same trace and caveats as 24 Nov.
+
+**Queued 2026-11-25 (ICE L40S).** Plugin repeat on a second trace (seed 1, gap 3, LabGen job 7233047), both
+links: lan_40g 7325870 / 71 / 72, campus_wan_ice 7325873 / 74 / 75 (lru / tiering_lru / edgekv_lazy). LabGen
+FANOUT=4, COPIES=24, seed 0, gaps 15 / 3: jobs 7325876 / 77. Fanout path checked first with the fake model
+(gap 15): 4,645 calls vs 3,497, 287 instants with 2–4 simultaneous calls from one session, busiest minute
+16 vs 7 calls; the bridge loads all 4,645, `blocked` 0 for every policy. Hit rates rise with fanout
+(LRU 52.7 → 65.0 % on Orin) because the parallel calls share their parent's prefix, so fanout and
+non-fanout hit rates are not directly comparable — compare policies within a trace.
