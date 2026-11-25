@@ -56,10 +56,17 @@ if [ "$CALIB" = auto ]; then
 fi
 [ -f "calibration/$CALIB.yaml" ] || { echo "calibration/$CALIB.yaml missing (calib_gpu.sbatch on $VLLM_ENV); falling back to pace_gpu_vllm033"; CALIB=pace_gpu_vllm033; }
 case "$ARM" in
-    lru|cpu_lru|tiering_lru|edgekv_lazy|edgekv_proactive) ;;
+    lru|cpu_lru|tiering_lru|edgekv_lazy|edgekv_proactive|edgekv_place_stock_fetch|edgekv_stock_place_fetch) ;;
     *) echo "unknown ARM=$ARM"; exit 2 ;;
 esac
+case "$REGIME" in lab_fast|lab_mid|stress_1s) ;; *) echo "unsupported REGIME=$REGIME"; exit 2 ;; esac
 MODE=lazy; [ "$ARM" = edgekv_proactive ] && MODE=proactive
+PLACEMENT_PROFILE=edgekv; FETCH_PROFILE=edgekv
+case "$ARM" in
+    edgekv_place_stock_fetch) FETCH_PROFILE=stock ;;
+    edgekv_stock_place_fetch) PLACEMENT_PROFILE=stock ;;
+    lru|cpu_lru|tiering_lru) PLACEMENT_PROFILE=stock; FETCH_PROFILE=stock ;;
+esac
 # Two ports (vLLM API, local kv server = PORT+1) that are free *now* on this node. The old
 # 20000 + JOBID % 20000 put consecutive job ids one apart, so two cells of one submission landing on the same
 # node collided (15807965: its API port was 15807964's kv server; "Address already in use", 49 s of H200).
@@ -102,7 +109,7 @@ echo "== server tier root $SERVER_ROOT ($FSTYPE): $(df -h "$SERVER_ROOT" | tail 
 echo "== server root mount: $(findmnt -T "$SERVER_ROOT" -n -o TARGET,SOURCE,FSTYPE,OPTIONS 2>/dev/null | head -1); TMPDIR=${TMPDIR:-unset}; qos=${SLURM_JOB_QOS:-?}"
 nvidia-smi --query-gpu=name,memory.total --format=csv,noheader
 lim=$(squeue -h -j "$SLURM_JOB_ID" -o %l); secs=$(echo "$lim" | awk -F'[-:]' '{ if (NF==4) print $1*86400+$2*3600+$3*60+$4; else if (NF==3) print $1*3600+$2*60+$3; else print $1*60+$2 }')
-WALL_BUDGET=$(( secs - 900 ))
+WALL_BUDGET=${WALL_BUDGET_OVERRIDE_S:-$(( secs - 900 ))}
 t0=$(date +%s)
 CPU_BYTES=$(( CPU_GB * 1073741824 ))
 # KV_TIER=fs (default): the server tier is files on $SERVER_ROOT behind the emulated link (LinkShapedFsTier).
@@ -141,7 +148,8 @@ case "$ARM" in
     tiering_lru)
         KVT=(--kv-transfer-config "{\"kv_connector\":\"OffloadingConnector\",\"kv_role\":\"kv_both\",\"kv_connector_extra_config\":{\"spec_name\":\"TieringOffloadingSpec\",\"cpu_bytes_to_use\":$CPU_BYTES,\"block_size\":64,\"secondary_tiers\":[$TIER]}}") ;;
     edgekv_*)
-        KVT=(--kv-transfer-config "{\"kv_connector\":\"OffloadingConnector\",\"kv_role\":\"kv_both\",\"kv_connector_extra_config\":{\"spec_name\":\"EdgeKVOffloadingSpec\",\"spec_module_path\":\"edgekv.vllm_ext.spec\",\"cpu_bytes_to_use\":$CPU_BYTES,\"block_size\":64,\"eviction_policy\":\"DeclaredNeedCachePolicy\",\"cache_policy_module_path\":\"edgekv.vllm_ext.policy\",\"secondary_tiers\":[$TIER],\"edgekv\":{\"mode\":\"$MODE\",\"calibration\":\"$CALIB\",\"model\":\"qwen2.5-7b\",\"device\":\"server_gpu\",\"link_profile\":\"$LINK\",\"K\":$K,\"recompute_scale\":$RECOMPUTE_SCALE,\"amortisation_k\":2.0,\"headroom_chunks\":$HEADROOM,\"jit\":$JIT,\"jit_slack\":1.0,\"sample_pool\":256,\"log_dir\":\"$PWD/$DIR\"}}}") ;;
+        POLICY=DeclaredNeedCachePolicy; [ "$PLACEMENT_PROFILE" = stock ] && POLICY=TrackingLRUCachePolicy
+        KVT=(--kv-transfer-config "{\"kv_connector\":\"OffloadingConnector\",\"kv_role\":\"kv_both\",\"kv_connector_extra_config\":{\"spec_name\":\"EdgeKVOffloadingSpec\",\"spec_module_path\":\"edgekv.vllm_ext.spec\",\"cpu_bytes_to_use\":$CPU_BYTES,\"block_size\":64,\"eviction_policy\":\"$POLICY\",\"cache_policy_module_path\":\"edgekv.vllm_ext.policy\",\"secondary_tiers\":[$TIER],\"edgekv\":{\"mode\":\"$MODE\",\"placement_profile\":\"$PLACEMENT_PROFILE\",\"fetch_profile\":\"$FETCH_PROFILE\",\"calibration\":\"$CALIB\",\"model\":\"qwen2.5-7b\",\"device\":\"server_gpu\",\"link_profile\":\"$LINK\",\"K\":$K,\"recompute_scale\":$RECOMPUTE_SCALE,\"amortisation_k\":2.0,\"headroom_chunks\":$HEADROOM,\"jit\":$JIT,\"jit_slack\":1.0,\"sample_pool\":256,\"log_dir\":\"$PWD/$DIR\"}}}") ;;
 esac
 [ ${#KVT[@]} -gt 0 ] && { echo "== kv-transfer-config:"; echo "${KVT[1]}" | tee "$DIR/kvt.json"; }
 ROPE=$(python3 -c "print(max(1.0, $MAXLEN / 32768))")
@@ -166,7 +174,8 @@ WARMFLAGS=()
 [ "$WARM" = 1 ] && WARMFLAGS=(--jit-warm-request --fetch-bps "$(python3 -c "
 import yaml;d=yaml.safe_load(open('calibration/link_profiles.yaml'));print([p for p in d['profiles'] if p['name']=='$LINK'][0]['bandwidth_bps']*$K)")")
 "$PY" -m edgekv.runner.simdrive --workload "$WORKLOAD" --pool "$POOL" --sessions "$SESSIONS" --regime "$REGIME" --seed "$SEED" \
-    --max-req "$MAXREQ" --schedule "$SCHEDULE" --K "$K" --arm "$ARM" --mode "$MODE" --link "$LINK" \
+    --max-req "$MAXREQ" --schedule "$SCHEDULE" --K "$K" --arm "$ARM" --mode "$MODE" \
+    --placement-profile "$PLACEMENT_PROFILE" --fetch-profile "$FETCH_PROFILE" --link "$LINK" \
     --run-dir "$DIR" --base-url "http://127.0.0.1:$PORT" --model qwen --max-tokens "$MAXTOK" \
     --kv-cache-memory-bytes "$KV" --max-num-seqs "$MAXSEQS" --wall-budget-s "$WALL_BUDGET" "${WARMFLAGS[@]}" > "$DIR/simdrive.log" 2>&1
 rc=$?
@@ -184,6 +193,7 @@ printf '%s\n' "{\"run\": \"$NAME\", \"arm\": \"$ARM\", \"mode\": \"$MODE\", \"wo
  \"kv_cache_memory_bytes\": $KV, \"kv_cache_size_tokens\": ${kv_tokens:-null}, \"cpu_staging_bytes\": $CPU_BYTES, \"block_size\": 16, \"offload_chunk_tokens\": 64,
  \"gpu_memory_utilization\": 0.9, \"model\": \"$MODEL\", \"max_model_len\": $MAXLEN, \"max_num_seqs\": $MAXSEQS, \"max_tokens\": \"$MAXTOK\",
  \"calibration\": \"$CALIB\", \"recompute_scale\": $RECOMPUTE_SCALE, \"headroom_chunks\": $HEADROOM, \"jit\": $JIT, \"warm_requests\": $WARM,
+ \"placement_profile\": \"$PLACEMENT_PROFILE\", \"fetch_profile\": \"$FETCH_PROFILE\", \"timing_mode\": \"$([ \"$REGIME\" = stress_1s ] && echo stress_1s || echo trace)\", \"synthetic_gap_s\": $([ \"$REGIME\" = stress_1s ] && echo 1.0 || echo null),
  \"server_root\": \"$SERVER_ROOT\", \"server_root_fstype\": \"$FSTYPE\", \"server_root_mount\": \"$SERVER_MOUNT\", \"server_root_present_at_end\": $([ -d "$SERVER_ROOT" ] && echo true || echo false),
  \"kv_tier\": \"$KV_TIER\", \"kv_server\": \"${KV_HOST:+$KV_HOST:$KV_PORT}\", \"kv_server_mode\": \"$([ "$KV_TIER" = remote ] && echo "$KV_SERVER" || echo "")\",
  \"gpu\": \"$GPUNAME\", \"slurm_job\": \"$SLURM_JOB_ID\", \"slurm_qos\": \"${SLURM_JOB_QOS:-}\", \"slurm_state_at_end\": \"$PREEMPTED\", \"node\": \"$(hostname)\",

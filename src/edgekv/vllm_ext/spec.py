@@ -8,7 +8,8 @@
             "secondary_tiers": [{"type": "LinkShapedFsTier", "module_path": "edgekv.vllm_ext.link_tier",
                                  "root_dir": "/tmp/edgekv_server", "link_profile": "campus_wan_phoenix", "K": 1.0,
                                  "counters_path": "<run dir>/link_counters.json"}],
-            "edgekv": {"mode": "lazy", "calibration": "pace_gpu_vllm033", "model": "qwen2.5-7b",
+            "edgekv": {"mode": "lazy", "placement_profile": "edgekv", "fetch_profile": "edgekv",
+                       "calibration": "pace_gpu_vllm033", "model": "qwen2.5-7b",
                        "device": "server_gpu", "link_profile": "campus_wan_phoenix", "K": 1.0,
                        "recompute_scale": 1.0, "amortisation_k": 2.0, "headroom_chunks": 64,
                        "jit_slack": 1.0, "sample_pool": 256, "log_dir": "<run dir>"}}}'
@@ -39,6 +40,17 @@ class EdgeKVOffloadingSpec(TieringOffloadingSpec):
     def __init__(self, config):
         super().__init__(config)
         self.edgekv_cfg = dict(self.extra_config.get("edgekv", {}))
+        placement = self.edgekv_cfg.get("placement_profile", "edgekv")
+        fetch = self.edgekv_cfg.get("fetch_profile", "edgekv")
+        if placement not in ("stock", "edgekv") or fetch not in ("stock", "edgekv"):
+            raise ValueError("EdgeKV placement_profile/fetch_profile must each be 'stock' or 'edgekv'")
+        self.edgekv_cfg["placement_profile"] = placement
+        self.edgekv_cfg["fetch_profile"] = fetch
+        if fetch == "edgekv" and placement == "stock":
+            self.eviction_policy = "TrackingLRUCachePolicy"
+            self.cache_policy_module_path = "edgekv.vllm_ext.policy"
+        elif placement == "stock":
+            self.eviction_policy = "lru"
         if "edgekv" not in self.extra_config:
             logger.warning("kv_connector_extra_config has no 'edgekv' block; using defaults (lazy, campus_wan_phoenix)")
         if not self.secondary_tier_configs:
@@ -47,6 +59,9 @@ class EdgeKVOffloadingSpec(TieringOffloadingSpec):
     def get_manager(self) -> OffloadingManager:
         if self._manager is not None:
             return self._manager
+        if self.edgekv_cfg["placement_profile"] == "stock" and self.edgekv_cfg["fetch_profile"] == "stock":
+            logger.info("EdgeKV ablation profile: placement=stock fetch=stock; using vLLM TieringOffloadingManager")
+            return super().get_manager()
         with mock.patch.object(tiering_spec, "TieringOffloadingManager", EdgeKVOffloadingManager):
             mgr = super().get_manager()
         assert isinstance(mgr, EdgeKVOffloadingManager), type(mgr)

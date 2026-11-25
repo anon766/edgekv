@@ -1,0 +1,307 @@
+"""Reproducible summaries and figures for E6 placement/fetch ablation runs.
+
+Example: python -m edgekv.analysis.e6_ablation_figs --runs-glob 'results/raw/pace/runner/e6pilot_*' --out results/e6pilot/report
+"""
+from __future__ import annotations
+
+import argparse
+import csv
+import datetime
+import gzip
+import glob
+import itertools
+import json
+import math
+import pathlib
+import statistics
+
+ARMS = ("lru", "tiering_lru", "edgekv_place_stock_fetch", "edgekv_stock_place_fetch", "edgekv_lazy")
+GAPS = ("lab_mid", "lab_fast", "stress_1s")
+OUTPUTS = ("fixed:1", "fixed:64")
+LABELS = {"lru": "vLLM LRU", "tiering_lru": "Tiering LRU",
+          "edgekv_place_stock_fetch": "EdgeKV placement / stock fetch",
+          "edgekv_stock_place_fetch": "Stock placement / EdgeKV fetch",
+          "edgekv_lazy": "EdgeKV placement / EdgeKV fetch"}
+PROFILE_BY_ARM = {"lru": ("stock", "stock"), "tiering_lru": ("stock", "stock"),
+                  "edgekv_place_stock_fetch": ("edgekv", "stock"),
+                  "edgekv_stock_place_fetch": ("stock", "edgekv"),
+                  "edgekv_lazy": ("edgekv", "edgekv")}
+COLORS = {"lru": "#64748b", "tiering_lru": "#2563eb", "edgekv_place_stock_fetch": "#f59e0b",
+          "edgekv_stock_place_fetch": "#10b981", "edgekv_lazy": "#7c3aed"}
+
+
+def _read_json(path: pathlib.Path):
+    try:
+        return json.loads(path.read_text())
+    except (OSError, json.JSONDecodeError):
+        return None
+
+
+def _request_rows(run_dir: pathlib.Path):
+    p = run_dir / "requests.jsonl.gz"
+    if not p.exists():
+        p = run_dir / "requests.jsonl"
+        opener = open
+    else:
+        opener = gzip.open
+    if not p.exists():
+        return []
+    rows = []
+    try:
+        with opener(p, "rt") as f:
+            for line in f:
+                try:
+                    rows.append(json.loads(line))
+                except json.JSONDecodeError:
+                    continue
+    except OSError:
+        return []
+    return rows
+
+
+def _percentile(values, q):
+    xs = sorted(float(x) for x in values if x is not None and math.isfinite(float(x)))
+    if not xs:
+        return None
+    return xs[min(len(xs) - 1, max(0, math.ceil(q * len(xs)) - 1))]
+
+
+def collect(run_dirs: list[pathlib.Path]):
+    records, excluded = [], []
+    for d in sorted(set(run_dirs), key=str):
+        manifest = _read_json(d / "manifest.json")
+        summary = _read_json(d / "simdrive_summary.json") or {}
+        runmeta = _read_json(d / "run.json") or {}
+        if not manifest:
+            excluded.append({"run_dir": str(d), "reason": "missing manifest.json"})
+            continue
+        campaign = manifest.get("campaign") or {}
+        dataset = manifest.get("dataset") or {}
+        arm = campaign.get("arm") or summary.get("arm") or runmeta.get("arm")
+        regime = dataset.get("regime") or runmeta.get("regime")
+        timing = campaign.get("timing_mode") or runmeta.get("timing_mode") or ("stress_1s" if regime == "stress_1s" else "trace")
+        gap = "stress_1s" if timing == "stress_1s" else regime
+        placement = campaign.get("placement_profile") or runmeta.get("placement_profile")
+        fetch = campaign.get("fetch_profile") or runmeta.get("fetch_profile")
+        max_tokens = campaign.get("max_tokens") or runmeta.get("max_tokens")
+        errors = summary.get("errors")
+        rows = [r for r in _request_rows(d) if r.get("role", "agent") == "agent" and not r.get("warmup")]
+        ttft = [r.get("first_token_ms") for r in rows if r.get("status") == "ok"]
+        started = [r.get("submit_timestamp") for r in rows if r.get("submit_timestamp") is not None]
+        ended = [r.get("complete_timestamp") for r in rows if r.get("complete_timestamp") is not None]
+        elapsed = max(ended) - min(started) if started and ended else None
+        output_tokens = sum(int(r.get("output_len_actual") or 0) for r in rows if r.get("status") == "ok")
+        prompt_tokens = sum(int(r.get("server_prompt_tokens") or 0) for r in rows if r.get("status") == "ok")
+        concurrency = _max_overlap(rows)
+        reasons = []
+        if arm not in ARMS:
+            reasons.append(f"unknown arm {arm!r}")
+        if gap not in GAPS:
+            reasons.append(f"unknown gap profile {gap!r}")
+        if max_tokens not in OUTPUTS:
+            reasons.append(f"unknown output mode {max_tokens!r}")
+        if placement not in ("stock", "edgekv") or fetch not in ("stock", "edgekv"):
+            reasons.append(f"invalid/missing placement/fetch profile {placement!r}/{fetch!r}")
+        elif arm in PROFILE_BY_ARM and (placement, fetch) != PROFILE_BY_ARM[arm]:
+            reasons.append(f"arm/profile mismatch: {arm} is configured as {placement}/{fetch}")
+        seed = dataset.get("seed", 0)
+        if not isinstance(seed, int) or seed < 0:
+            reasons.append(f"invalid seed {seed!r}")
+        if reasons:
+            excluded.append({"run_dir": str(d), "reason": "; ".join(reasons)})
+            continue
+        status = manifest.get("status", "incomplete")
+        if not summary and runmeta:
+            status = "failed" if runmeta.get("simdrive_rc", 0) else "incomplete"
+        records.append({"run_dir": str(d), "run": manifest.get("run", d.name), "arm": arm,
+                        "placement_profile": placement, "fetch_profile": fetch, "gap_profile": gap,
+                        "timing_mode": timing, "max_tokens": max_tokens,
+                        "seed": seed, "sessions": summary.get("sessions"),
+                        "configured_sessions": campaign.get("sessions", runmeta.get("sessions")),
+                        "max_req": dataset.get("max_req", runmeta.get("max_req")),
+                        "requests": summary.get("requests", len(rows)), "errors": errors or 0,
+                        "status": status, "ttft_p50_ms": _percentile(ttft, .5),
+                        "ttft_p95_ms": _percentile(ttft, .95),
+                        "return_ttft_p95_ms": summary.get("return_ttft_p95_s") * 1000 if summary.get("return_ttft_p95_s") is not None else None,
+                        "throughput_output_tokens_s": output_tokens / elapsed if elapsed and elapsed > 0 else None,
+                        "throughput_all_tokens_s": (output_tokens + prompt_tokens) / elapsed if elapsed and elapsed > 0 else None,
+                        "peak_request_concurrency": concurrency, "wall_elapsed_s": elapsed,
+                        "n_requests_observed": len(rows)})
+    return records, excluded
+
+
+def _max_overlap(rows):
+    events = []
+    for r in rows:
+        a, b = r.get("submit_timestamp"), r.get("complete_timestamp")
+        if a is not None and b is not None and b >= a:
+            events.extend(((float(a), 1), (float(b), -1)))
+    # Finishes sort before starts at the same timestamp (half-open windows).
+    active = peak = 0
+    for _, delta in sorted(events, key=lambda e: (e[0], e[1])):
+        active += delta
+        peak = max(peak, active)
+    return peak
+
+
+def _write_csv(path, rows, columns):
+    path.parent.mkdir(parents=True, exist_ok=True)
+    with path.open("w", newline="") as f:
+        w = csv.DictWriter(f, fieldnames=columns, extrasaction="ignore")
+        w.writeheader()
+        w.writerows(rows)
+
+
+def _figures(records, out):
+    import matplotlib
+    matplotlib.use("Agg")
+    import matplotlib.pyplot as plt
+
+    plt.rcParams.update({"figure.dpi": 130, "savefig.dpi": 180, "font.size": 9,
+                         "axes.spines.top": False, "axes.spines.right": False})
+    _write_csv(out / "placement_fetch_interaction_data.csv", records,
+               ["run", "arm", "placement_profile", "fetch_profile", "gap_profile", "max_tokens", "seed", "configured_sessions",
+                "ttft_p95_ms", "return_ttft_p95_ms", "throughput_output_tokens_s", "peak_request_concurrency"])
+
+    def save(fig, stem):
+        fig.tight_layout()
+        fig.savefig(out / f"{stem}.png", metadata={"Software": "edgekv.analysis.e6_ablation_figs"})
+        fig.savefig(out / f"{stem}.pdf", metadata={"Creator": "edgekv.analysis.e6_ablation_figs",
+                                                      "CreationDate": datetime.datetime(2000, 1, 1),
+                                                      "ModDate": datetime.datetime(2000, 1, 1)})
+        plt.close(fig)
+
+    # Profile interaction: paired conditions are grouped by workload timing and output length.
+    combos = [(g, m) for g in GAPS for m in OUTPUTS]
+    fig, axes = plt.subplots(3, 2, figsize=(11, 9), sharey=False)
+    for ax, (gap, mode) in zip(axes.flat, combos):
+        subset = [r for r in records if r["gap_profile"] == gap and r["max_tokens"] == mode]
+        for arm in ARMS:
+            rr = [r for r in subset if r["arm"] == arm and r["ttft_p95_ms"] is not None]
+            rr.sort(key=lambda x: x["seed"])
+            if rr:
+                ax.bar(ARMS.index(arm), statistics.mean(r["ttft_p95_ms"] for r in rr), color=COLORS[arm], label=LABELS[arm])
+        gap_label = "stress_1s (synthetic)" if gap == "stress_1s" else gap
+        ax.set_title(f"{gap_label} · {mode}")
+        ax.set_ylabel("p95 TTFT (ms)")
+        ax.tick_params(axis="x", labelrotation=35)
+        ax.set_xticks(range(len(ARMS)), [a.replace("edgekv_", "") for a in ARMS], rotation=30, ha="right")
+    save(fig, "placement_fetch_interaction")
+
+    # Factorial interaction (difference in differences), paired on seed/gap/output length.
+    cell = {(r["arm"], r["gap_profile"], r["max_tokens"], r["seed"], r["configured_sessions"]): r["ttft_p95_ms"]
+            for r in records if r["ttft_p95_ms"] is not None}
+    interaction = []
+    for gap, mode, seed, sessions in sorted({(r["gap_profile"], r["max_tokens"], r["seed"], r["configured_sessions"]) for r in records}):
+        stock = cell.get(("tiering_lru", gap, mode, seed, sessions))
+        place = cell.get(("edgekv_place_stock_fetch", gap, mode, seed, sessions))
+        fetch = cell.get(("edgekv_stock_place_fetch", gap, mode, seed, sessions))
+        both = cell.get(("edgekv_lazy", gap, mode, seed, sessions))
+        if None not in (stock, place, fetch, both):
+            interaction.append({"gap_profile": gap, "max_tokens": mode, "seed": seed, "sessions": sessions,
+                                "stock_stock_p95_ms": stock, "edgekv_placement_only_p95_ms": place,
+                                "edgekv_fetch_only_p95_ms": fetch, "both_edgekv_p95_ms": both,
+                                "interaction_delta_ms": both - place - fetch + stock})
+    _write_csv(out / "profile_interaction_effects.csv", interaction,
+               ["gap_profile", "max_tokens", "seed", "sessions", "stock_stock_p95_ms", "edgekv_placement_only_p95_ms",
+                "edgekv_fetch_only_p95_ms", "both_edgekv_p95_ms", "interaction_delta_ms"])
+    fig, ax = plt.subplots(figsize=(8, 4.5))
+    groups = [(g, m) for g in GAPS for m in OUTPUTS]
+    means = [statistics.mean(x["interaction_delta_ms"] for x in interaction
+                             if x["gap_profile"] == g and x["max_tokens"] == m)
+             for g, m in groups if any(x["gap_profile"] == g and x["max_tokens"] == m for x in interaction)]
+    labels = [f"{g}{' (synthetic)' if g == 'stress_1s' else ''}\n{m}" for g, m in groups
+              if any(x["gap_profile"] == g and x["max_tokens"] == m for x in interaction)]
+    ax.bar(range(len(means)), means, color="#7c3aed")
+    ax.axhline(0, color="#334155", linewidth=.8)
+    ax.set_xticks(range(len(means)), labels, rotation=15, ha="right")
+    ax.set_ylabel("Factorial interaction in p95 TTFT (ms)")
+    save(fig, "placement_fetch_interaction_effect")
+
+    # Solo effects relative to the vLLM tiering LRU baseline, computed only for matched gap/output/seed cells.
+    deltas = []
+    for gap, mode in itertools.product(GAPS, OUTPUTS):
+        base = {(r["seed"], r["configured_sessions"]): r for r in records if r["arm"] == "tiering_lru" and r["gap_profile"] == gap and r["max_tokens"] == mode and r["ttft_p95_ms"] is not None}
+        for arm in ("edgekv_place_stock_fetch", "edgekv_stock_place_fetch", "edgekv_lazy"):
+            for r in records:
+                b = base.get((r["seed"], r["configured_sessions"]))
+                if r["arm"] == arm and r["gap_profile"] == gap and r["max_tokens"] == mode and b and r["ttft_p95_ms"] is not None:
+                    deltas.append({"arm": arm, "gap_profile": gap, "max_tokens": mode, "seed": r["seed"], "sessions": r["configured_sessions"],
+                                   "baseline_ttft_p95_ms": b["ttft_p95_ms"], "arm_ttft_p95_ms": r["ttft_p95_ms"],
+                                   "delta_ttft_p95_ms": r["ttft_p95_ms"] - b["ttft_p95_ms"]})
+    _write_csv(out / "solo_rule_effects.csv", deltas,
+               ["arm", "gap_profile", "max_tokens", "seed", "sessions", "baseline_ttft_p95_ms", "arm_ttft_p95_ms", "delta_ttft_p95_ms"])
+    fig, ax = plt.subplots(figsize=(9, 4.5))
+    solo_arms = ("edgekv_place_stock_fetch", "edgekv_stock_place_fetch", "edgekv_lazy")
+    for arm in solo_arms:
+        vals = [d["delta_ttft_p95_ms"] for d in deltas if d["arm"] == arm]
+        if vals:
+            ax.bar(solo_arms.index(arm), statistics.mean(vals), color=COLORS[arm], label=LABELS[arm])
+    ax.axhline(0, color="#334155", linewidth=.8)
+    ax.set_ylabel("Change in p95 TTFT vs Tiering LRU (ms)")
+    ax.set_xticks(range(3), ["EdgeKV placement only", "EdgeKV fetch only", "Both EdgeKV rules"], rotation=15, ha="right")
+    save(fig, "solo_rule_effects")
+
+    trade = [r for r in records if r["throughput_output_tokens_s"] is not None and r["ttft_p95_ms"] is not None]
+    _write_csv(out / "throughput_ttft_data.csv", trade,
+               ["run", "arm", "gap_profile", "max_tokens", "seed", "peak_request_concurrency", "throughput_output_tokens_s", "ttft_p95_ms"])
+    fig, ax = plt.subplots(figsize=(7, 5))
+    for arm in ARMS:
+        rr = [r for r in trade if r["arm"] == arm]
+        if rr:
+            ax.scatter([r["throughput_output_tokens_s"] for r in rr], [r["ttft_p95_ms"] for r in rr],
+                       color=COLORS[arm], label=LABELS[arm], alpha=.8)
+    ax.set_xlabel("Output throughput (tokens/s)")
+    ax.set_ylabel("p95 TTFT (ms)")
+    ax.legend(fontsize=7)
+    save(fig, "ttft_throughput_tradeoff")
+
+    # Pilot fixes session count at six; this view exposes the observed concurrency and deliberately does not
+    # interpolate a saturation curve from a single load level.
+    fig, axes = plt.subplots(1, 2, figsize=(10, 4))
+    for arm in ARMS:
+        rr = [r for r in records if r["arm"] == arm and r["peak_request_concurrency"] and r["ttft_p95_ms"] is not None]
+        if rr:
+            axes[0].scatter([r["peak_request_concurrency"] for r in rr], [r["ttft_p95_ms"] for r in rr], color=COLORS[arm], label=LABELS[arm])
+            axes[1].scatter([r["peak_request_concurrency"] for r in rr], [r["throughput_output_tokens_s"] or 0 for r in rr], color=COLORS[arm], label=LABELS[arm])
+    axes[0].set_xlabel("Observed overlapping requests (peak)"); axes[0].set_ylabel("p95 TTFT (ms)")
+    axes[1].set_xlabel("Observed overlapping requests (peak)"); axes[1].set_ylabel("Output throughput (tokens/s)")
+    axes[0].legend(fontsize=6, loc="best")
+    save(fig, "ttft_throughput_by_concurrency")
+
+
+def main():
+    ap = argparse.ArgumentParser(description=__doc__)
+    ap.add_argument("--runs-glob", required=True, help="glob of run directories")
+    ap.add_argument("--out", required=True, help="report output directory")
+    a = ap.parse_args()
+    out = pathlib.Path(a.out)
+    out.mkdir(parents=True, exist_ok=True)
+    records, excluded = collect([pathlib.Path(p) for p in glob.glob(a.runs_glob)])
+    cols = list(records[0]) if records else ["run_dir", "arm", "placement_profile", "fetch_profile", "gap_profile", "max_tokens"]
+    _write_csv(out / "run_summary.csv", records, cols)
+    _write_csv(out / "excluded_runs.csv", excluded, ["run_dir", "reason"])
+    full_matrix = any((r.get("max_req") or 0) >= 10 for r in records)
+    expected = []
+    for arm, gap in itertools.product(ARMS, GAPS):
+        expected.append((arm, gap, "fixed:1", 8 if full_matrix else 6))
+        for sessions in ((2, 4, 6, 8) if full_matrix else (6,)):
+            expected.append((arm, gap, "fixed:64", sessions))
+    bycell = {(r["arm"], r["gap_profile"], r["max_tokens"], r["configured_sessions"]): r for r in records}
+    completeness = []
+    for arm, gap, mode, sessions in expected:
+        r = bycell.get((arm, gap, mode, sessions))
+        reason = "present" if r and r["status"] == "completed" and r["errors"] == 0 else (
+            ("failed run" if r and r["status"] == "failed" else "incomplete run") if r else "missing")
+        completeness.append({"arm": arm, "gap_profile": gap, "max_tokens": mode, "sessions": sessions,
+                             "run_dir": r["run_dir"] if r else "", "status": r["status"] if r else "missing",
+                             "errors": r["errors"] if r else "", "completeness": reason})
+    _write_csv(out / "completeness.csv", completeness,
+               ["arm", "gap_profile", "max_tokens", "sessions", "run_dir", "status", "errors", "completeness"])
+    if records:
+        _figures(records, out)
+    print(f"loaded={len(records)} excluded={len(excluded)} complete_cells={sum(x['completeness']=='present' for x in completeness)}/{len(completeness)} output={out}")
+
+
+if __name__ == "__main__":
+    main()

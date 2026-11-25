@@ -1,0 +1,32 @@
+#!/usr/bin/env bash
+# Submit the 30-cell pilot and always schedule a report, even if some GPU cells fail.
+# Usage: bash scripts/remote/pace/e6_ablation_pilot.sh
+set -euo pipefail
+cd "$(dirname "$0")/../../.."
+TAG=${PILOT_TAG:-e6pilot_$(date +%Y%m%d_%H%M%S)}
+CAP=${ARRAY_CAP:-6}
+PART=${PART:-gpu-h200}; CONSTRAINT=${CONSTRAINT:-H200}; QOS=${QOS:-embers}
+VLLM_ENV=${VLLM_ENV:-/storage/project/r-ag117-0/avandevoorde3/uv_envs/edgekv-vllm033}
+LINK=${LINK:-lan_40g}; KV=${KV:-8589934592}; CPU_GB=${CPU_GB:-8}
+MODEL=${MODEL:-Qwen/Qwen2.5-7B-Instruct}; CALIB=${CALIB:-auto}
+
+# Freeze the plugin source at submission time so queued cells all run identical code.
+SNAP_DIR=${SNAP_DIR:-results/raw/pace/runner/snapshots}
+mkdir -p "$SNAP_DIR"
+SNAP="$PWD/$SNAP_DIR/${TAG}_src"
+if [ ! -d "$SNAP" ]; then
+    mkdir -p "$SNAP" && cp -r src/. "$SNAP/"
+    printf 'git %s (%s) taken %s\n' "$(git rev-parse --short HEAD 2>/dev/null || echo unknown)" \
+        "$(git branch --show-current 2>/dev/null || echo unknown)" "$(date -Is)" > "$SNAP/SNAPSHOT.txt"
+fi
+
+array_out=$(sbatch --parsable --partition="$PART" --constraint="$CONSTRAINT" --qos="$QOS" \
+    --array="0-29%$CAP" --export="ALL,PILOT_TAG=$TAG,VLLM_ENV=$VLLM_ENV,LINK=$LINK,KV=$KV,CPU_GB=$CPU_GB,CALIB=$CALIB,MODEL=$MODEL,SRC_SNAPSHOT=$SNAP" \
+    scripts/remote/pace/e6_ablation_array.sbatch)
+array_id=${array_out%%;*}
+report_out=$(sbatch --parsable --dependency="afterany:$array_id" \
+    --export="ALL,PILOT_TAG=$TAG" scripts/remote/pace/e6_ablation_report.sbatch)
+report_id=${report_out%%;*}
+echo "pilot_tag=$TAG"
+echo "array_job_id=$array_id (tasks 0-29, max concurrent $CAP)"
+echo "report_job_id=$report_id (afterany:$array_id)"

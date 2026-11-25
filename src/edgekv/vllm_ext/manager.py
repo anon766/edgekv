@@ -45,12 +45,18 @@ class EdgeKVOffloadingManager(TieringOffloadingManager):
 
     def configure(self, cfg: dict, costs: CostTables, log: DecisionLog, clock=time.monotonic) -> None:
         self.cfg = cfg
+        self.placement_profile = cfg.get("placement_profile", "edgekv")
+        self.fetch_profile = cfg.get("fetch_profile", "edgekv")
+        if self.placement_profile not in ("stock", "edgekv") or self.fetch_profile not in ("stock", "edgekv"):
+            raise ValueError("placement_profile/fetch_profile must each be 'stock' or 'edgekv'")
+        self.placement_enabled = self.placement_profile == "edgekv"
+        self.fetch_enabled = self.fetch_profile == "edgekv"
         self.mode = cfg.get("mode", "lazy")
         if self.mode not in ("lazy", "proactive"):
             raise ValueError(f"edgekv mode {self.mode!r}")
         self.headroom = int(cfg.get("headroom_chunks", 64))
         self.jit_slack = float(cfg.get("jit_slack", 1.0))
-        self.jit_enabled = bool(cfg.get("jit", True))
+        self.jit_enabled = self.fetch_enabled and bool(cfg.get("jit", True))
         self.costs = costs
         self.log = log
         self.clock = clock
@@ -71,6 +77,8 @@ class EdgeKVOffloadingManager(TieringOffloadingManager):
             self.policy.pool = int(cfg.get("sample_pool", 256))
         self._ctx: dict[str, ReqContext] = {}            # sid -> last real request's context
         self._our_jobs: dict[int, tuple[str, str]] = {}  # job_id -> (sid, "up"|"down")
+        self._stock_store_jobs: dict[int, str] = {}
+        self._stock_keys: dict[str, set[OffloadKey]] = {}
         self._jit_pending: dict[str, tuple[ReqContext, list[OffloadKey]]] = {}
         # headroom pass bookkeeping: a drop/release verdict is logged once per chunk (the policy
         # evicts it in its own time), and the pass runs only when the free count moved or 100 ms
@@ -83,10 +91,11 @@ class EdgeKVOffloadingManager(TieringOffloadingManager):
         # 10/71 returns had a head chunk that was neither resident nor on the server, with no verdict logged)
         self._key_last: dict[OffloadKey, str] = {}
         self.counters: Counter = Counter()
-        if hasattr(self.policy, "hold"):
+        if self.placement_enabled and hasattr(self.policy, "hold"):
             self.policy.verdict = self._verdict
-        logger.info("EdgeKV manager configured: mode=%s link=%s K=%s headroom=%d chunks, chunk=%d B",
-                    self.mode, costs.link_profile, costs.K, self.headroom, costs.kv_bytes_per_chunk)
+        logger.info("EdgeKV manager configured: placement=%s fetch=%s mode=%s link=%s K=%s headroom=%d chunks, chunk=%d B",
+                    self.placement_profile, self.fetch_profile, self.mode, costs.link_profile, costs.K,
+                    self.headroom, costs.kv_bytes_per_chunk)
 
     # --- helpers ------------------------------------------------------------------------------
     def _now(self) -> float:
@@ -179,7 +188,7 @@ class EdgeKVOffloadingManager(TieringOffloadingManager):
             return ctx
         self._ctx[st.sid] = req_context
         self._jit_pending.pop(st.sid, None)
-        if st.keys:
+        if st.keys and self.fetch_enabled:
             # where the previous request's chunks are at return time, by prefix position; the first
             # hole is what bounds the prefix-cache hit (the lookup walks from chunk 0 to the first MISS)
             where = []
@@ -198,6 +207,8 @@ class EdgeKVOffloadingManager(TieringOffloadingManager):
                          ready=where.count("ready"), pending=where.count("pending"), server=where.count("server"),
                          gone=where.count("gone"), first_gone=first_gone, first_gone_last=first_gone_last,
                          jit_fired=st.jit_fired)
+        if not self.fetch_enabled:
+            return ctx
         on_server = [k for k in st.keys if k in st.server_keys and not self._in_staging(k)]
         if on_server:
             _up, down = self._backlogs()
@@ -215,6 +226,22 @@ class EdgeKVOffloadingManager(TieringOffloadingManager):
 
     # --- GPU -> staging store completes: retain (no write-through) ----------------------------
     def complete_store(self, keys: Collection[OffloadKey], req_context: ReqContext, success: bool = True) -> None:
+        if not self.placement_enabled:
+            before = set(self._jobs)
+            super().complete_store(keys, req_context, success)
+            p = parse_params(req_context.kv_transfer_params)
+            if success and p is not None:
+                sid = p["session_id"]
+                self._stock_keys.setdefault(sid, set()).update(keys)
+                self.reg.set_keys(sid, sorted(self._stock_keys[sid],
+                                              key=lambda k: req_context.get_offload_key_position(k)
+                                              if req_context.get_offload_key_position(k) is not None else 2**63))
+                for job_id in set(self._jobs) - before:
+                    self._stock_store_jobs[job_id] = sid
+                    st = self.reg.sessions.get(sid)
+                    if st is not None:
+                        st.inflight_up[job_id] = list(self.tier.job_keys(job_id))
+            return
         self.primary_tier.complete_store(keys, req_context, success)
         for k in keys:
             self._decided.pop(k, None)                        # a fresh copy gets a fresh verdict
@@ -233,6 +260,9 @@ class EdgeKVOffloadingManager(TieringOffloadingManager):
             return
         now = self._now()
         st = self.reg.on_request_finished(p["session_id"], None, now)     # keys were recorded by the policy
+        if not self.placement_enabled:
+            self._arm_jit(st)
+            return
         if st.state == FINISHED:
             self.log.log("session_end", st.sid, st.ordinal, chunks=len(st.keys), reason="final request")
             self.counters["session_end"] += 1
@@ -242,6 +272,9 @@ class EdgeKVOffloadingManager(TieringOffloadingManager):
     def _apply_stall_gate(self, st: SessionState, now: float) -> None:
         """Tool-call start (or a later declaration of its duration): the design's retain / offload /
         drop decision for the stalled session, then the JIT timer."""
+        if not self.placement_enabled:
+            self._arm_jit(st)
+            return
         up, down = self._backlogs()
         d = gates.stall_decision(st, self.reg, self.costs, mode=self.mode, now=now, resident=self.policy.chunks,
                                  free_chunks=self._free_chunks(), backlog_up_s=up, backlog_down_s=down,
@@ -585,6 +618,21 @@ class EdgeKVOffloadingManager(TieringOffloadingManager):
             self.tier.forget_job(job_id)
             if st.stalled:
                 self._arm_jit(st)
+        for job_id in [j for j in self._stock_store_jobs if j not in self._jobs]:
+            sid = self._stock_store_jobs.pop(job_id)
+            st = self.reg.sessions.get(sid)
+            r = self.tier.last_results.pop(job_id, None)
+            keys = self.tier.job_keys(job_id)
+            if st is None:
+                self.tier.forget_job(job_id)
+                continue
+            if r is not None and r.success:
+                st.server_keys.update(keys)
+                st.inflight_up.pop(job_id, None)
+                self._arm_jit(st)
+            else:
+                st.inflight_up.pop(job_id, None)
+            self.tier.forget_job(job_id)
         # promotions (server -> staging) are the parent's jobs; log them once they have left its table
         for job_id in [j for j in list(self.tier.last_results) if j not in self._our_jobs and j not in self._jobs]:
             r = self.tier.last_results.get(job_id)
@@ -602,13 +650,16 @@ class EdgeKVOffloadingManager(TieringOffloadingManager):
             self.tier.forget_job(job_id)
 
     def on_schedule_end(self, context) -> None:
-        with_pending = [st for st in self.reg.sessions.values() if st.offload_wanted]
-        for st in with_pending:
-            self._try_offload(st)
-        self._fire_timers()                       # before the parent flushes promotions this step
+        if self.placement_enabled:
+            with_pending = [st for st in self.reg.sessions.values() if st.offload_wanted]
+            for st in with_pending:
+                self._try_offload(st)
+        if self.fetch_enabled:
+            self._fire_timers()                       # before the parent flushes promotions this step
         super().on_schedule_end(context)
         self._reap_jobs()
-        self._maintain_headroom()
+        if self.placement_enabled:
+            self._maintain_headroom()
         self.log.flush()
         self._snapshot_counters()
 

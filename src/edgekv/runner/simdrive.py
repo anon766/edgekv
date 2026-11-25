@@ -44,14 +44,16 @@ from edgekv.runner.replay import _complete
 from edgekv.traces.hashing import block_hashes, common_prefix_tokens
 from edgekv.vllm_ext.prompts import TPB, chain_mismatch, synth_prompt
 
-ARMS = ("lru", "cpu_lru", "tiering_lru", "edgekv_lazy", "edgekv_proactive")
+ARMS = ("lru", "cpu_lru", "tiering_lru", "edgekv_lazy", "edgekv_proactive",
+        "edgekv_place_stock_fetch", "edgekv_stock_place_fetch")
 
 
 # --- workloads --------------------------------------------------------------------------------
 def agentx_sessions(pool: str, n: int, regime: str, seed: int, max_req: int | None, schedule: str, vocab: int):
     """-> sessions {sid: [dict(ordinal, ids, chain, in_tokens, out_tokens, api_s, gap_s)]}, arrivals, meta"""
     from edgekv.analysis.offload_timing import agentx_workload, apply_schedule
-    sessions, arrivals, meta = agentx_workload(pool, n, regime, seed, max_req)
+    source_regime = "lab_mid" if regime == "stress_1s" else regime
+    sessions, arrivals, meta = agentx_workload(pool, n, source_regime, seed, max_req)
     arrivals = apply_schedule(arrivals, schedule)
     out = {}
     mismatch = []
@@ -61,7 +63,8 @@ def agentx_sessions(pool: str, n: int, regime: str, seed: int, max_req: int | No
             ids = synth_prompt(r.chain, r.in_tokens, vocab)
             mismatch.append(chain_mismatch(r.chain, r.in_tokens))
             lst.append({"ordinal": r.k, "ids": ids, "chain": r.chain, "in_tokens": r.in_tokens,
-                        "out_tokens": None, "api_s": r.api_s, "gap_s": r.gap_s})
+                        "out_tokens": None, "api_s": r.api_s,
+                        "gap_s": r.gap_s})
         out[f"s{sid}"] = lst
     meta = dict(meta)
     meta["chain_len_mismatch_tokens"] = {"mean": statistics.fmean(mismatch) if mismatch else 0.0,
@@ -139,11 +142,18 @@ async def run(a) -> dict:
     out = pathlib.Path(a.run_dir)
     out.mkdir(parents=True, exist_ok=True)
     if a.workload == "agentx":
+        if a.regime not in ("lab_fast", "lab_mid", "stress_1s"):
+            raise SystemExit("--regime must be lab_fast, lab_mid, or stress_1s")
         sessions, arrivals, wmeta = agentx_sessions(a.pool, a.sessions, a.regime, a.seed, a.max_req, a.schedule, a.vocab)
     elif a.workload == "battery":
         sessions, arrivals, wmeta = battery_sessions(pathlib.Path(a.battery_run), a.sessions, a.max_req, a.schedule)
     else:
         raise SystemExit(f"--workload {a.workload}")
+    if a.regime == "stress_1s":
+        for reqs in sessions.values():
+            for req in reqs:
+                if req["gap_s"] is not None:
+                    req["gap_s"] = 1.0
     waves = launch_waves(arrivals)
     clock = CampaignClock(a.K)
     n_req = sum(len(v) for v in sessions.values())
@@ -153,7 +163,10 @@ async def run(a) -> dict:
                     dataset={"name": a.workload, "pool": a.pool, "regime": a.regime, "seed": a.seed, "max_req": a.max_req,
                              "battery_run": a.battery_run if a.workload == "battery" else None, **wmeta},
                     campaign={"arm": a.arm, "sessions": a.sessions, "schedule": a.schedule, "K": a.K, "link": a.link,
-                              "mode": a.mode, "max_tokens": a.max_tokens, "jit_warm_request": a.jit_warm_request,
+                              "mode": a.mode, "placement_profile": a.placement_profile, "fetch_profile": a.fetch_profile,
+                              "timing_mode": "stress_1s" if a.regime == "stress_1s" else "trace",
+                              "synthetic_gap_s": 1.0 if a.regime == "stress_1s" else None,
+                              "max_tokens": a.max_tokens, "jit_warm_request": a.jit_warm_request,
                               "n_requests": n_req, "median_gap_phys_s": statistics.median(gaps) if gaps else None,
                               "closed_loop": True, "declared_durations": "true gap / K (error-free)"},
                     notes=["kv_transfer_params per request = declared tool duration; see src/edgekv/runner/simdrive.py"])
@@ -222,7 +235,9 @@ async def run(a) -> dict:
                    "server_cached_prompt_tokens": res["cached"],
                    "server_uncached_prompt_tokens": (len(ids) - res["cached"]) if res["cached"] is not None else None,
                    "prompt_token_ids": ids if a.keep_ids else None, "block_hashes_16": block_hashes(ids, 16) if a.keep_ids else None,
-                   "declared_duration_s": declared, "gap_phys_s": r["gap_s"], "final": final, "launch_wave": waves.get(sid),
+                   "declared_duration_s": declared, "gap_phys_s": r["gap_s"],
+                   "timing_mode": "stress_1s" if a.regime == "stress_1s" else "trace",
+                   "synthetic_stress_gap": a.regime == "stress_1s", "final": final, "launch_wave": waves.get(sid),
                    "trace_api_s": r["api_s"], "kv_cache_memory_bytes": a.kv_cache_memory_bytes, "max_num_seqs": a.max_num_seqs,
                    "warmup": False}
             async with lock:
@@ -327,6 +342,8 @@ def summarise(out, per_session, sessions, a, done_count, errors, cancelled, wall
     pct = lambda xs, q: sorted(xs)[min(len(xs) - 1, int(q * len(xs)))] if xs else None
     return {"arm": a.arm, "workload": a.workload, "sessions": len(sessions), "requests": done_count, "errors": errors,
             "cancelled_sessions": cancelled, "wall_s": wall_s, "K": a.K, "link": a.link, "mode": a.mode,
+            "placement_profile": a.placement_profile, "fetch_profile": a.fetch_profile,
+            "timing_mode": "stress_1s" if a.regime == "stress_1s" else "trace",
             "ttft_p50_s": pct(all_ttft, 0.5), "ttft_p95_s": pct(all_ttft, 0.95),
             "return_ttft_p50_s": pct(return_ttft, 0.5), "return_ttft_p95_s": pct(return_ttft, 0.95),
             "return_ttft_mean_s": statistics.fmean(return_ttft) if return_ttft else None,
@@ -343,7 +360,7 @@ def main() -> None:
     ap.add_argument("--workload", default="agentx", choices=["agentx", "battery"])
     ap.add_argument("--pool", default="similar")
     ap.add_argument("--sessions", type=int, default=8)
-    ap.add_argument("--regime", default="lab_mid")
+    ap.add_argument("--regime", default="lab_mid", choices=["lab_fast", "lab_mid", "stress_1s"])
     ap.add_argument("--seed", type=int, default=0)
     ap.add_argument("--max-req", type=int, default=None)
     ap.add_argument("--schedule", default="sim")
@@ -351,6 +368,8 @@ def main() -> None:
     ap.add_argument("--K", type=float, default=1.0, help="time compression: tool gaps sleep gap/K; declared durations are sent as gap/K")
     ap.add_argument("--arm", default="edgekv_lazy", choices=ARMS)
     ap.add_argument("--mode", default=None, help="edgekv mode the server was started with (manifest only)")
+    ap.add_argument("--placement-profile", choices=["stock", "edgekv"], default="edgekv")
+    ap.add_argument("--fetch-profile", choices=["stock", "edgekv"], default="edgekv")
     ap.add_argument("--link", default=None, help="link profile the server tier was started with (manifest only)")
     ap.add_argument("--run-dir", required=True)
     ap.add_argument("--base-url", default="http://127.0.0.1:8000")

@@ -26,6 +26,54 @@ from vllm.v1.kv_offload.cpu.policies.lru import LRUCachePolicy
 from .sessions import get_registry, parse_params
 
 
+class TrackingLRUCachePolicy(LRUCachePolicy):
+    """vLLM LRU replacement with session ownership tracking for EdgeKV fetch control."""
+
+    def __init__(self, cache_capacity: int):
+        super().__init__(cache_capacity)
+        self.holders: dict[OffloadKey, set[str]] = {}
+        self.registry = get_registry()
+
+    @staticmethod
+    def _sid(req_context: ReqContext) -> str | None:
+        p = parse_params(req_context.kv_transfer_params)
+        return None if p is None else p["session_id"]
+
+    def _claim(self, keys: Iterable[OffloadKey], req_context: ReqContext) -> None:
+        sid = self._sid(req_context)
+        if sid is not None:
+            for key in keys:
+                if key in self.chunks:
+                    self.holders.setdefault(key, set()).add(sid)
+
+    def insert(self, key: OffloadKey, chunk: ChunkStatus, req_context: ReqContext) -> None:
+        super().insert(key, chunk, req_context)
+        self._claim([key], req_context)
+
+    def on_request_access(self, keys: Iterable[OffloadKey], req_context: ReqContext) -> None:
+        keys = list(keys)
+        super().on_request_access(keys, req_context)
+        self._claim(keys, req_context)
+
+    def on_request_finished(self, key_groups, insertion_only_keys, reused_keys, req_context) -> None:
+        super().on_request_finished(key_groups, insertion_only_keys, reused_keys, req_context)
+        from vllm.v1.kv_offload.cpu.policies.base import order_request_keys
+        p = parse_params(req_context.kv_transfer_params)
+        if p is not None and not p["declare"]:
+            keys = order_request_keys(key_groups, req_context)
+            self._claim(keys, req_context)
+            if not p["jit"]:
+                self.registry.set_keys(p["session_id"], keys)
+
+    def remove(self, key: OffloadKey) -> None:
+        super().remove(key)
+        self.holders.pop(key, None)
+
+    def clear(self) -> None:
+        super().clear()
+        self.holders.clear()
+
+
 class DeclaredNeedCachePolicy(LRUCachePolicy):
     pool: int = 256                 # how many LRU-oldest chunks to sample per eviction (sim: 256)
     clock = staticmethod(time.monotonic)
