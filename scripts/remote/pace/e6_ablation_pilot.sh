@@ -5,7 +5,7 @@ set -euo pipefail
 cd "$(dirname "$0")/../../.."
 TAG=${PILOT_TAG:-e6pilot_$(date +%Y%m%d_%H%M%S)}
 CAP=${ARRAY_CAP:-6}
-PART=${PART:-gpu-h200}; CONSTRAINT=${CONSTRAINT:-H200}; QOS=${QOS:-embers}
+PART=${PART:-gpu-h100}; CONSTRAINT=${CONSTRAINT:-H100}; QOS=${QOS:-embers}
 VLLM_ENV=${VLLM_ENV:-/storage/project/r-ag117-0/avandevoorde3/uv_envs/edgekv-vllm033}
 LINK=${LINK:-lan_40g}; KV=${KV:-8589934592}; CPU_GB=${CPU_GB:-8}
 MODEL=${MODEL:-Qwen/Qwen2.5-7B-Instruct}; CALIB=${CALIB:-auto}
