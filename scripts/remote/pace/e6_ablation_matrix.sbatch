@@ -4,10 +4,9 @@
 # one vLLM server and one GPU are active at a time. Set SEEDS=0+1+... to extend the run.
 #SBATCH --job-name=e6-matrix
 #SBATCH --account=gts-ag117
-#SBATCH --qos=embers
-#SBATCH --partition=gpu-h100,gpu-a100,gpu-h200,gpu-l40s
+#SBATCH --partition=ice-gpu,coc-gpu,coe-gpu,pace-gpu
 #SBATCH --gres=gpu:1
-#SBATCH --constraint="H100|A100|H200|L40S"
+#SBATCH --constraint="H100|H200|A100|A40|L40S"
 #SBATCH --cpus-per-task=8
 #SBATCH --mem=160G
 #SBATCH --time=10:00:00

@@ -3,10 +3,9 @@
 # Submitted by e6_ablation_pilot.sh; direct array submission is also supported.
 #SBATCH --job-name=e6-ablate
 #SBATCH --account=gts-ag117
-#SBATCH --qos=embers
-#SBATCH --partition=gpu-l40s,gpu-a100,gpu-h100,gpu-h200
+#SBATCH --partition=ice-gpu,coc-gpu,coe-gpu,pace-gpu
 #SBATCH --gres=gpu:1
-#SBATCH --constraint="L40S|A100|H100|H200"
+#SBATCH --constraint="H100|H200|A100|A40|L40S"
 #SBATCH --cpus-per-task=8
 #SBATCH --mem=160G
 #SBATCH --time=02:00:00

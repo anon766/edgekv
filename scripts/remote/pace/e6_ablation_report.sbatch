@@ -2,8 +2,7 @@
 # CPU report job, submitted automatically after the pilot array (including failed cells).
 #SBATCH --job-name=e6-ablate-report
 #SBATCH --account=gts-ag117
-#SBATCH --qos=embers
-#SBATCH --partition=cpu-medium,cpu-large,cpu-gnr,cpu-amd,cpu-small
+#SBATCH --partition=ice-cpu,coc-cpu,pace-cpu
 #SBATCH --nodes=1
 #SBATCH --ntasks=1
 #SBATCH --cpus-per-task=4

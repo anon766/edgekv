@@ -48,7 +48,7 @@ STARTUP_WAIT_S=${STARTUP_WAIT_S:-2700}
 # nvidia-smi: h200|h100|a100|l40s), so R(n) in the cost tables matches the engine that runs; falls back along
 # the list and records what it used in run.json.
 if [ "$CALIB" = auto ]; then
-    GPUCLASS=$(nvidia-smi --query-gpu=name --format=csv,noheader | head -1 | tr 'A-Z' 'a-z' | grep -oE "h200|h100|a100|l40s" | head -1)
+    GPUCLASS=$(nvidia-smi --query-gpu=name --format=csv,noheader | head -1 | tr 'A-Z' 'a-z' | grep -oE "h200|h100|a100|a40|l40s" | head -1)
     for c in "pace_gpu_${GPUCLASS}_vllm033" pace_gpu_vllm033 pace_gpu; do
         [ -f "calibration/$c.yaml" ] && { CALIB=$c; break; }
     done
