@@ -2964,3 +2964,26 @@ being fetched at return time (decisions: 252 drop, 120 jit_skipped, 24 jit_fired
 On a 40 Gb/s link, fetching is nearly free, so write-through tiering is the better strategy; EdgeKV's
 case is a slow link, where keeping everything everywhere is not possible. Not yet run: campus_wan_ice.
 One run per arm (TTFT includes contention from 16 sessions launched at once), one trace, one GPU type.
+
+---
+
+## 2026-11-25 — malhar (ICE) + Claude session — EdgeKV plugin on LabGen, slow link (campus_wan_ice)
+
+**Setup.** As the 24 Nov runs, but `LINK=campus_wan_ice` (measured 74.7 Mb/s down / 121 up, 14 ms; ×2 at K = 2),
+`--time=04:00:00`. Jobs 7299779 (lru) / 7299780 (tiering_lru) / 7299781 (edgekv_lazy), each 160/160 requests, 0 errors.
+
+| link | arm | prompt tokens from cache | return TTFT mean | p95 | returns > 1 s |
+|---|---|---|---|---|---|
+| lan_40g | lru | 75.3 % | 0.42 s | 2.13 s | 18 / 144 |
+| lan_40g | tiering_lru | 89.0 % | 0.31 s | 0.85 s | 7 / 144 |
+| lan_40g | edgekv_lazy | 89.0 % | 0.45 s | 2.36 s | 13 / 144 |
+| campus_wan_ice | lru | 75.3 % | 0.48 s | 2.02 s | 21 / 144 |
+| campus_wan_ice | tiering_lru | 89.0 % | 6.43 s | 41.6 s | 30 / 144 |
+| campus_wan_ice | edgekv_lazy | 79.9 % | 0.34 s | 1.85 s | 13 / 144 |
+
+**Reading.** On the slow link write-through tiering still reuses everything, but the link saturates: 15.4 GB
+uploaded, 10,328 s of upload queueing in total, worst backlog 236 s, so returns wait for their blocks
+(p95 41.6 s). EdgeKV moved nothing over the link (0 jobs either way; decisions: 199 drop, 128 retain) and
+kept memory on the GPU by declared return time: +4.6 pt reuse over LRU with the lowest TTFT of the three.
+On the fast link the order is reversed (tiering best on latency). EdgeKV's advantage is adapting to the
+link, not beating tiering on a fast one. One run per arm; same trace and caveats as 24 Nov.
