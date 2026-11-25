@@ -2896,3 +2896,71 @@ checked with an eviction log: once a step overruns its declaration the session l
 the policy no longer ranks it by return time (`declared_noise_diag.py` on integrate-masih reads
 victims' fates and could confirm). Spread across error seeds is small (sd across 9 runs ≈ the
 workload-seed sd). Uniform error shape and the bias levels are assumptions; random arrivals only.
+
+---
+
+## 2026-11-23 — Claude session — merged Masih's planned-time change (mahmed/t4-throughput 2fa5647)
+
+**What Masih added.** `planned_duration_s` on ToolCall / ToolCallContext; the old LabGen demo
+(`src/edgekv/labgen/agent_runner.py`, not E7) writes it as actual × lognormal(σ = 0.2, mean-unbiased);
+the engine now passes the planned time as `expected_duration` to every NON-oracle policy, and the true
+gap only when `oracle_stalls`; `tier_sweep --duration-source auto|planned|oracle` (auto = as before).
+
+**Merge.** Three conflicts, all "both sides added the same idea": ToolCallContext keeps both
+`declared_duration_s` (E7) and `planned_duration_s` (Masih); the bridge fills `planned_duration_s`
+from either trace field, so E7 traces feed Masih's engine path; tier_sweep keeps both
+`--duration-source` and the `--arrival-window none` default. Tests: 167 passed, failures only the
+known environmental ones (AgentX data, Uni-Lab-OS submodule, httpx).
+
+**Check on the seed-0 gap-3 L40S trace (Orin 8G).** Under `auto` every policy matches the pre-merge
+numbers (LRU 25.36, return-aware 42.10, pred_known 48.12). Under `planned`, policies that ignore the
+hint are unchanged (pred_cond 27.48, residual-life 21.71, trace-profile-by-tool 43.37, survival 27.19);
+the two that use it drop: return-aware 42.10 → 34.50, pred_known 48.12 → 43.94.
+In E7 traces made with DECLARED_SIGMA=0 the planned time is the step's NOMINAL time (base_s), so the
+error is LabGen's own step-time variation: actual / planned median 1.00, 10th–90th pct 0.67–1.48,
+19 % of steps run > 30 % over plan. Share of the exact-time gain over LRU kept: return-aware ≈ 54 %,
+declared-return ≈ 82 %. Note the two error models differ: Masih's centres the plan on the ACTUAL
+duration; E7's planned time is the nominal duration the protocol states. One trace, one seed.
+
+---
+
+## 2026-11-24 — malhar (ICE) + Claude session — Dax's EdgeKV vLLM plugin on a LabGen trace (first real-hardware run)
+
+**Setup.** Branch `mj/simdrive-labgen` (1645608 + f027fbd): `simdrive --workload labgen` on the E7 seed-0 gap-3
+L40S trace (job 7205118), first 16 sessions in arrival order, last 10 requests each (160 requests), all
+sessions launched together (`--schedule sim`), K = 2, link lan_40g, edge KV 8 GiB (149,792 tokens), CPU
+staging 8 GiB, max_num_seqs 8, max_tokens fixed:1, declared = true gap / K, vLLM 0.33.0 on ICE L40S,
+calibration pace_gpu_vllm033 (no L40S file). Jobs 7287959 (lru) / 7287960 (tiering_lru) / 7287961
+(edgekv_lazy), each 160/160 requests, 0 errors, ~2 h 22 min of driving. 16 sessions rather than Dax's 8:
+8 LabGen sessions peak at ~97k live tokens and never fill the 8 GiB cache.
+
+**Failures before this.** Jobs 7266800–02 died at engine start: flashinfer JIT-builds its sampling
+kernel and could not find `ninja` (installed in the env, but the env's bin was not on PATH). Fixed in
+`scripts/remote/ice/env.sh` (PATH + `VLLM_USE_FLASHINFER_SAMPLER=0`). Earlier H200 submissions waited 2 h
+with no start and were cancelled.
+
+**Results** (vLLM's own counters; "return" = every request after a session's first):
+
+| arm | prompt tokens served from cache | return TTFT mean | return TTFT p95 | returns > 1 s |
+|---|---|---|---|---|
+| lru | 75.3 % | 0.42 s | 2.13 s | 18 / 144 |
+| tiering_lru | 89.0 % | 0.31 s | 0.85 s | 7 / 144 |
+| edgekv_lazy | 89.0 % | 0.45 s | 2.36 s | 13 / 144 |
+
+Ceiling (every earlier block of the session kept forever, 64-token blocks): 88.1 %; both offloading
+arms reach it (vLLM counts 16-token blocks, hence slightly above). LRU loses 13.7 pt.
+
+**Simulator check.** The LRU run's 160 requests, at their real submit times, replayed through
+`tier_sweep` (server_only, one tier of 149,792 tokens, lru_drop): **74.82 % vs vLLM 75.29 %**;
+lru_infinite 89.21 % vs the offloading arms' 89.0 %. Standalone `replay_check.py` (64-token LRU, 2,340
+blocks): 72.9 %. Mistake caught on the way: the first replay used `--sessions 120`, which tiled the 16
+sessions to 120 at identical times and gave 11.07 % — the same tiling artifact as the 18 Nov
+`blocked` counts. Rule 3 again: the row's own `n_requests` (1,200) gave it away.
+
+**Reading.** On real vLLM, offloading recovers everything LRU loses, as the simulator says. EdgeKV
+matches tiering on reuse but not on latency: on some returns with the same cached-token count it waits
+seconds longer (e.g. 8.7 s vs 4.3 s, 3.1 s vs 0.09 s), consistent with blocks it dropped or wrote back
+being fetched at return time (decisions: 252 drop, 120 jit_skipped, 24 jit_fired, 2 fetch_on_return).
+On a 40 Gb/s link, fetching is nearly free, so write-through tiering is the better strategy; EdgeKV's
+case is a slow link, where keeping everything everywhere is not possible. Not yet run: campus_wan_ice.
+One run per arm (TTFT includes contention from 16 sessions launched at once), one trace, one GPU type.
