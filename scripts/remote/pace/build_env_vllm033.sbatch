@@ -19,8 +19,9 @@
 set -uo pipefail
 cd "${SLURM_SUBMIT_DIR:-$(dirname "$0")/../../..}"
 VLLM_VERSION=${VLLM_VERSION:-0.33.0}
-ENV=${ENV:-/storage/project/r-ag117-0/avandevoorde3/uv_envs/edgekv-vllm033}
-export UV_CACHE_DIR=/storage/project/r-ag117-0/avandevoorde3/uv_cache   # home is 20 GB and full
+ENV=${ENV:-$HOME/scratch/edgekv/uv_envs/edgekv-vllm033}
+UV_CACHE_DIR=${UV_CACHE_DIR:-$HOME/scratch/edgekv/uv_cache}
+export UV_CACHE_DIR
 export PATH=$HOME/.local/bin:$PATH
 export EDGEKV_ROOT=$PWD PYTHONPATH=$PWD/src
 echo "== $(date -Is) job $SLURM_JOB_ID on $(hostname): vllm==$VLLM_VERSION -> $ENV"
@@ -29,7 +30,7 @@ rm -f "$ENV/.complete"
 if [ ! -x "$ENV/bin/python" ]; then
     uv venv --python 3.12.8 "$ENV" || { echo "uv venv failed"; exit 1; }
 fi
-uv pip install --python "$ENV/bin/python" "vllm==$VLLM_VERSION" pyyaml numpy httpx || { echo "uv pip install failed"; exit 1; }
+uv pip install --python "$ENV/bin/python" "vllm==$VLLM_VERSION" pyyaml numpy httpx matplotlib huggingface_hub || { echo "uv pip install failed"; exit 1; }
 echo "== installed in $(( $(date +%s) - t0 )) s"
 "$ENV/bin/python" -c "import vllm, torch; print('vllm', vllm.__version__, 'torch', torch.__version__, 'cuda', torch.version.cuda)"
 "$ENV/bin/python" -m pip freeze 2>/dev/null > "$ENV/freeze.txt" || "$ENV/bin/python" -m uv pip freeze > "$ENV/freeze.txt" 2>/dev/null || uv pip freeze --python "$ENV/bin/python" > "$ENV/freeze.txt"

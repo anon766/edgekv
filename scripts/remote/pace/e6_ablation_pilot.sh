@@ -9,7 +9,7 @@ PART=${PART:-ice-gpu,coc-gpu,coe-gpu,pace-gpu}
 CONSTRAINT=${CONSTRAINT:-H100\|H200\|A100\|A40\|L40S}; QOS=${QOS:-}
 SBATCH_ACCOUNT=${SBATCH_ACCOUNT:-gts-ag117}
 REPORT_PART=${REPORT_PART:-coc-cpu}
-VLLM_ENV=${VLLM_ENV:-/storage/project/r-ag117-0/avandevoorde3/uv_envs/edgekv-vllm033}
+VLLM_ENV=${VLLM_ENV:-$HOME/scratch/edgekv/uv_envs/edgekv-vllm033}
 LINK=${LINK:-lan_40g}; KV=${KV:-8589934592}; CPU_GB=${CPU_GB:-8}
 MODEL=${MODEL:-Qwen/Qwen2.5-7B-Instruct}; CALIB=${CALIB:-auto}
 

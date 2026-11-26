@@ -1,6 +1,22 @@
 # Reproducing the E6 vLLM ablations on PACE
 
-This guide covers the 30-cell pilot and the full single-seed ablation matrix. Both launch vLLM jobs through Slurm and schedule a report job after the GPU work finishes. The pilot uses a parallel Slurm array; the full matrix uses one GPU allocation and runs its cells serially.
+This guide covers the live smoke run, 30-cell pilot, and full single-seed ablation matrix. The live runner can build the vLLM environment and execute a smoke check or the full matrix from one command. The pilot uses a parallel Slurm array; the full matrix uses one GPU allocation and runs its cells serially.
+
+## One-command live run
+
+From the repository root on PACE, run the two-cell baseline/EdgeKV smoke test:
+
+```bash
+bash scripts/remote/pace/e6_ablation_live.sh
+```
+
+It builds vLLM 0.33 if needed, caches the model under `~/scratch/edgekv`, requests an interactive GPU allocation, runs the LRU and EdgeKV arms, and creates a report. To run the full serial matrix instead:
+
+```bash
+bash scripts/remote/pace/e6_ablation_live.sh --matrix
+```
+
+The runner defaults to account `coc`, QoS `coc-ice`, CPU partition `coc-cpu`, and GPU partition `ice-gpu`. Override these with `SBATCH_ACCOUNT`, `QOS`, `CPU_PART`, `GPU_PART`, or `GPU_CONSTRAINT` if your allocation differs. Set `RUN_TAG` to label a run. Each run uses a per-user environment, uv cache, and Hugging Face cache under `~/scratch/edgekv`; scratch is used because the ICE home quota may be small.
 
 ## What is being compared
 

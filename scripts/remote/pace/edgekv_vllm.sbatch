@@ -30,7 +30,7 @@
 #SBATCH --output=results/raw/pace/slurm-%j.out
 set -uo pipefail
 cd "${SLURM_SUBMIT_DIR:-$(dirname "$0")/../../..}"
-export VLLM_ENV=${VLLM_ENV:-/storage/project/r-ag117-0/avandevoorde3/uv_envs/edgekv-vllm033}
+export VLLM_ENV=${VLLM_ENV:-$HOME/scratch/edgekv/uv_envs/edgekv-vllm033}
 [ -f "$VLLM_ENV/.complete" ] || { echo "$VLLM_ENV not complete (build_env_vllm033.sbatch)"; exit 2; }
 source scripts/remote/pace/env.sh
 export PYTHONUNBUFFERED=1

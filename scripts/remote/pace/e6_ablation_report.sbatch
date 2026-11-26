@@ -11,7 +11,7 @@
 #SBATCH --output=results/raw/pace/slurm-report-%j.out
 set -euo pipefail
 cd "${SLURM_SUBMIT_DIR:-$(dirname "$0")/../../..}"
-export VLLM_ENV=${VLLM_ENV:-/storage/project/r-ag117-0/avandevoorde3/uv_envs/edgekv-vllm033}
+export VLLM_ENV=${VLLM_ENV:-$HOME/scratch/edgekv/uv_envs/edgekv-vllm033}
 source scripts/remote/pace/env.sh
 TAG=${PILOT_TAG:?PILOT_TAG is required}
 OUT=${REPORT_DIR:-results/e6_ablation/$TAG}

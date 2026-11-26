@@ -12,7 +12,7 @@ SBATCH_ACCOUNT=${SBATCH_ACCOUNT:-gts-ag117}
 REPORT_PART=${REPORT_PART:-coc-cpu}
 TIME=${TIME:-10:00:00}
 SEED=${SEED:-0}
-VLLM_ENV=${VLLM_ENV:-/storage/project/r-ag117-0/avandevoorde3/uv_envs/edgekv-vllm033}
+VLLM_ENV=${VLLM_ENV:-$HOME/scratch/edgekv/uv_envs/edgekv-vllm033}
 
 mkdir -p results/raw/pace/runner/snapshots
 SNAP="$PWD/results/raw/pace/runner/snapshots/${TAG}_src"
