@@ -13,6 +13,7 @@
 #SBATCH --output=results/raw/pace/slurm-%j.out
 set -uo pipefail
 cd "${SLURM_SUBMIT_DIR:-$(dirname "$0")/../../..}"
+export VLLM_ENV=${VLLM_ENV:-/storage/project/r-ag117-0/avandevoorde3/uv_envs/edgekv-vllm033}
 source scripts/remote/pace/env.sh
 export PYTHONUNBUFFERED=1 VLLM_ENABLE_V1_MULTIPROCESSING=1
 
@@ -57,18 +58,22 @@ run_cell() {
     echo "== cell seed=$seed arm=$arm gap=$gap mode=$mode sessions=$sessions remaining=${remaining}s"
     bash scripts/remote/pace/edgekv_vllm.sbatch
     rc=$?
+    CELL_RC=$rc
     ended=$(date -Is)
     printf '%s,%s,%s,%s,%s,%s,%s,%s\n' "$seed" "$arm" "$gap" "$mode" "$sessions" "$rc" "$started" "$ended" >> "$PROGRESS"
     return 0
 }
 
 stopped=0
+failed=0
 for seed in "${seed_values[@]}"; do
     for gap in "${GAPS[@]}"; do
         for arm in "${ARMS[@]}"; do
             run_cell "$seed" "$arm" "$gap" ttft 8 ttft_s8 || { stopped=1; break 3; }
+            [ "${CELL_RC:-0}" -eq 0 ] || failed=$((failed + 1))
             for sessions in "${THROUGHPUT_SESSIONS[@]}"; do
                 run_cell "$seed" "$arm" "$gap" throughput "$sessions" "throughput_s${sessions}" || { stopped=1; break 4; }
+                [ "${CELL_RC:-0}" -eq 0 ] || failed=$((failed + 1))
             done
         done
     done
@@ -77,3 +82,4 @@ done
 echo "== cell progress: $PROGRESS"
 cat "$PROGRESS"
 if [ "$stopped" = 1 ]; then echo "== matrix stopped at the 15-minute safety margin; progress and completeness report are saved"; fi
+if [ "$failed" -gt 0 ]; then echo "== matrix had $failed failed cells"; exit 1; fi

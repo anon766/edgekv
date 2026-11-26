@@ -12,6 +12,7 @@ SBATCH_ACCOUNT=${SBATCH_ACCOUNT:-gts-ag117}
 REPORT_PART=${REPORT_PART:-coc-cpu}
 TIME=${TIME:-10:00:00}
 SEED=${SEED:-0}
+VLLM_ENV=${VLLM_ENV:-/storage/project/r-ag117-0/avandevoorde3/uv_envs/edgekv-vllm033}
 
 mkdir -p results/raw/pace/runner/snapshots
 SNAP="$PWD/results/raw/pace/runner/snapshots/${TAG}_src"
@@ -21,12 +22,12 @@ printf 'git %s (%s) copied %s\n' "$(git rev-parse --short HEAD 2>/dev/null || ec
 
 QOS_ARGS=(); [ -n "$QOS" ] && QOS_ARGS=(--qos="$QOS")
 gpu_out=$(sbatch --parsable --account="$SBATCH_ACCOUNT" --partition="$PARTITION" --constraint="$CONSTRAINT" "${QOS_ARGS[@]}" \
-    --time="$TIME" --export="ALL,MATRIX_TAG=$TAG,SEEDS=$SEED,SRC_SNAPSHOT=$SNAP" \
+    --time="$TIME" --export="ALL,MATRIX_TAG=$TAG,SEEDS=$SEED,SRC_SNAPSHOT=$SNAP,VLLM_ENV=$VLLM_ENV" \
     scripts/remote/pace/e6_ablation_matrix.sbatch)
 gpu_id=${gpu_out%%;*}
 report_out=$(sbatch --parsable --account="$SBATCH_ACCOUNT" --partition="$REPORT_PART" "${QOS_ARGS[@]}" \
     --dependency="afterany:$gpu_id" \
-    --export="ALL,PILOT_TAG=$TAG" scripts/remote/pace/e6_ablation_report.sbatch)
+    --export="ALL,PILOT_TAG=$TAG,VLLM_ENV=$VLLM_ENV" scripts/remote/pace/e6_ablation_report.sbatch)
 report_id=${report_out%%;*}
 echo "matrix_tag=$TAG"
 echo "gpu_job_id=$gpu_id (partition=$PARTITION, qos=$QOS, time=$TIME, seed=$SEED)"
