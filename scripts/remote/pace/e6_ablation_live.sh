@@ -45,7 +45,7 @@ mkdir -p "$BASE" "$UV_CACHE_DIR" "$(dirname "$VLLM_ENV")" "$HF_HOME" results/raw
 }
 
 export EDGEKV_PACE_SCRATCH="$HOME/scratch"
-export HF_HOME VLLM_ENV MODEL LINK KV CPU_GB
+export HF_HOME VLLM_ENV MODEL LINK KV CPU_GB UV_CACHE_DIR
 
 if [ ! -f "$VLLM_ENV/.complete" ]; then
     [ -x "$HOME/.local/bin/uv" ] || command -v uv >/dev/null || {
@@ -70,6 +70,15 @@ else
     echo "== using existing vLLM environment $VLLM_ENV"
 fi
 
+# FlashInfer builds its sampling kernels on first vLLM startup and invokes `ninja` from PATH.
+if [ ! -x "$VLLM_ENV/bin/ninja" ]; then
+    UV_BIN=$(command -v uv || true)
+    [ -n "$UV_BIN" ] || [ ! -x "$HOME/.local/bin/uv" ] || UV_BIN="$HOME/.local/bin/uv"
+    [ -n "$UV_BIN" ] || { echo "uv is needed to add ninja to $VLLM_ENV" >&2; exit 2; }
+    echo "== installing ninja into existing vLLM environment"
+    "$UV_BIN" pip install --python "$VLLM_ENV/bin/python" ninja
+fi
+
 # Fetch the public model into the user's scratch cache on the login node if it is not cached.
 if ! HF_HOME="$HF_HOME" HF_HUB_OFFLINE=1 "$VLLM_ENV/bin/python" -c \
     'import os; from huggingface_hub import snapshot_download; snapshot_download(os.environ["MODEL"], local_files_only=True)' \
@@ -80,6 +89,7 @@ if ! HF_HOME="$HF_HOME" HF_HUB_OFFLINE=1 "$VLLM_ENV/bin/python" -c \
 fi
 
 export HF_HUB_OFFLINE=1
+export PATH="$VLLM_ENV/bin:$PATH"
 export REPO_ROOT RUN_TAG MODE GPU_TIME GPU_CONSTRAINT GPU_PART GPU_CPUS GPU_MEM SBATCH_ACCOUNT QOS
 export BASE VLLM_ENV HF_HOME MODEL LINK KV CPU_GB
 echo "== requesting $GPU_PART GPU allocation ($GPU_TIME), mode=$MODE tag=$RUN_TAG"

@@ -30,7 +30,7 @@ rm -f "$ENV/.complete"
 if [ ! -x "$ENV/bin/python" ]; then
     uv venv --python 3.12.8 "$ENV" || { echo "uv venv failed"; exit 1; }
 fi
-uv pip install --python "$ENV/bin/python" "vllm==$VLLM_VERSION" pyyaml numpy httpx matplotlib huggingface_hub || { echo "uv pip install failed"; exit 1; }
+uv pip install --python "$ENV/bin/python" "vllm==$VLLM_VERSION" pyyaml numpy httpx matplotlib huggingface_hub ninja || { echo "uv pip install failed"; exit 1; }
 echo "== installed in $(( $(date +%s) - t0 )) s"
 "$ENV/bin/python" -c "import vllm, torch; print('vllm', vllm.__version__, 'torch', torch.__version__, 'cuda', torch.version.cuda)"
 "$ENV/bin/python" -m pip freeze 2>/dev/null > "$ENV/freeze.txt" || "$ENV/bin/python" -m uv pip freeze > "$ENV/freeze.txt" 2>/dev/null || uv pip freeze --python "$ENV/bin/python" > "$ENV/freeze.txt"

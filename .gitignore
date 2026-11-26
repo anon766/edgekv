@@ -6,6 +6,7 @@ data/*
 # Results: raw runs are large; curated figures/tables are committed explicitly
 results/raw/
 results/p2_biheap_debug/
+results/e6/e6smoke_20261126_122000/
 *.duckdb
 *.duckdb.wal
 *.jsonl.gz

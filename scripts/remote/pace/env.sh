@@ -17,5 +17,5 @@ export PYTHONPATH=${PYTHONPATH:+$PYTHONPATH:}$PWD/src   # edgekv is not installe
 export VLLM_ENABLE_V1_MULTIPROCESSING=0          # in-process engine: benchmarks read its internals
 export RUSTUP_HOME=${RUSTUP_HOME:-$SCR/rustup} CARGO_HOME=${CARGO_HOME:-$SCR/cargo_home}
 export CARGO_TARGET_DIR=${CARGO_TARGET_DIR:-$SCR/cargo_target/tracelab}
-export PATH=$CARGO_HOME/bin:$PATH
+export PATH=$VLLM_ENV/bin:$CARGO_HOME/bin:$PATH
 export SESSION_RUNNER=$CARGO_TARGET_DIR/release/session_runner
