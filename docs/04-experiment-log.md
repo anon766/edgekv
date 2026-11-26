@@ -2575,3 +2575,423 @@ server tier behind an emulated link on one node, AgentX-retimed synthetic prompt
   within ±30 ms of the fs tiering cell at 40 GbE (0.336 / 0.34 s p50) — the shaper, not the transport, sets completion
   time; (3) `transfer_s` per direction well under the shaped time (localhost is tens of Gb/s); if (2) fails, the
   difference is the serialisation/GIL cost of the write-through cascade in the engine-core process, which is a finding.
+
+---
+
+## 2026-11-18 — malhar (Claude session) — integration — wire the E6 LabGen trace into the sweep
+
+**Why.** `src/edgekv/traces/malhar_bridge.py` (on `mahmed/t4-throughput`) and the E6 LabGen
+trace (on `mj/e6-larger-context`) were written against each other but have never been on the
+same branch, and `tier_sweep --trace` had therefore never been run. The bridge's default path
+was `data/malhar-trace/trace.json`, which does not exist in any branch: `data/` is gitignored.
+Branch `mj/labgen-sweep-integration`, cut from `mahmed/t4-throughput`.
+
+**What was done.** Cherry-picked `experiments/E6-larger-context/` and the two committed runs
+(`results/e6/job_6425462_h100`, `job_6425463_a100`) onto the branch — *not* a merge of
+`mj/e6-larger-context`, which conflicts in `engine.py`, `radix.py`, `tier_sweep.py` and
+`predicted_reuse.py` and is Dax's call. Pointed `DEFAULT_TRACE` at the committed H100 run and
+pinned all three files in `data/manifest.yaml` (`verify_data.sh`: 3 OK, 0 mismatched).
+
+**Two defects found and fixed, both silent.**
+
+1. *Regime double-retiming.* `one_cell` retimed every `--trace` cell onto a regime, redrawing
+   each gap from one distribution. LabGen samples durations per STEP with real shared-instrument
+   queueing, so this destroys the tool-name → duration correlation that `trace_profile_by_tool`,
+   `residual_life_estimator` and every declared-duration arm depend on. The one unretimed branch
+   was `--regime coding`, which would have filed a lab-timescale run under the label `coding`.
+   Added a `native` regime (pass-through, default when `--trace` is set, refused without it) and
+   made `coding` + `--trace` a hard error.
+2. *Arrival-window override.* `--arrival-window` defaulted to 7200 s and was applied
+   unconditionally, so `rescale_arrivals` replaced LabGen's generated exponential arrival stream
+   with uniform-random starts on every run. `none` is now accepted and is the default under
+   `--trace`; the rescale survives as an explicit sensitivity axis.
+
+Both changes are additive: with no `--trace`, defaults and outputs are unchanged, so the T4
+AgentX rows stay byte-reproducible. Six regression tests in
+`tests/test_labgen_sweep_integration.py`. Suite: 154 passed, 3 pre-existing environmental
+failures (missing AgentX data, missing `Uni-Lab-OS` submodule, missing `httpx`) that fail
+identically on the unmodified branch.
+
+**Smoke runs (validation only — scratch output, not results).** `edge_gpu`, `campus_wan_ice`,
+seed 0, `native`, 12/48/120 sessions (>12 tiles the 12 sessions, so those are copies, not
+samples), `jetson_orin_8g` and `rtx3090_24g`.
+
+| sessions | device | lru_drop | return_aware_drop | `blocked` (RA) |
+|---|---|---|---|---|
+| 12 | both | 94.0 / 95.5 % | 94.4 / 95.5 % | 0 |
+| 48 | jetson / 3090 | 39.3 / 79.1 % | 41.1 / **71.6** % | 413 / 74 |
+| 120 | jetson / 3090 | 13.9 / 30.3 % | 17.7 / 33.1 % | 2,521 / 1,434 |
+
+**Failures / notes — do not cite the table above.** At 12 sessions there is no memory pressure
+at all and every policy is identical; the trace needs regenerating at `REQUESTS=120` before any
+labgen policy comparison means anything. More important: `return_aware_drop` reports a large
+`blocked` count (radix: "could not free space at all" — `select_victim` returned nothing) while
+`lru_drop` reports zero, and at 48 sessions on the 3090 it *loses* 7.5 points to LRU. A policy
+that cannot find a victim leaves its own blocks resident, which inflates its hit rate while the
+blocks that could not be inserted are simply never cached, so the hit-rate column is not
+comparable across these two policies. Needs Masih: either the policy genuinely deadlocks under
+pressure when every leaf has a predicted return (LabGen declares one for every step, unlike
+AgentX), or the eligibility path needs a fallback. Not diagnosed here.
+
+---
+
+## 2026-11-20 — malhar (Claude session) — E6 LabGen — generator options for pressure levels and bursts
+
+**Why.** The 18 Nov integration showed the 12-request E6 trace never fills GPU memory, and that
+policy comparisons at higher session counts rely on copying those 12 requests. Plan agreed with
+the team on 19 Nov: regenerate on ICE with 120 distinct requests, 4 processes that share
+instruments, three pressure levels, and optional bursts.
+
+**What changed (branch `mj/labgen-sweep-integration`).** `labgen_large.py`: `--arrival-mode
+random|batch|file`, `--fanout K` (K parallel calls after analyzer/plate-reader steps),
+`--declared-sigma` (records `declared_duration_s` = the step's typical time × lognormal error),
+`--call-time fixed|measured` (records `measured_llm_s`; `llm_latency_s` = the value the virtual
+clock used), and `queue_wait_s` on every tool call. `run_e6.sbatch`: SEED, GAP_MIN, PROCESSES
+(default: grignard_workup, recrystallization, two_step_synthesis, electrolyte_foundry),
+ARRIVAL_MODE, FANOUT, DECLARED_SIGMA, CALL_TIME; REQUESTS 120, MAXCALLS 8000, 8 h. `base.py`:
+`ToolCallContext.declared_duration_s` (optional, default None). `malhar_bridge.py` passes it.
+All options default off: a default fake-mode run is identical to the old script on all 355 records
+apart from the new fields. 3 tests added; suite 163 passed, same 3 environmental failures.
+
+**Fake-mode checks (regex tokenizer, fake model — plumbing only, not results).** 120 requests,
+GAP_MIN 15: ~3,500 calls (4,334 with FANOUT 3), so the old MAXCALLS 3000 would have truncated
+every 120-request run. ~40 % of steps waited for an instrument with the 4-process shortlist.
+
+**Finding worth checking on real traces.** `return_aware_drop` reported `blocked` = 0 on 120
+*distinct* fake requests (Jetson and 3090, campus link), but 722 / 146 when 12 fake requests were
+tiled to 120. Tiled copies start at exactly their originals' times with identical step times
+(the bridge offsets block IDs, not times), so ten identical sessions arrive together. The 18 Nov
+`blocked` counts (2,521 / 1,434) were all on tiled sessions, so they may be a tiling artefact
+rather than a property of the policy. Not yet confirmed on a real-model trace.
+
+**Failures / notes.** None of the fake runs failed. The sbatch was dry-run locally with the vLLM
+server stubbed out; it has not yet run on ICE.
+
+---
+
+## 2026-11-20 — malhar (ICE runs) + Claude session — E6 LabGen — first 120-request traces
+
+**Runs.** ICE A100, seed 0, 120 requests over the 4-process shortlist, random arrivals, gaps 60 /
+15 / 3 min: jobs 7187173 / 7187174 / 7187175, each 3,497 calls, none truncated, real model
+(`results/` in `~/experiments/E6-gpu-comparison-20261120-010146/a100` on ICE; not in git — trace
+data). Batch-mode jobs 7202217–20 queued. vLLM's own KV pool in these runs: 20.76 GiB
+(388,672 tokens). Code changes made on ICE and brought into the branch: `--batch-spread-min`
+(and BATCH_MIN / BATCH_MAX / BATCH_SPREAD in the sbatch), and `replay_check.py`.
+
+**Simulator check against the real vLLM cache (next step 5).** Each trace replayed through
+`tier_sweep`, `server_only`, one tier sized to vLLM's 20.76 GiB pool, `lru_drop`; compared with the
+`cached_prefix_tokens` vLLM reported during the run (which already includes vLLM's own evictions):
+
+| gap | vLLM cached / input tokens | simulator hit rate | infinite cache |
+|---|---|---|---|
+| 60 | 88.93 % | 88.67 % | 95.35 % |
+| 15 | 83.59 % | 83.35 % | 95.35 % |
+| 3  | 84.22 % | 83.93 % | 95.35 % |
+
+The simulator is 0.24–0.29 pt below vLLM at every level, consistent with its 64-token blocks
+against vLLM's 16 (a partial block is never a hit). First validation of the simulator on LabGen,
+and under real evictions rather than an empty-cache case.
+
+**Pressure sweep (edge_gpu, campus link, seed 0, no tiling).** Hit rate, LRU → return-aware (drop):
+Jetson Orin 74.8→77.5 / 73.9→76.3 / 73.2→76.5; RTX 3090 79.6→82.7 / 78.3→80.3 / 79.1→80.9;
+Jetson AGX 95.35→95.29 / 90.9→92.1 / 89.4→91.1; A100 95.35 at every gap (no pressure).
+`blocked` = 0 in every cell: the 18 Nov counts (2,521 / 1,434) came from tiled copies, which start
+at the same instants with identical step times. return-aware still reads TRUE durations here.
+
+**Failure / finding — the instruments are overloaded.** 91 / 94 / 95 % of step time is spent
+waiting in an instrument queue; median experiment length 80 / 142 / 171 h (the 12-request E6
+trace: ~9 h); runs last ~270 h at every gap. Four processes sharing single heatchill_1,
+heatplat_1 and pump_1 cannot serve 120 experiments, so memory pressure is set by the instrument
+backlog, not the start rate — which is why gaps 15 and 3 look alike (average live KV 19.7 / 28.8 /
+31.5 GiB). The earlier resampled estimate (7 / 19 / 31 GiB) under-estimated gap 60 for the same
+reason. Decide before citing: more instrument copies, fewer processes per instrument, or an
+admission rule.
+
+**Follow-up, same day — instrument copies.** Team choice (malhar): keep memory pressure coming from
+sessions being online, not from instrument backlog, so add instrument copies. New
+`--instrument-copies N` (sbatch `COPIES`, default 1; a step takes the copy that frees first). With
+N=1 the trace is identical to before apart from the two wall-clock fields (`start_time`,
+`measured_llm_s`). Fake-model sweep, 120 requests, shortlist, random arrivals, seed 0 (the fake
+model reproduces the real traces' timing exactly at N=1; its KV is ~25% lower because fake replies
+are shorter, so real GiB ≈ fake × 1.33):
+
+| gap | copies for queue ≤ 3 % | live KV avg / peak (fake GiB) | peak live sessions |
+|---|---|---|---|
+| 60 | 4 | 3.1 / 6.6 | 15 |
+| 15 | 12 | 8.4 / 15.6 | 37 |
+| 3  | 24 | 15.8 / 31.4 | 96 |
+
+At 24 copies all three gaps queue ≤ 3 %, so a single setting (COPIES=24) makes the start gap the
+only thing setting pressure. 24 copies is not a realistic lab; it stands for "instruments are never
+the bottleneck". Not yet run with the real model.
+
+**Decision (malhar, same day):** E6 runs use 24 instrument copies. `run_e6.sbatch` now defaults to
+COPIES=24; LabGen's own default stays 1 so earlier traces reproduce. LabGen admits every request at
+its arrival time (no admission rule); with 24 copies queues are rare, so this seldom matters.
+
+**ICE submission, same day.** ICE runs from a copied folder
+(`~/experiments/E6-gpu-comparison-20261120-010146/a100`), not a git clone, so the copies change was
+applied there by a paste-in patch (same edits as this branch; backups `*.before_cp24`).
+Failure: first submission (jobs 7203081–86) omitted the GPU flags, because `run_e6.sbatch` has no
+`#SBATCH --gres` line and the flags go on the command line; the jobs landed on CPU partitions
+and were cancelled (7203081/82 had started; their result folders hold only a failed vLLM start).
+Resubmitted with `--account=coc --qos=coc-ice --partition=ice-gpu --gres=gpu:a100:1`, COPIES=24, seed 0:
+random 7203097 / 98 / 99 and batch 7203100 / 01 / 02 for gaps 60 / 15 / 3.
+A100 jobs waited 1 h 45 min on Priority with no start estimate, so the same six runs were also
+submitted on L40S (`--gres=gpu:l40s:1`), A100 jobs kept: random 7205116 / 17 / 18 and batch
+7205119 / 20 / 21 for gaps 60 / 15 / 3. The two GPU sets double as a hardware check; vLLM's pool
+size differs between them, so the simulator check must read each job's own pool from its log.
+
+---
+
+## 2026-11-21 — malhar (ICE) + Claude session — E6 LabGen — 24-copy traces
+
+**Runs.** 12 jobs, all complete (120 sessions, real model, COPIES=24, seed 0): A100 random 7203097–99,
+A100 batch 7203100–02, L40S random 7205116–18, L40S batch 7205119–21, gaps 60 / 15 / 3 min.
+Random runs 3,497 calls, batch runs 3,473. Trace data in `~/experiments/E6-gpu-comparison-20261120-010146/a100/results`
+on ICE (not in git). vLLM pool: A100 ~1.06 M tokens (56.5 GiB; an 80 GB card, unlike the
+388,672-token A100 of 7187173–75), L40S 472,192 tokens (25.2 GiB).
+
+**Instruments no longer the bottleneck.** Queueing 0 / 0 / 3 % of step time; median experiment
+5.6–6.3 h. Live KV avg / peak 4.1 / 9.1, 11.3 / 20.7, 21.2 / 41.9 GiB (random) — as predicted
+from the fake-model sweep. Batch arrivals raise peak live sessions at gap 15 (43 vs 36) and peak
+KV at gap 3 (45 vs 42 GiB); averages barely move.
+
+**Simulator vs vLLM.** Each job replayed at its own pool size (server_only, lru_drop): within
+0.2–0.35 pt on all 12. Only L40S gap 3 evicted in vLLM: 85.37 vs 85.12 (random), 84.34 vs 84.15 (batch).
+
+**A100 vs L40S traces.** Identical timing (virtual clock); only 7–8 % of prompts identical
+(model replies differ by GPU). Sweep results agree within 0.2 pt, so they do not depend on the
+exact replies.
+
+**Pressure sweep** (edge_gpu, campus link, LRU → return-aware drop, A100-trace numbers):
+
+| device | gap 60 random / batch | gap 15 random / batch | gap 3 random / batch |
+|---|---|---|---|
+| Jetson Orin 8G | 81.7→84.1 / 77.1→81.4 | 41.6→55.8 / 42.0→55.8 | 25.5→42.2 / 25.0→40.9 |
+| RTX 3090 | 95.0→94.9 / 94.0→94.0 | 65.2→76.8 / 67.6→77.7 | 43.7→61.7 / 41.8→60.7 |
+| Jetson AGX 64G | no pressure | no pressure | 93.8→94.1 / 92.6→93.7 |
+| A100 80G | no pressure | no pressure | no pressure |
+
+`blocked` = 0 in all 96 cells. The gap now sets pressure as intended. Hit rates under pressure
+are far lower than in the 1-copy runs (Orin gap 3: 25 % vs 73 %): with single instruments most
+live sessions sat in queues and only a few were making calls, so the working set was small; with
+24 copies ~96 sessions step every few minutes. return-aware gains up to 17 pt here but still reads
+TRUE step times (oracle). Burstiness changes hit rate by a few points either way; single seed.
+
+---
+
+## 2026-11-22 — malhar (ICE) + Claude session — E6 LabGen — seeds 1 and 2
+
+**Runs.** L40S, COPIES=24, seeds 1 and 2, random and batch, gaps 60 / 15 / 3: jobs 7233043–54,
+all complete (120 sessions; 3,824 / 3,748 calls for seed 1 random / batch, 3,892 / 3,628 for seed 2).
+Queueing 0–4 %. Live KV avg / peak (random): 5.4 / 10.7, 14.1 / 27.9, 24.5 / 51.8 GiB (seed 1);
+4.8 / 12.5, 12.7 / 29.6, 22.4 / 51.0 GiB (seed 2) — larger than seed 0.
+
+**Simulator vs vLLM.** Within 0.05–0.34 pt on all 12; vLLM evicted in 6 of them (79.4–94.4 %).
+Running total: 24 of 24 runs within 0.35 pt, 8 with real evictions.
+
+**Pressure sweep, 3 seeds** (L40S traces 7205116–21 + 7233043–54; mean ± sd over seeds; LRU hit
+rate and return-aware gain in points):
+
+| device | arrivals | gap 60 | gap 15 | gap 3 |
+|---|---|---|---|---|
+| Jetson Orin 8G | random | 74.5±6.2, +4.9±2.1 | 37.1±3.9, +14.5±0.8 | 22.8±2.2, +16.4±0.5 |
+| Jetson Orin 8G | batch  | 75.4±3.5, +5.0±0.8 | 41.4±4.8, +13.9±0.9 | 24.2±1.8, +16.3±0.6 |
+| RTX 3090 | random | 93.1±2.0, +0.3±0.5 | 59.6±4.9, +13.1±1.5 | 39.1±3.9, +19.4±1.3 |
+| RTX 3090 | batch  | 93.0±1.3, +0.4±0.4 | 66.6±6.8, +10.8±2.9 | 40.7±2.4, +19.2±0.5 |
+| Jetson AGX 64G | random | no pressure | no pressure | 91.9±1.5, +1.4±0.9 |
+| Jetson AGX 64G | batch  | no pressure | no pressure | 93.2±1.3, +0.8±0.6 |
+| A100 80G | both | no pressure | no pressure | no pressure |
+
+`blocked` = 0 in all 192 cells (seeds 0–2). The return-aware gain is stable across seeds (sd ≤ 3
+pt); absolute LRU hit rates move 2–7 pt between seeds. Random vs batch differences are inside the
+seed spread at n = 3 — no burstiness effect can be claimed yet. return-aware still reads TRUE step
+times (oracle); its gain is an upper bound until it uses `declared_duration_s`.
+
+---
+
+## 2026-11-22 — Claude session — integrate-masih policies on the LabGen traces (CPU, simulator only)
+
+**What.** Dax's `integrate-masih` (9fc4ae7, copied to the fork) run in a separate checkout on the six
+L40S random-arrival 24-copy traces (seeds 0–2, gaps 15 and 3), Orin 8G and RTX 3090, campus link.
+Not merged into this branch. Runner: `experiments/E6-larger-context/run_integrate_masih_on_labgen.py`.
+
+**Reproduction check.** Its `lru_drop` / `return_aware_drop` on the seed-0 gap-3 trace give
+25.36 / 42.10 (Orin) and 43.58 / 61.52 (3090) — identical to this branch.
+
+**Failure caught: the declared-time error was silently off.** integrate-masih's `--trace` path
+retimes unless regime is `coding`, and in `coding` `one_cell` sets `pol.noise = None`
+(tier_sweep.py l.265), so `pred_declared_s*` = `pred_known` exactly (declared_n = 0). Its bridge
+also squeezes arrivals into `--arrival-window`. The runner therefore replaces `rescale_arrivals`
+and `retime_events` with identity and uses regime `lab_mid`; the error is then applied
+(declared_n 3,704 per cell, mean e ≈ 0, 5.2–5.6 % outliers). Flag for Dax: a no-retime mode for
+named-tool traces that keeps the error model.
+
+**Results** (hit %, mean ± sd over 3 seeds):
+
+| policy | Orin gap 15 | Orin gap 3 | 3090 gap 15 | 3090 gap 3 |
+|---|---|---|---|---|
+| LRU | 37.1 ± 3.9 | 22.8 ± 2.2 | 59.6 ± 4.9 | 39.1 ± 3.9 |
+| return-aware (Masih, TRUE times) | 51.6 ± 3.5 | 39.2 ± 2.5 | 72.7 ± 3.4 | 58.5 ± 2.7 |
+| pred_cond (history only, no declared time) | 37.5 ± 3.6 | 25.1 ± 2.1 | 58.3 ± 5.1 | 39.9 ± 2.9 |
+| pred_known (Dax, exact declared time) | 57.3 ± 3.7 | 44.4 ± 3.3 | 77.8 ± 3.5 | 63.7 ± 3.1 |
+| pred_declared s0/s1/s2 (±10 %, 5 % tail to 50 %) | 56.4–56.6 | 43.6–43.7 | 77.2–77.3 | 62.9–63.1 |
+
+Dax's retention policy with realistic declaration error loses ≈ 0.7 pt against exact times and
+stays ≈ 5 pt above Masih's return-aware even though that one reads true times; history alone
+(pred_cond) is no better than LRU. On LabGen the gain comes from the declared return time.
+Single error model (Dax's), random arrivals only. The vLLM plugin itself (E6-edgekv-vllm) was
+not run; it needs a GPU.
+
+**Naming clash.** integrate-masih has `experiments/E6-edgekv-vllm`; this branch has
+`experiments/E6-larger-context`. One should be renumbered before any merge.
+
+---
+
+## 2026-11-22 — rename: E6-larger-context → E7-larger-context
+
+Agreed with Dax: `integrate-masih` already has `experiments/E6-edgekv-vllm`, so this branch's LabGen
+experiment becomes E7. Moved `experiments/E6-larger-context` → `experiments/E7-larger-context`,
+`results/e6` → `results/e7`, `run_e6.sbatch` → `run_e7.sbatch`, `analyze_e6.py` → `analyze_e7.py`;
+manifest names `labgen-e6-*` → `labgen-e7-*` (files and sha256 unchanged). Earlier entries in this
+log keep the name E6 as written. ICE job folders and the `results/job_*` names produced before today
+keep "e6" in their paths.
+
+Also checked Dax's point 1 on this branch: the `native` regime keeps the declared-time error
+(`pred_declared_s0` on the seed-0 gap-3 L40S trace: declared_n 3,377, hit 47.24 % vs 48.12 % exact),
+because `one_cell` only drops the error in `coding`. integrate-masih has no `native` regime.
+
+---
+
+## 2026-11-22 — Claude session — E7: how much planned-time error the declared-return policy tolerates
+
+**What.** Dax's declared-return retention policy (`PredictedReuseDrop("declared")`, already on this
+branch) with error levels beyond his ±10 % model, added by
+`experiments/E7-larger-context/declared_error_sweep.py` (extra registry entries only; nothing in
+`src/` changed): e ~ U(−X, +X) on every step, no tail, X = 10/20/30/50/100 %, 3 error seeds each; and a
+fixed bias, every step declared 30 % early (e = −0.30) or 30 % late (+0.30). Native regime (error
+confirmed applied: declared_n 3,772 per cell, mean e ≈ 0 for the uniform arms). The six L40S
+random-arrival 24-copy traces (seeds 0–2, gaps 15 / 3), Orin 8G and RTX 3090, campus link: 216 cells.
+
+**Results** — hit %, mean over workload seeds (× error seeds); "kept" = (arm − LRU) / (exact − LRU):
+
+| arm | Orin g15 | Orin g3 | 3090 g15 | 3090 g3 | kept |
+|---|---|---|---|---|---|
+| LRU | 37.1 | 22.8 | 59.6 | 39.1 | — |
+| return-aware (Masih, TRUE times) | 51.6 | 39.2 | 72.7 | 58.5 | 72–79 % |
+| exact declared time | 57.3 | 44.4 | 77.8 | 63.7 | 100 % |
+| ±10 % | 56.8 | 44.0 | 77.4 | 63.2 | 97–98 % |
+| ±20 % | 56.2 | 43.4 | 77.0 | 62.6 | 94–96 % |
+| ±30 % | 55.6 | 42.9 | 76.7 | 62.1 | 91–94 % |
+| ±50 % | 54.4 | 41.5 | 75.8 | 61.0 | 85–89 % |
+| ±100 % | 50.7 | 36.8 | 73.4 | 57.0 | 65–76 % |
+| all 30 % early | 52.3 | 39.8 | 73.6 | 58.5 | 75–79 % |
+| all 30 % late | 57.2 | 44.2 | 77.8 | 63.6 | 99–100 % |
+
+Random error costs little: ±50 % still keeps ~85–89 % of the gain, and only ±100 % falls to the
+level of Masih's policy with true times. A systematic UNDER-estimate (steps run longer than
+declared) costs 21–25 % of the gain; an over-estimate costs nothing. Likely mechanism, not yet
+checked with an eviction log: once a step overruns its declaration the session looks overdue and
+the policy no longer ranks it by return time (`declared_noise_diag.py` on integrate-masih reads
+victims' fates and could confirm). Spread across error seeds is small (sd across 9 runs ≈ the
+workload-seed sd). Uniform error shape and the bias levels are assumptions; random arrivals only.
+
+---
+
+## 2026-11-23 — Claude session — merged Masih's planned-time change (mahmed/t4-throughput 2fa5647)
+
+**What Masih added.** `planned_duration_s` on ToolCall / ToolCallContext; the old LabGen demo
+(`src/edgekv/labgen/agent_runner.py`, not E7) writes it as actual × lognormal(σ = 0.2, mean-unbiased);
+the engine now passes the planned time as `expected_duration` to every NON-oracle policy, and the true
+gap only when `oracle_stalls`; `tier_sweep --duration-source auto|planned|oracle` (auto = as before).
+
+**Merge.** Three conflicts, all "both sides added the same idea": ToolCallContext keeps both
+`declared_duration_s` (E7) and `planned_duration_s` (Masih); the bridge fills `planned_duration_s`
+from either trace field, so E7 traces feed Masih's engine path; tier_sweep keeps both
+`--duration-source` and the `--arrival-window none` default. Tests: 167 passed, failures only the
+known environmental ones (AgentX data, Uni-Lab-OS submodule, httpx).
+
+**Check on the seed-0 gap-3 L40S trace (Orin 8G).** Under `auto` every policy matches the pre-merge
+numbers (LRU 25.36, return-aware 42.10, pred_known 48.12). Under `planned`, policies that ignore the
+hint are unchanged (pred_cond 27.48, residual-life 21.71, trace-profile-by-tool 43.37, survival 27.19);
+the two that use it drop: return-aware 42.10 → 34.50, pred_known 48.12 → 43.94.
+In E7 traces made with DECLARED_SIGMA=0 the planned time is the step's NOMINAL time (base_s), so the
+error is LabGen's own step-time variation: actual / planned median 1.00, 10th–90th pct 0.67–1.48,
+19 % of steps run > 30 % over plan. Share of the exact-time gain over LRU kept: return-aware ≈ 54 %,
+declared-return ≈ 82 %. Note the two error models differ: Masih's centres the plan on the ACTUAL
+duration; E7's planned time is the nominal duration the protocol states. One trace, one seed.
+
+---
+
+## 2026-11-24 — malhar (ICE) + Claude session — Dax's EdgeKV vLLM plugin on a LabGen trace (first real-hardware run)
+
+**Setup.** Branch `mj/simdrive-labgen` (1645608 + f027fbd): `simdrive --workload labgen` on the E7 seed-0 gap-3
+L40S trace (job 7205118), first 16 sessions in arrival order, last 10 requests each (160 requests), all
+sessions launched together (`--schedule sim`), K = 2, link lan_40g, edge KV 8 GiB (149,792 tokens), CPU
+staging 8 GiB, max_num_seqs 8, max_tokens fixed:1, declared = true gap / K, vLLM 0.33.0 on ICE L40S,
+calibration pace_gpu_vllm033 (no L40S file). Jobs 7287959 (lru) / 7287960 (tiering_lru) / 7287961
+(edgekv_lazy), each 160/160 requests, 0 errors, ~2 h 22 min of driving. 16 sessions rather than Dax's 8:
+8 LabGen sessions peak at ~97k live tokens and never fill the 8 GiB cache.
+
+**Failures before this.** Jobs 7266800–02 died at engine start: flashinfer JIT-builds its sampling
+kernel and could not find `ninja` (installed in the env, but the env's bin was not on PATH). Fixed in
+`scripts/remote/ice/env.sh` (PATH + `VLLM_USE_FLASHINFER_SAMPLER=0`). Earlier H200 submissions waited 2 h
+with no start and were cancelled.
+
+**Results** (vLLM's own counters; "return" = every request after a session's first):
+
+| arm | prompt tokens served from cache | return TTFT mean | return TTFT p95 | returns > 1 s |
+|---|---|---|---|---|
+| lru | 75.3 % | 0.42 s | 2.13 s | 18 / 144 |
+| tiering_lru | 89.0 % | 0.31 s | 0.85 s | 7 / 144 |
+| edgekv_lazy | 89.0 % | 0.45 s | 2.36 s | 13 / 144 |
+
+Ceiling (every earlier block of the session kept forever, 64-token blocks): 88.1 %; both offloading
+arms reach it (vLLM counts 16-token blocks, hence slightly above). LRU loses 13.7 pt.
+
+**Simulator check.** The LRU run's 160 requests, at their real submit times, replayed through
+`tier_sweep` (server_only, one tier of 149,792 tokens, lru_drop): **74.82 % vs vLLM 75.29 %**;
+lru_infinite 89.21 % vs the offloading arms' 89.0 %. Standalone `replay_check.py` (64-token LRU, 2,340
+blocks): 72.9 %. Mistake caught on the way: the first replay used `--sessions 120`, which tiled the 16
+sessions to 120 at identical times and gave 11.07 % — the same tiling artifact as the 18 Nov
+`blocked` counts. Rule 3 again: the row's own `n_requests` (1,200) gave it away.
+
+**Reading.** On real vLLM, offloading recovers everything LRU loses, as the simulator says. EdgeKV
+matches tiering on reuse but not on latency: on some returns with the same cached-token count it waits
+seconds longer (e.g. 8.7 s vs 4.3 s, 3.1 s vs 0.09 s), consistent with blocks it dropped or wrote back
+being fetched at return time (decisions: 252 drop, 120 jit_skipped, 24 jit_fired, 2 fetch_on_return).
+On a 40 Gb/s link, fetching is nearly free, so write-through tiering is the better strategy; EdgeKV's
+case is a slow link, where keeping everything everywhere is not possible. Not yet run: campus_wan_ice.
+One run per arm (TTFT includes contention from 16 sessions launched at once), one trace, one GPU type.
+
+---
+
+## 2026-11-25 — malhar (ICE) + Claude session — EdgeKV plugin on LabGen, slow link (campus_wan_ice)
+
+**Setup.** As the 24 Nov runs, but `LINK=campus_wan_ice` (measured 74.7 Mb/s down / 121 up, 14 ms; ×2 at K = 2),
+`--time=04:00:00`. Jobs 7299779 (lru) / 7299780 (tiering_lru) / 7299781 (edgekv_lazy), each 160/160 requests, 0 errors.
+
+| link | arm | prompt tokens from cache | return TTFT mean | p95 | returns > 1 s |
+|---|---|---|---|---|---|
+| lan_40g | lru | 75.3 % | 0.42 s | 2.13 s | 18 / 144 |
+| lan_40g | tiering_lru | 89.0 % | 0.31 s | 0.85 s | 7 / 144 |
+| lan_40g | edgekv_lazy | 89.0 % | 0.45 s | 2.36 s | 13 / 144 |
+| campus_wan_ice | lru | 75.3 % | 0.48 s | 2.02 s | 21 / 144 |
+| campus_wan_ice | tiering_lru | 89.0 % | 6.43 s | 41.6 s | 30 / 144 |
+| campus_wan_ice | edgekv_lazy | 79.9 % | 0.34 s | 1.85 s | 13 / 144 |
+
+**Reading.** On the slow link write-through tiering still reuses everything, but the link saturates: 15.4 GB
+uploaded, 10,328 s of upload queueing in total, worst backlog 236 s, so returns wait for their blocks
+(p95 41.6 s). EdgeKV moved nothing over the link (0 jobs either way; decisions: 199 drop, 128 retain) and
+kept memory on the GPU by declared return time: +4.6 pt reuse over LRU with the lowest TTFT of the three.
+On the fast link the order is reversed (tiering best on latency). EdgeKV's advantage is adapting to the
+link, not beating tiering on a fast one. One run per arm; same trace and caveats as 24 Nov.
+
+**Queued 2026-11-25 (ICE L40S).** Plugin repeat on a second trace (seed 1, gap 3, LabGen job 7233047), both
+links: lan_40g 7325870 / 71 / 72, campus_wan_ice 7325873 / 74 / 75 (lru / tiering_lru / edgekv_lazy). LabGen
+FANOUT=4, COPIES=24, seed 0, gaps 15 / 3: jobs 7325876 / 77. Fanout path checked first with the fake model
+(gap 15): 4,645 calls vs 3,497, 287 instants with 2–4 simultaneous calls from one session, busiest minute
+16 vs 7 calls; the bridge loads all 4,645, `blocked` 0 for every policy. Hit rates rise with fanout
+(LRU 52.7 → 65.0 % on Orin) because the parallel calls share their parent's prefix, so fanout and
+non-fanout hit rates are not directly comparable — compare policies within a trace.

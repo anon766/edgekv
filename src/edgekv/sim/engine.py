@@ -43,6 +43,7 @@ WHAT CHANGED ON 2026-10-11 (cost model v2; `legacy=True` reproduces the 2026-09-
 """
 from __future__ import annotations
 
+import math
 import statistics
 from dataclasses import dataclass, field
 
@@ -212,6 +213,16 @@ class Engine:
             return 0.0
         return self.recompute_scale * recompute_time(miss_tokens, self.device, self.calib)
 
+    def _policy_duration_hint(self, actual_gap: float | None,
+                              context: ToolCallContext | None) -> float | None:
+        """Use the plan for normal policies and expose truth only in oracle runs."""
+        if self.oracle_stalls:
+            return actual_gap
+        if context is None or context.planned_duration_s is None:
+            return None
+        planned = float(context.planned_duration_s)
+        return max(0.0, planned) if math.isfinite(planned) else None
+
     def run(self) -> RunResult:
         r = RunResult(policy=getattr(self.policy, "name", type(self.policy).__name__),
                       topology=self.stack.name, provenance=self.stack.describe())
@@ -276,7 +287,7 @@ class Engine:
                 end = t + api
                 gap = None if nxt[step] is None else max(0.0, nxt[step] - end)
                 self.policy.on_tool_call_start_with_context(
-                    c, si, end, gap if self.oracle_stalls else None, context)
+                    c, si, end, self._policy_duration_hint(gap, context), context)
                 stall_open.add(si)
                 continue
 
@@ -349,7 +360,7 @@ class Engine:
             end = t + api
             gap = None if nxt[step] is None else max(0.0, nxt[step] - end)
             self.policy.on_tool_call_start_with_context(
-                c, si, end, gap if self.oracle_stalls else None, context)
+                c, si, end, self._policy_duration_hint(gap, context), context)
             stall_open.add(si)
 
             # Fast-tier bytes THIS SESSION holds across ITS stall: the quantity

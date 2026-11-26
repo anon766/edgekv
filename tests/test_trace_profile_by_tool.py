@@ -1,6 +1,8 @@
 """Tool-aware return-gap profiling and the optional event context path."""
 from __future__ import annotations
 
+import json
+
 from edgekv.analysis.malhar_tool_profile import DEFAULT_TRACE, load_malhar_events
 from edgekv.sim.cost import load_calibration, load_stack
 from edgekv.sim.engine import Engine
@@ -125,3 +127,62 @@ def test_engine_accepts_optional_context_and_legacy_five_field_events():
     Engine(legacy_events, load_stack(**stack_args), old_profile, TPB, KVB,
            calib, occupancy_every=0).run()
     assert old_profile.gaps_all == [10.0, 10.0, 10.0]
+
+
+def test_engine_passes_planned_duration_and_keeps_oracle_gap_explicit():
+    class CaptureDuration(LRULeafDrop):
+        def __init__(self):
+            super().__init__()
+            self.hints = []
+
+        def on_tool_call_start(self, cache, session_id, t, expected_duration):
+            self.hints.append(expected_duration)
+
+    events = [
+        (0.0, "s", (1,), 64, 1.0,
+         ToolCallContext(tool_name="mix", planned_duration_s=7.0)),
+        (21.0, "s", (1, 2), 128, 1.0, ToolCallContext(tool_name="mix")),
+    ]
+    calib, _sha = load_calibration("pace_gpu")
+    stack = load_stack(
+        "server_only", ["thinkpad_cpu_edge", "pace_gpu"],
+        capacity_overrides={"server_hbm": 1e9, "server_dram": 512e9,
+                            "server_nvme": 4e12},
+        allow_uncalibrated=["server_hbm", "server_nvme"],
+    )
+
+    planned = CaptureDuration()
+    Engine(events, stack, planned, TPB, KVB, calib, occupancy_every=0).run()
+    assert planned.hints[0] == 7.0
+
+    oracle = CaptureDuration()
+    Engine(events, stack, oracle, TPB, KVB, calib,
+           occupancy_every=0, oracle_stalls=True).run()
+    # The actual gap is the next arrival (21) minus this request's 1s API time.
+    assert oracle.hints[0] == 20.0
+
+
+def test_malhar_loader_reads_planned_duration_into_context(tmp_path):
+    trace = {
+        "sessions": [{
+            "session_id": "s",
+            "requests": [{
+                "arrival_time": 0.0,
+                "llm_latency_s": 1.0,
+                "block_hashes": [1],
+                "tool_calls": [{
+                    "name": "mix",
+                    "start_time": 1.0,
+                    "duration_s": 10.0,
+                    "planned_duration_s": 8.0,
+                }],
+            }],
+        }],
+        "meta": {"tok_per_block": 64},
+    }
+    path = tmp_path / "planned-trace.json"
+    path.write_text(json.dumps(trace))
+
+    events, _block_size = load_malhar_events(path)
+
+    assert events[0][5].planned_duration_s == 8.0

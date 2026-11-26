@@ -46,10 +46,17 @@ class Decision:
 
 @dataclass(frozen=True)
 class ToolCallContext:
-    """Optional trace labels for the tool call that starts a stall."""
+    """Optional planned duration and trace labels for the tool starting a stall."""
 
     tool_name: str | None = None
     protocol: str | None = None
+    # The duration the lab orchestrator announces when the tool call starts (LabGen
+    # --declared-sigma). Not the true duration: a policy that reads this is not an oracle.
+    # None when the trace has no declaration (AgentX, older LabGen traces).
+    declared_duration_s: float | None = None
+    # Masih's name for the same idea (2026-11-23); the engine passes it to non-oracle
+    # policies as expected_duration. The bridge fills it from either trace field.
+    planned_duration_s: float | None = None
 
 
 class Policy(ABC):
@@ -71,10 +78,10 @@ class Policy(ABC):
     def on_tool_call_start(self, cache, session_id, t: float, expected_duration: float | None) -> None:
         """A session has stalled on a tool call.
 
-        `expected_duration` is None when the policy may not peek at ground truth.
-        A policy that predicts stall length must do so from observed history --
-        passing the real value is how we run an oracle ablation, and conflating the
-        two would be cheating. Keep them separate in configs.
+        In normal runs, `expected_duration` is the trace's planned estimate when
+        available, otherwise None. `oracle_stalls=True` replaces it with the true
+        observed gap for an explicit oracle ablation. Actual duration is measured at
+        `on_tool_call_end`; the plan and outcome must stay separate.
         """
 
     def on_tool_call_start_with_context(self, cache, session_id, t: float,

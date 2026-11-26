@@ -15,7 +15,7 @@ def _args(**kw):
                 server_hbm_bytes=ts.DEFAULT_SERVER_HBM_BYTES,
                 server_dram_bytes=ts.DEFAULT_SERVER_DRAM_BYTES,
                 data_footprint="none", device_kv_budget_from="spec",
-                gpu_model="none", gpu_calib="pace_gpu")
+                gpu_model="none", gpu_calib="pace_gpu", duration_source="auto")
     base.update(kw)
     return argparse.Namespace(**base)
 
@@ -26,6 +26,15 @@ def test_edge_nvme_bytes_is_a_cell_field_and_part_of_the_key():
     assert small["edge_nvme_bytes"] == 128e9
     assert ts.cell_key(small) != ts.cell_key(default)
     assert "edge_nvme_bytes" in ts.CELL_KEY
+
+
+def test_duration_source_is_a_cell_axis():
+    auto = ts.build_grid(_args())[0]
+    planned = ts.build_grid(_args(duration_source="planned"))[0]
+    assert planned["duration_source"] == "planned"
+    assert ts.cell_key(auto) != ts.cell_key(planned)
+    old = {k: v for k, v in auto.items() if k != "duration_source"}
+    assert ts.cell_key(old) == ts.cell_key(auto)
 
 
 def test_rows_written_before_the_axis_existed_keep_their_identity():

@@ -9,9 +9,11 @@ import asyncio
 import random
 
 from edgekv.labgen.agent_runner import _block_hashes
+from edgekv.labgen.agent_runner import run_session
 from edgekv.labgen.devices import Device, HumanGate
-from edgekv.labgen.workflow import grignard_workup_protocol
+from edgekv.labgen.workflow import ActionNode, ProtocolGraph, grignard_workup_protocol
 from edgekv.traces.retime import Regime
+from edgekv.traces.io import dump_trace, load_trace
 
 
 def test_protocol_graph_ready_and_completion():
@@ -69,3 +71,37 @@ def test_block_hashes_chunks_and_hashes_text():
 
     empty_hashes = _block_hashes("")
     assert empty_hashes == []
+
+
+def test_labgen_records_noisy_planned_duration_separately_from_actual(tmp_path):
+    protocol = ProtocolGraph(
+        "one-step",
+        {"mix": ActionNode("mix", "Mix sample", "mixer")},
+    )
+    device = Device(
+        "mixer", Regime("fixed", 10.0, 10.0, "test fixture"), speed_factor=1000.0
+    )
+
+    session = asyncio.run(run_session(
+        "s",
+        protocol,
+        {"mixer": device},
+        HumanGate(speed_factor=1000.0),
+        random.Random(1),
+        planning_rng=random.Random(2),
+        planning_error_sigma=0.2,
+        narrate=False,
+    ))
+    call = session.requests[0].tool_calls[0]
+
+    assert call.duration_s >= 10.0
+    assert call.planned_duration_s > 0
+    assert call.planning_error_sigma == 0.2
+    assert call.planned_duration_s != call.duration_s
+
+    path = tmp_path / "labgen-trace.json"
+    dump_trace(path, [session])
+    loaded, _meta = load_trace(path)
+    loaded_call = loaded[0].requests[0].tool_calls[0]
+    assert loaded_call.duration_s == call.duration_s
+    assert loaded_call.planned_duration_s == call.planned_duration_s
