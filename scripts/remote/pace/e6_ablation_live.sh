@@ -23,6 +23,8 @@ QOS=${QOS:-coc-ice}
 CPU_PART=${CPU_PART:-coc-cpu}
 GPU_PART=${GPU_PART:-ice-gpu}
 GPU_CONSTRAINT=${GPU_CONSTRAINT:-H100|H200|A100-80GB|A100-40GB|A40|L40S}
+GPU_CPUS=${GPU_CPUS:-2}
+GPU_MEM=${GPU_MEM:-40G}
 VLLM_ENV=${VLLM_ENV:-$BASE/uv_envs/edgekv-vllm033}
 UV_CACHE_DIR=${UV_CACHE_DIR:-$BASE/uv_cache}
 HF_HOME=${HF_HOME:-$BASE/hf_home}
@@ -78,11 +80,11 @@ if ! HF_HOME="$HF_HOME" HF_HUB_OFFLINE=1 "$VLLM_ENV/bin/python" -c \
 fi
 
 export HF_HUB_OFFLINE=1
-export REPO_ROOT RUN_TAG MODE GPU_TIME GPU_CONSTRAINT GPU_PART SBATCH_ACCOUNT QOS
+export REPO_ROOT RUN_TAG MODE GPU_TIME GPU_CONSTRAINT GPU_PART GPU_CPUS GPU_MEM SBATCH_ACCOUNT QOS
 export BASE VLLM_ENV HF_HOME MODEL LINK KV CPU_GB
 echo "== requesting $GPU_PART GPU allocation ($GPU_TIME), mode=$MODE tag=$RUN_TAG"
 srun --account="$SBATCH_ACCOUNT" --qos="$QOS" --partition="$GPU_PART" \
-    --gres=gpu:1 --constraint="$GPU_CONSTRAINT" --cpus-per-task=8 --mem=160G \
+    --gres=gpu:1 --constraint="$GPU_CONSTRAINT" --cpus-per-task="$GPU_CPUS" --mem="$GPU_MEM" \
     --time="$GPU_TIME" --export=ALL bash -s <<'GPU_JOB_SCRIPT'
 set -uo pipefail
 cd "$REPO_ROOT"
