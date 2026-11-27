@@ -101,6 +101,39 @@ MATRIX_TAG=e6matrix_myname_20261125 TIME=10:00:00 SEED=0 \
 
 For multiple seeds, the matrix job accepts plus-separated seed values through `SEED` (for example, `SEED=0+1`). More seeds add all cells for each seed and may require a longer allocation; check the 10-hour limit and progress file before requesting a larger time.
 
+## Compact 30-cell matrix: five parallel arm workers
+
+To run the shorter comparison, use the separate compact launcher:
+
+```bash
+bash scripts/remote/pace/e6_ablation_30_submit.sh
+```
+
+It submits five Slurm array tasks at once, one per arm. Each worker gets one L40S GPU and a 16-hour allocation, then runs that arm's six cells in sequence:
+
+- `lab_mid` and `stress_1s`
+- one-token TTFT at 8 sessions
+- 64-token throughput at 2 and 8 sessions
+
+That is 5 arms × 2 gap profiles × 3 conditions = 30 cells. The L40S constraint keeps the GPU class consistent across arms. If L40S is unavailable or your account uses a different constraint, set `GPU_CONSTRAINT` before submitting. The five jobs can wait in the queue independently, and PACE account or partition limits may keep fewer than five running at once.
+
+The launcher freezes the `src/` snapshot and campaign settings under the tag. If a worker is interrupted or a cell fails, submit the same tag to resume; successful cells are skipped, and missing or unsuccessful cells are retried:
+
+```bash
+bash scripts/remote/pace/e6_ablation_30_submit.sh --resume e6matrix30_YYYYMMDD_HHMMSS
+```
+
+The first run prints the actual tag and worker/report job IDs. You can also resume by setting `MATRIX_TAG` to that tag and running the script without arguments. Resume requires the same model, link, cache sizes, environment, Slurm account/partition/constraint, and other recorded settings; use a new tag for a changed setup. The wrapper rejects a settings mismatch rather than mixing runs.
+
+Per-arm progress is saved at `results/raw/pace/ablation_progress/TAG_ARM.csv`; raw vLLM run artifacts remain under `results/raw/pace/runner/TAG_*`. Each run logs the allocated GPU name and memory in the Slurm output, `allocation.json`, and `run.json`. The report job runs after the five workers finish and writes the compact design's expected-cell completeness table and plots to `results/e6_ablation/TAG/`.
+
+Set account and QoS values if needed, just as for the other PACE wrappers:
+
+```bash
+SBATCH_ACCOUNT=coc QOS=coc-ice PART=ice-gpu REPORT_PART=coc-cpu \
+  GPU_CONSTRAINT=L40S bash scripts/remote/pace/e6_ablation_30_submit.sh
+```
+
 The matrix wrapper prints `matrix_tag`, `gpu_job_id`, and `report_job_id`. It also snapshots `src/` at submission, so the queued job runs the code captured for that tag.
 
 ## Monitor jobs and locate outputs

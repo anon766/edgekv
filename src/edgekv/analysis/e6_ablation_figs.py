@@ -126,6 +126,7 @@ def collect(run_dirs: list[pathlib.Path]):
                         "throughput_output_tokens_s": output_tokens / elapsed if elapsed and elapsed > 0 else None,
                         "throughput_all_tokens_s": (output_tokens + prompt_tokens) / elapsed if elapsed and elapsed > 0 else None,
                         "peak_request_concurrency": concurrency, "wall_elapsed_s": elapsed,
+                        "gpu": runmeta.get("gpu"),
                         "n_requests_observed": len(rows)})
     return records, excluded
 
@@ -172,8 +173,10 @@ def _figures(records, out):
         plt.close(fig)
 
     # Profile interaction: paired conditions are grouped by workload timing and output length.
-    combos = [(g, m) for g in GAPS for m in OUTPUTS]
-    fig, axes = plt.subplots(3, 2, figsize=(11, 9), sharey=False)
+    plot_gaps = [g for g in GAPS if any(r["gap_profile"] == g for r in records)]
+    combos = [(g, m) for g in plot_gaps for m in OUTPUTS]
+    fig, axes = plt.subplots(len(plot_gaps), len(OUTPUTS),
+                             figsize=(11, 3 * len(plot_gaps)), sharey=False, squeeze=False)
     for ax, (gap, mode) in zip(axes.flat, combos):
         subset = [r for r in records if r["gap_profile"] == gap and r["max_tokens"] == mode]
         for arm in ARMS:
@@ -206,7 +209,7 @@ def _figures(records, out):
                ["gap_profile", "max_tokens", "seed", "sessions", "stock_stock_p95_ms", "edgekv_placement_only_p95_ms",
                 "edgekv_fetch_only_p95_ms", "both_edgekv_p95_ms", "interaction_delta_ms"])
     fig, ax = plt.subplots(figsize=(8, 4.5))
-    groups = [(g, m) for g in GAPS for m in OUTPUTS]
+    groups = [(g, m) for g in plot_gaps for m in OUTPUTS]
     means = [statistics.mean(x["interaction_delta_ms"] for x in interaction
                              if x["gap_profile"] == g and x["max_tokens"] == m)
              for g, m in groups if any(x["gap_profile"] == g and x["max_tokens"] == m for x in interaction)]
@@ -220,7 +223,7 @@ def _figures(records, out):
 
     # Solo effects relative to the vLLM tiering LRU baseline, computed only for matched gap/output/seed cells.
     deltas = []
-    for gap, mode in itertools.product(GAPS, OUTPUTS):
+    for gap, mode in itertools.product(plot_gaps, OUTPUTS):
         base = {(r["seed"], r["configured_sessions"]): r for r in records if r["arm"] == "tiering_lru" and r["gap_profile"] == gap and r["max_tokens"] == mode and r["ttft_p95_ms"] is not None}
         for arm in ("edgekv_place_stock_fetch", "edgekv_stock_place_fetch", "edgekv_lazy"):
             for r in records:
@@ -274,6 +277,8 @@ def main():
     ap = argparse.ArgumentParser(description=__doc__)
     ap.add_argument("--runs-glob", required=True, help="glob of run directories")
     ap.add_argument("--out", required=True, help="report output directory")
+    ap.add_argument("--design", choices=("auto", "pilot30", "full75", "compact30"), default="auto",
+                    help="expected cell layout used by the completeness report")
     a = ap.parse_args()
     out = pathlib.Path(a.out)
     out.mkdir(parents=True, exist_ok=True)
@@ -281,13 +286,37 @@ def main():
     cols = list(records[0]) if records else ["run_dir", "arm", "placement_profile", "fetch_profile", "gap_profile", "max_tokens"]
     _write_csv(out / "run_summary.csv", records, cols)
     _write_csv(out / "excluded_runs.csv", excluded, ["run_dir", "reason"])
-    full_matrix = any((r.get("max_req") or 0) >= 10 for r in records)
+    # A resumed campaign can leave failed attempts beside a later successful retry.
+    # Keep every attempt in run_summary.csv, but use one best attempt per cell for
+    # completeness and plots so retries do not double-count or hide a success.
+    best_by_cell = {}
+    for r in records:
+        key = (r["arm"], r["gap_profile"], r["max_tokens"], r["seed"], r["configured_sessions"])
+        good = r["status"] == "completed" and r["errors"] == 0 and r["requests"] > 0
+        old = best_by_cell.get(key)
+        old_good = old and old["status"] == "completed" and old["errors"] == 0 and old["requests"] > 0
+        if old is None or (good and not old_good) or (good == old_good and r["run_dir"] > old["run_dir"]):
+            best_by_cell[key] = r
+    analysis_records = list(best_by_cell.values())
     expected = []
-    for arm, gap in itertools.product(ARMS, GAPS):
-        expected.append((arm, gap, "fixed:1", 8 if full_matrix else 6))
-        for sessions in ((2, 4, 6, 8) if full_matrix else (6,)):
-            expected.append((arm, gap, "fixed:64", sessions))
-    bycell = {(r["arm"], r["gap_profile"], r["max_tokens"], r["configured_sessions"]): r for r in records}
+    design = a.design
+    if design == "auto":
+        design = "full75" if any((r.get("max_req") or 0) >= 10 for r in records) else "pilot30"
+    if design == "full75":
+        for arm, gap in itertools.product(ARMS, GAPS):
+            expected.append((arm, gap, "fixed:1", 8))
+            for sessions in (2, 4, 6, 8):
+                expected.append((arm, gap, "fixed:64", sessions))
+    elif design == "pilot30":
+        for arm, gap in itertools.product(ARMS, GAPS):
+            expected.extend(((arm, gap, "fixed:1", 6), (arm, gap, "fixed:64", 6)))
+    else:  # compact30: lab_mid + synthetic stress, TTFT at 8, throughput endpoints 2 and 8.
+        for arm, gap in itertools.product(ARMS, ("lab_mid", "stress_1s")):
+            expected.extend(((arm, gap, "fixed:1", 8),
+                             (arm, gap, "fixed:64", 2),
+                             (arm, gap, "fixed:64", 8)))
+    bycell = {(r["arm"], r["gap_profile"], r["max_tokens"], r["configured_sessions"]): r
+              for r in analysis_records}
     completeness = []
     for arm, gap, mode, sessions in expected:
         r = bycell.get((arm, gap, mode, sessions))
@@ -298,8 +327,8 @@ def main():
                              "errors": r["errors"] if r else "", "completeness": reason})
     _write_csv(out / "completeness.csv", completeness,
                ["arm", "gap_profile", "max_tokens", "sessions", "run_dir", "status", "errors", "completeness"])
-    if records:
-        _figures(records, out)
+    if analysis_records:
+        _figures(analysis_records, out)
     print(f"loaded={len(records)} excluded={len(excluded)} complete_cells={sum(x['completeness']=='present' for x in completeness)}/{len(completeness)} output={out}")
 
 

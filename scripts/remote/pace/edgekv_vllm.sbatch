@@ -32,6 +32,8 @@ set -uo pipefail
 cd "${SLURM_SUBMIT_DIR:-$(dirname "$0")/../../..}"
 export VLLM_ENV=${VLLM_ENV:-$HOME/scratch/edgekv/uv_envs/edgekv-vllm033}
 [ -f "$VLLM_ENV/.complete" ] || { echo "$VLLM_ENV not complete (build_env_vllm033.sbatch)"; exit 2; }
+export HF_HOME=${HF_HOME:-$HOME/scratch/edgekv/hf_home}
+export PATH="$VLLM_ENV/bin:$PATH"
 source scripts/remote/pace/env.sh
 export PYTHONUNBUFFERED=1
 export VLLM_ENABLE_V1_MULTIPROCESSING=1     # the engine core in its own process: its busy loop is what keeps JIT timers alive
@@ -107,7 +109,12 @@ FSTYPE=$(stat -f -c %T "$SERVER_ROOT")
 echo "== $(date -Is) job $SLURM_JOB_ID on $(hostname) $SLURM_JOB_PARTITION; arm=$ARM mode=$MODE workload=$WORKLOAD/$POOL x$SESSIONS $REGIME seed=$SEED maxreq=$MAXREQ schedule=$SCHEDULE K=$K link=$LINK kv=$KV cpu=${CPU_GB}G calib=$CALIB env=$VLLM_ENV"
 echo "== server tier root $SERVER_ROOT ($FSTYPE): $(df -h "$SERVER_ROOT" | tail -1)"; free -g | head -2
 echo "== server root mount: $(findmnt -T "$SERVER_ROOT" -n -o TARGET,SOURCE,FSTYPE,OPTIONS 2>/dev/null | head -1); TMPDIR=${TMPDIR:-unset}; qos=${SLURM_JOB_QOS:-?}"
+GPUNAME=$(nvidia-smi --query-gpu=name --format=csv,noheader | head -1 | sed 's/[[:space:]]*$//')
+GPUMEM=$(nvidia-smi --query-gpu=memory.total --format=csv,noheader | head -1 | sed 's/[[:space:]]*$//')
+echo "== allocated GPU: $GPUNAME ($GPUMEM)"
 nvidia-smi --query-gpu=name,memory.total --format=csv,noheader
+printf '{"gpu":"%s","gpu_memory_total":"%s","slurm_job":"%s","slurm_partition":"%s","node":"%s","allocated_at":"%s"}\n' \
+    "$GPUNAME" "$GPUMEM" "$SLURM_JOB_ID" "$SLURM_JOB_PARTITION" "$(hostname)" "$(date -Is)" > "$DIR/allocation.json"
 lim=$(squeue -h -j "$SLURM_JOB_ID" -o %l); secs=$(echo "$lim" | awk -F'[-:]' '{ if (NF==4) print $1*86400+$2*3600+$3*60+$4; else if (NF==3) print $1*3600+$2*60+$3; else print $1*60+$2 }')
 WALL_BUDGET=${WALL_BUDGET_OVERRIDE_S:-$(( secs - 900 ))}
 t0=$(date +%s)
@@ -183,7 +190,6 @@ tail -4 "$DIR/simdrive.log"
 curl -s "http://127.0.0.1:$PORT/metrics" | grep -E '^vllm:(prefix_cache_(queries|hits)|num_preemptions|gpu_cache_usage_perc|kv_offload)' > "$DIR/metrics_after.txt"
 # printf, not a here-document: bash puts heredocs in a TMPDIR temp file, and after an embers preemption
 # signal TMPDIR is gone ("cannot create temp file for here-document" -> 0-byte run.json in 15446663-77).
-GPUNAME=$(nvidia-smi --query-gpu=name --format=csv,noheader | head -1)
 VLLMVER=$("$PY" -c 'import vllm;print(vllm.__version__)' 2>/dev/null)
 GITSHA=$(git rev-parse --short HEAD 2>/dev/null)
 SERVER_MOUNT=$(findmnt -T "$SERVER_ROOT" -n -o SOURCE,FSTYPE 2>/dev/null | head -1)
