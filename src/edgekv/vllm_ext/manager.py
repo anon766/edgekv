@@ -529,7 +529,9 @@ class EdgeKVOffloadingManager(TieringOffloadingManager):
                 continue
             down = self.tier.backlog_s("down")
             ok, est = gates.fetch_allowed(len(keys), self.costs, backlog_down_s=down)
-            admit = self._free_chunks() + self.primary_tier._num_evictable_cache_chunks - len(self.policy.hold)
+            # Only EdgeKV placement holds eviction candidates for pending write-back.
+            held = len(self.policy.hold) if self.placement_enabled else 0
+            admit = self._free_chunks() + self.primary_tier._num_evictable_cache_chunks - held
             if not ok or admit < len(keys):
                 self.log.log("jit_skipped", st.sid, st.ordinal, chunks=len(keys),
                              reason="loaded fetch >= recompute" if not ok else "no staging space", admit=admit, **est)
