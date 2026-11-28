@@ -15,7 +15,10 @@ import math
 import pathlib
 import statistics
 
+from .e6_metrics import request_metrics
+
 ARMS = ("lru", "tiering_lru", "edgekv_place_stock_fetch", "edgekv_stock_place_fetch", "edgekv_lazy")
+PROACTIVE_ARMS = (*ARMS[:-1], "edgekv_proactive")
 GAPS = ("lab_mid", "lab_fast", "stress_1s")
 OUTPUTS = ("fixed:1", "fixed:64")
 LABELS = {"lru": "vLLM LRU", "tiering_lru": "Tiering LRU",
@@ -28,6 +31,11 @@ PROFILE_BY_ARM = {"lru": ("stock", "stock"), "tiering_lru": ("stock", "stock"),
                   "edgekv_lazy": ("edgekv", "edgekv")}
 COLORS = {"lru": "#64748b", "tiering_lru": "#2563eb", "edgekv_place_stock_fetch": "#f59e0b",
           "edgekv_stock_place_fetch": "#10b981", "edgekv_lazy": "#7c3aed"}
+
+
+LABELS["edgekv_proactive"] = "EdgeKV proactive"
+PROFILE_BY_ARM["edgekv_proactive"] = ("edgekv", "edgekv")
+COLORS["edgekv_proactive"] = COLORS["edgekv_lazy"]
 
 
 def _read_json(path: pathlib.Path):
@@ -94,7 +102,7 @@ def collect(run_dirs: list[pathlib.Path]):
         prompt_tokens = sum(int(r.get("server_prompt_tokens") or 0) for r in rows if r.get("status") == "ok")
         concurrency = _max_overlap(rows)
         reasons = []
-        if arm not in ARMS:
+        if arm not in PROFILE_BY_ARM:
             reasons.append(f"unknown arm {arm!r}")
         if gap not in GAPS:
             reasons.append(f"unknown gap profile {gap!r}")
@@ -127,7 +135,8 @@ def collect(run_dirs: list[pathlib.Path]):
                         "throughput_all_tokens_s": (output_tokens + prompt_tokens) / elapsed if elapsed and elapsed > 0 else None,
                         "peak_request_concurrency": concurrency, "wall_elapsed_s": elapsed,
                         "gpu": runmeta.get("gpu"),
-                        "n_requests_observed": len(rows)})
+                        "n_requests_observed": len(rows), "runner_rc": runmeta.get("simdrive_rc"),
+                        **request_metrics(rows, elapsed)})
     return records, excluded
 
 
@@ -153,7 +162,7 @@ def _write_csv(path, rows, columns):
         w.writerows(rows)
 
 
-def _figures(records, out):
+def _figures(records, out, arms):
     import matplotlib
     matplotlib.use("Agg")
     import matplotlib.pyplot as plt
@@ -179,16 +188,16 @@ def _figures(records, out):
                              figsize=(11, 3 * len(plot_gaps)), sharey=False, squeeze=False)
     for ax, (gap, mode) in zip(axes.flat, combos):
         subset = [r for r in records if r["gap_profile"] == gap and r["max_tokens"] == mode]
-        for arm in ARMS:
+        for arm in arms:
             rr = [r for r in subset if r["arm"] == arm and r["ttft_p95_ms"] is not None]
             rr.sort(key=lambda x: x["seed"])
             if rr:
-                ax.bar(ARMS.index(arm), statistics.mean(r["ttft_p95_ms"] for r in rr), color=COLORS[arm], label=LABELS[arm])
+                ax.bar(arms.index(arm), statistics.mean(r["ttft_p95_ms"] for r in rr), color=COLORS[arm], label=LABELS[arm])
         gap_label = "stress_1s (synthetic)" if gap == "stress_1s" else gap
         ax.set_title(f"{gap_label} · {mode}")
         ax.set_ylabel("p95 TTFT (ms)")
         ax.tick_params(axis="x", labelrotation=35)
-        ax.set_xticks(range(len(ARMS)), [a.replace("edgekv_", "") for a in ARMS], rotation=30, ha="right")
+        ax.set_xticks(range(len(arms)), [a.replace("edgekv_", "") for a in arms], rotation=30, ha="right")
     save(fig, "placement_fetch_interaction")
 
     # Factorial interaction (difference in differences), paired on seed/gap/output length.
@@ -199,7 +208,7 @@ def _figures(records, out):
         stock = cell.get(("tiering_lru", gap, mode, seed, sessions))
         place = cell.get(("edgekv_place_stock_fetch", gap, mode, seed, sessions))
         fetch = cell.get(("edgekv_stock_place_fetch", gap, mode, seed, sessions))
-        both = cell.get(("edgekv_lazy", gap, mode, seed, sessions))
+        both = cell.get((arms[-1], gap, mode, seed, sessions))
         if None not in (stock, place, fetch, both):
             interaction.append({"gap_profile": gap, "max_tokens": mode, "seed": seed, "sessions": sessions,
                                 "stock_stock_p95_ms": stock, "edgekv_placement_only_p95_ms": place,
@@ -225,7 +234,7 @@ def _figures(records, out):
     deltas = []
     for gap, mode in itertools.product(plot_gaps, OUTPUTS):
         base = {(r["seed"], r["configured_sessions"]): r for r in records if r["arm"] == "tiering_lru" and r["gap_profile"] == gap and r["max_tokens"] == mode and r["ttft_p95_ms"] is not None}
-        for arm in ("edgekv_place_stock_fetch", "edgekv_stock_place_fetch", "edgekv_lazy"):
+        for arm in ("edgekv_place_stock_fetch", "edgekv_stock_place_fetch", arms[-1]):
             for r in records:
                 b = base.get((r["seed"], r["configured_sessions"]))
                 if r["arm"] == arm and r["gap_profile"] == gap and r["max_tokens"] == mode and b and r["ttft_p95_ms"] is not None:
@@ -235,7 +244,7 @@ def _figures(records, out):
     _write_csv(out / "solo_rule_effects.csv", deltas,
                ["arm", "gap_profile", "max_tokens", "seed", "sessions", "baseline_ttft_p95_ms", "arm_ttft_p95_ms", "delta_ttft_p95_ms"])
     fig, ax = plt.subplots(figsize=(9, 4.5))
-    solo_arms = ("edgekv_place_stock_fetch", "edgekv_stock_place_fetch", "edgekv_lazy")
+    solo_arms = ("edgekv_place_stock_fetch", "edgekv_stock_place_fetch", arms[-1])
     for arm in solo_arms:
         vals = [d["delta_ttft_p95_ms"] for d in deltas if d["arm"] == arm]
         if vals:
@@ -249,7 +258,7 @@ def _figures(records, out):
     _write_csv(out / "throughput_ttft_data.csv", trade,
                ["run", "arm", "gap_profile", "max_tokens", "seed", "peak_request_concurrency", "throughput_output_tokens_s", "ttft_p95_ms"])
     fig, ax = plt.subplots(figsize=(7, 5))
-    for arm in ARMS:
+    for arm in arms:
         rr = [r for r in trade if r["arm"] == arm]
         if rr:
             ax.scatter([r["throughput_output_tokens_s"] for r in rr], [r["ttft_p95_ms"] for r in rr],
@@ -262,7 +271,7 @@ def _figures(records, out):
     # Pilot fixes session count at six; this view exposes the observed concurrency and deliberately does not
     # interpolate a saturation curve from a single load level.
     fig, axes = plt.subplots(1, 2, figsize=(10, 4))
-    for arm in ARMS:
+    for arm in arms:
         rr = [r for r in records if r["arm"] == arm and r["peak_request_concurrency"] and r["ttft_p95_ms"] is not None]
         if rr:
             axes[0].scatter([r["peak_request_concurrency"] for r in rr], [r["ttft_p95_ms"] for r in rr], color=COLORS[arm], label=LABELS[arm])
@@ -277,7 +286,7 @@ def main():
     ap = argparse.ArgumentParser(description=__doc__)
     ap.add_argument("--runs-glob", required=True, help="glob of run directories")
     ap.add_argument("--out", required=True, help="report output directory")
-    ap.add_argument("--design", choices=("auto", "pilot30", "full75", "compact30"), default="auto",
+    ap.add_argument("--design", choices=("auto", "pilot30", "full75", "compact30", "proactive5"), default="auto",
                     help="expected cell layout used by the completeness report")
     a = ap.parse_args()
     out = pathlib.Path(a.out)
@@ -302,7 +311,10 @@ def main():
     design = a.design
     if design == "auto":
         design = "full75" if any((r.get("max_req") or 0) >= 10 for r in records) else "pilot30"
-    if design == "full75":
+    arms = PROACTIVE_ARMS if design == "proactive5" else ARMS
+    if design == "proactive5":
+        expected = [(arm, "lab_mid", "fixed:1", 8) for arm in arms]
+    elif design == "full75":
         for arm, gap in itertools.product(ARMS, GAPS):
             expected.append((arm, gap, "fixed:1", 8))
             for sessions in (2, 4, 6, 8):
@@ -328,7 +340,7 @@ def main():
     _write_csv(out / "completeness.csv", completeness,
                ["arm", "gap_profile", "max_tokens", "sessions", "run_dir", "status", "errors", "completeness"])
     if analysis_records:
-        _figures(analysis_records, out)
+        _figures(analysis_records, out, arms)
     print(f"loaded={len(records)} excluded={len(excluded)} complete_cells={sum(x['completeness']=='present' for x in completeness)}/{len(completeness)} output={out}")
 
 
