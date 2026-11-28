@@ -62,7 +62,12 @@ case "$ARM" in
     *) echo "unknown ARM=$ARM"; exit 2 ;;
 esac
 case "$REGIME" in lab_fast|lab_mid|stress_1s) ;; *) echo "unsupported REGIME=$REGIME"; exit 2 ;; esac
-MODE=lazy; [ "$ARM" = edgekv_proactive ] && MODE=proactive
+MODE=lazy
+case "$ARM" in
+    edgekv_proactive) MODE=proactive ;;
+    edgekv_place_stock_fetch|edgekv_stock_place_fetch) MODE=${ABLATION_MODE:-lazy} ;;
+esac
+case "$MODE" in lazy|proactive) ;; *) echo "unsupported ablation mode: $MODE"; exit 2 ;; esac
 PLACEMENT_PROFILE=edgekv; FETCH_PROFILE=edgekv
 case "$ARM" in
     edgekv_place_stock_fetch) FETCH_PROFILE=stock ;;
