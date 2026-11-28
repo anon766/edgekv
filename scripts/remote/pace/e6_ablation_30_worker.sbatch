@@ -51,7 +51,7 @@ failed=0
 attempted=0
 stopped=0
 run_cell() {
-    local gap=$1 mode=$2 sessions=$3 label=$4 name="$TAG" started ended rc found elapsed remaining
+    local gap=$1 mode=$2 sessions=$3 label=$4 name="$TAG" started ended rc cell_rc found elapsed remaining
     name="${name}_s${SEED}_${ARM}_${gap}_${label}"
     found=$(cell_is_complete "$name" 2>/dev/null) && {
         echo "== resume: already complete arm=$ARM gap=$gap mode=$mode sessions=$sessions at $found"
@@ -76,11 +76,13 @@ run_cell() {
     rc=$?
     ended=$(date -Is)
     found=$(find results/raw/pace/runner -maxdepth 1 -type d -name "${name}_*" -print | sort | tail -1)
-    printf '%s,%s,%s,%s,%s,%s,%s,%s,%s\n' "$SEED" "$ARM" "$gap" "$mode" "$sessions" "$rc" "$started" "$ended" "$found" >> "$PROGRESS"
+    cell_rc=$rc
     if [ "$rc" -ne 0 ] || ! cell_is_complete "$name" >/dev/null 2>&1; then
         failed=$((failed + 1))
+        [ "$cell_rc" -ne 0 ] || cell_rc=1
         echo "== cell did not finish cleanly arm=$ARM gap=$gap mode=$mode sessions=$sessions rc=$rc"
     fi
+    printf '%s,%s,%s,%s,%s,%s,%s,%s,%s\n' "$SEED" "$ARM" "$gap" "$mode" "$sessions" "$cell_rc" "$started" "$ended" "$found" >> "$PROGRESS"
     return 0
 }
 
