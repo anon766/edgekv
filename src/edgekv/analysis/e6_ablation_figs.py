@@ -288,10 +288,17 @@ def main():
     ap.add_argument("--out", required=True, help="report output directory")
     ap.add_argument("--design", choices=("auto", "pilot30", "full75", "compact30", "proactive5"), default="auto",
                     help="expected cell layout used by the completeness report")
+    ap.add_argument("--include-arm", action="append", choices=tuple(PROFILE_BY_ARM),
+                    help="limit this report to selected arms; may be repeated")
     a = ap.parse_args()
     out = pathlib.Path(a.out)
     out.mkdir(parents=True, exist_ok=True)
     records, excluded = collect([pathlib.Path(p) for p in glob.glob(a.runs_glob)])
+    if a.include_arm:
+        selected_arms = tuple(a.include_arm)
+        records = [r for r in records if r["arm"] in selected_arms]
+    else:
+        selected_arms = None
     cols = list(records[0]) if records else ["run_dir", "arm", "placement_profile", "fetch_profile", "gap_profile", "max_tokens"]
     _write_csv(out / "run_summary.csv", records, cols)
     _write_csv(out / "excluded_runs.csv", excluded, ["run_dir", "reason"])
@@ -312,6 +319,8 @@ def main():
     if design == "auto":
         design = "full75" if any((r.get("max_req") or 0) >= 10 for r in records) else "pilot30"
     arms = PROACTIVE_ARMS if design == "proactive5" else ARMS
+    if selected_arms is not None:
+        arms = tuple(arm for arm in arms if arm in selected_arms)
     if design == "proactive5":
         expected = [(arm, "lab_mid", "fixed:1", 8) for arm in arms]
     elif design == "full75":
@@ -339,8 +348,10 @@ def main():
                              "errors": r["errors"] if r else "", "completeness": reason})
     _write_csv(out / "completeness.csv", completeness,
                ["arm", "gap_profile", "max_tokens", "sessions", "run_dir", "status", "errors", "completeness"])
-    if analysis_records:
+    if analysis_records and selected_arms is None:
         _figures(analysis_records, out, arms)
+    if analysis_records and selected_arms is not None:
+        print("selected-arm report: CSV summaries written; full factorial plots omitted")
     print(f"loaded={len(records)} excluded={len(excluded)} complete_cells={sum(x['completeness']=='present' for x in completeness)}/{len(completeness)} output={out}")
 
 
