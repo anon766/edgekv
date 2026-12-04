@@ -282,11 +282,72 @@ def _figures(records, out, arms):
     save(fig, "ttft_throughput_by_concurrency")
 
 
+def _selected_arm_figures(records, out, arms):
+    """Plot the directly comparable placement-ablation cell for a partial report."""
+    import matplotlib
+    matplotlib.use("Agg")
+    import matplotlib.pyplot as plt
+
+    # The placement ablation is the 8-session, one-output-token lab_mid cell.
+    # Restrict to successful runs so failed/incomplete retries cannot distort bars.
+    selected = [r for r in records
+                if r["gap_profile"] == "lab_mid" and r["max_tokens"] == "fixed:1"
+                and r["configured_sessions"] == 8 and r["status"] == "completed"
+                and r["errors"] == 0 and r["requests"] > 0]
+    if not selected:
+        return
+
+    columns = ["run", "arm", "gpu", "gap_profile", "max_tokens", "seed",
+               "configured_sessions", "status", "errors", "ttft_p95_ms", "reusable_returns_timed",
+               "reusable_goodput_1s_per_min", "reusable_ttft_p50_s"]
+    _write_csv(out / "selected_arm_comparison_data.csv", selected, columns)
+
+    # A campaign may contain retries. The report's analysis_records already keeps
+    # one best attempt per arm/cell; average only across seeds if present.
+    values = []
+    for arm in arms:
+        rr = [r for r in selected if r["arm"] == arm]
+        goodput = [r["reusable_goodput_1s_per_min"] for r in rr
+                   if r.get("reusable_goodput_1s_per_min") is not None]
+        ttft = [r["reusable_ttft_p50_s"] for r in rr
+                if r.get("reusable_ttft_p50_s") is not None]
+        p95 = [r["ttft_p95_ms"] for r in rr if r.get("ttft_p95_ms") is not None]
+        values.append((statistics.mean(goodput) if goodput else None,
+                       statistics.mean(ttft) if ttft else None,
+                       statistics.mean(p95) if p95 else None))
+
+    plt.rcParams.update({"figure.dpi": 130, "savefig.dpi": 180, "font.size": 9,
+                         "axes.spines.top": False, "axes.spines.right": False})
+    fig, axes = plt.subplots(1, 3, figsize=(14, 4.6))
+    panels = ((0, "Reusable returns within 1 s (returns/min)"),
+              (1, "Median reusable-return TTFT (s)"),
+              (2, "Overall p95 TTFT (ms)"))
+    for ax, (metric_idx, ylabel) in zip(axes, panels):
+        for i, (arm, metric_values) in enumerate(zip(arms, values)):
+            value = metric_values[metric_idx]
+            if value is None:
+                continue
+            ax.bar(i, value, color=COLORS[arm], width=.68)
+            ax.annotate(f"{value:.2f}", (i, value), xytext=(0, 4),
+                        textcoords="offset points", ha="center", va="bottom", fontsize=8)
+        ax.set_ylabel(ylabel)
+        ax.set_xticks(range(len(arms)), [LABELS[a] for a in arms], rotation=25, ha="right")
+        ax.grid(axis="y", alpha=.2)
+    fig.suptitle("Placement ablation · lab_mid · 8 sessions · fixed:1")
+    fig.tight_layout()
+    for suffix, kwargs in (("png", {"metadata": {"Software": "edgekv.analysis.e6_ablation_figs"}}),
+                           ("pdf", {"metadata": {"Creator": "edgekv.analysis.e6_ablation_figs",
+                                                   "CreationDate": datetime.datetime(2000, 1, 1),
+                                                   "ModDate": datetime.datetime(2000, 1, 1)}})):
+        fig.savefig(out / f"placement_ablation_comparison.{suffix}", **kwargs)
+    plt.close(fig)
+
+
 def main():
     ap = argparse.ArgumentParser(description=__doc__)
     ap.add_argument("--runs-glob", required=True, help="glob of run directories")
     ap.add_argument("--out", required=True, help="report output directory")
-    ap.add_argument("--design", choices=("auto", "pilot30", "full75", "compact30", "proactive5"), default="auto",
+    ap.add_argument("--design", choices=("auto", "pilot30", "full75", "compact30", "proactive5", "session64"), default="auto",
                     help="expected cell layout used by the completeness report")
     ap.add_argument("--include-arm", action="append", choices=tuple(PROFILE_BY_ARM),
                     help="limit this report to selected arms; may be repeated")
@@ -318,11 +379,13 @@ def main():
     design = a.design
     if design == "auto":
         design = "full75" if any((r.get("max_req") or 0) >= 10 for r in records) else "pilot30"
-    arms = PROACTIVE_ARMS if design == "proactive5" else ARMS
+    arms = PROACTIVE_ARMS if design in ("proactive5", "session64") else ARMS
     if selected_arms is not None:
         arms = tuple(arm for arm in arms if arm in selected_arms)
     if design == "proactive5":
         expected = [(arm, "lab_mid", "fixed:1", 8) for arm in arms]
+    elif design == "session64":
+        expected = [(arm, "lab_mid", mode, 64) for arm in arms for mode in OUTPUTS]
     elif design == "full75":
         for arm, gap in itertools.product(ARMS, GAPS):
             expected.append((arm, gap, "fixed:1", 8))
@@ -349,9 +412,17 @@ def main():
     _write_csv(out / "completeness.csv", completeness,
                ["arm", "gap_profile", "max_tokens", "sessions", "run_dir", "status", "errors", "completeness"])
     if analysis_records and selected_arms is None:
-        _figures(analysis_records, out, arms)
+        plot_records = analysis_records
+        if design == "session64":
+            # Failed cells remain visible in run_summary/completeness, but should
+            # not be presented as performance points in the campaign figures.
+            plot_records = [r for r in analysis_records
+                            if r["status"] == "completed" and r["errors"] == 0 and r["requests"] > 0]
+        if plot_records:
+            _figures(plot_records, out, arms)
     if analysis_records and selected_arms is not None:
-        print("selected-arm report: CSV summaries written; full factorial plots omitted")
+        _selected_arm_figures(analysis_records, out, arms)
+        print("selected-arm report: placement_ablation_comparison.png/.pdf contain the lab_mid 8-session fixed:1 comparison when matching successful runs are present")
     print(f"loaded={len(records)} excluded={len(excluded)} complete_cells={sum(x['completeness']=='present' for x in completeness)}/{len(completeness)} output={out}")
 
 
