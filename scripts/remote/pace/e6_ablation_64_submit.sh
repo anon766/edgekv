@@ -26,6 +26,7 @@ PART=${PART:-ice-gpu}
 REPORT_PART=${REPORT_PART:-coc-cpu}
 GPU_CONSTRAINT=${GPU_CONSTRAINT:-L40S}
 TIME=${TIME:-06:00:00}
+GPU_WORKERS=${GPU_WORKERS:-4}
 SEED=${SEED:-0}
 SESSIONS=${SESSIONS:-64}
 MAXREQ=${MAXREQ:-10}
@@ -43,6 +44,7 @@ HF_HOME=${HF_HOME:-$HOME/scratch/edgekv/hf_home}
 }
 TIME_HOURS=${TIME%%:*}
 TIME_LIMIT_S=$((TIME_HOURS * 3600))
+[[ "$GPU_WORKERS" =~ ^[1-5]$ ]] || { echo "GPU_WORKERS must be between 1 and 5; got $GPU_WORKERS" >&2; exit 2; }
 [ -f "$VLLM_ENV/.complete" ] || { echo "vLLM environment missing/incomplete: $VLLM_ENV" >&2; exit 2; }
 [ -x "$VLLM_ENV/bin/ninja" ] || { echo "ninja missing from $VLLM_ENV/bin" >&2; exit 2; }
 
@@ -83,7 +85,7 @@ fi
 
 export_args="ALL,MATRIX_TAG=$TAG,SEED=$SEED,SESSIONS=$SESSIONS,MAXREQ=$MAXREQ,MAXSEQS=$MAXSEQS,LINK=$LINK,KV=$KV,CPU_GB=$CPU_GB,MODEL=$MODEL,CALIB=$CALIB,VLLM_ENV=$VLLM_ENV,HF_HOME=$HF_HOME,SRC_SNAPSHOT=$SNAP,TIME_LIMIT_S=$TIME_LIMIT_S"
 array_out=$(sbatch --parsable --job-name="$JOB_STEM" --account="$ACCOUNT" --qos="$QOS" --partition="$PART" \
-    --constraint="$GPU_CONSTRAINT" --array='0-4%4' --gres=gpu:1 --cpus-per-task=4 --mem=160G \
+    --constraint="$GPU_CONSTRAINT" --array="0-4%${GPU_WORKERS}" --gres=gpu:1 --cpus-per-task=4 --mem=160G \
     --time="$TIME" --export="$export_args" scripts/remote/pace/e6_ablation_64_worker.sbatch)
 array_id=${array_out%%;*}
 report_out=$(sbatch --parsable --job-name="${JOB_STEM}_rpt" --account="$ACCOUNT" --qos="$QOS" --partition="$REPORT_PART" \
@@ -92,6 +94,6 @@ report_out=$(sbatch --parsable --job-name="${JOB_STEM}_rpt" --account="$ACCOUNT"
     scripts/remote/pace/e6_ablation_report.sbatch)
 report_id=${report_out%%;*}
 echo "matrix_tag=$TAG"
-echo "worker_array_job_id=$array_id (5 arms, up to 4 workers/GPUs at once, 1 GPU and 4 CPUs per worker, sessions=$SESSIONS, maxseqs=$MAXSEQS, time=$TIME)"
+echo "worker_array_job_id=$array_id (5 arms, up to $GPU_WORKERS workers/GPUs at once, 1 GPU and 4 CPUs per worker, sessions=$SESSIONS, maxseqs=$MAXSEQS, time=$TIME)"
 echo "report_job_id=$report_id (afterany:$array_id)"
 echo "resume with: bash scripts/remote/pace/e6_ablation_64_submit.sh --resume $TAG"
