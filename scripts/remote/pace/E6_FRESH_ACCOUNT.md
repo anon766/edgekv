@@ -9,8 +9,8 @@ cd edgekv
 
 ## 2. Build the vLLM environment and cache the model
 
-Run this inside an active interactive allocation to build vLLM there, then
-download Qwen to the account's own Hugging Face cache:
+Run this inside the interactive GPU allocation to build vLLM and download Qwen
+to that node's local `/tmp` storage:
 
 ```bash
 bash scripts/remote/pace/e6_fresh_account_setup.sh
@@ -29,10 +29,17 @@ To explicitly build inside the current allocation or queue a separate CPU job,
 set `BUILD_MODE=inline` or `BUILD_MODE=queued`. Inline builds use the allocation's
 resources. The build job's standard request is 32 GB of RAM, so use a suitably
 sized allocation; the earlier 8 GB desktop allocation may be too small.
-The uv download cache defaults to node-local `/tmp` storage so large NVIDIA
-wheels do not use the account's scratch quota. The
-installed environment and Hugging Face model remain under the account's scratch
-paths.
+Inside Slurm, the vLLM environment, uv package cache, and Hugging Face model all
+go under `/tmp/edgekv-$USER-$SLURM_JOB_ID`. This avoids scratch quota limits.
+Keep setup and the arm run in the same interactive allocation: `/tmp` is local
+to the node and is cleared when that allocation ends. If you start a new
+allocation, rerun setup to rebuild and recache them. Outside Slurm, the script
+falls back to `$HOME/scratch/edgekv`.
+
+Setup also initializes the AgentX trace submodule if needed, then runs its
+`fetch_data.sh` to create `third_party/agentic-kv-cache/data/agentx.pkl`. The
+trace fetch can download about 1.1 GB and is skipped on later runs when the
+prepared pickle already exists.
 
 ## 3. Allocate an interactive GPU
 
@@ -52,7 +59,7 @@ cd ~/edgekv
 
 ## 4. Launch one arm in the background
 
-Run this inside the allocated GPU session. Pass the arm index (`0`–`4`); an
+Run setup and this command inside the same allocated GPU session. Pass the arm index (`0`–`4`); an
 optional second argument sets the campaign tag:
 
 ```bash

@@ -22,8 +22,9 @@ if [ -z "${SLURM_JOB_ID:-}" ]; then
 fi
 command -v nvidia-smi >/dev/null 2>&1 || { echo "nvidia-smi is unavailable; run on the allocated GPU node." >&2; exit 2; }
 
-VLLM_ENV=${VLLM_ENV:-$HOME/scratch/edgekv/uv_envs/edgekv-vllm033}
-HF_HOME=${HF_HOME:-$HOME/scratch/edgekv/hf_home}
+EDGEKV_LOCAL_ROOT=${EDGEKV_LOCAL_ROOT:-/tmp/edgekv-${USER}-${SLURM_JOB_ID}}
+VLLM_ENV=${VLLM_ENV:-$EDGEKV_LOCAL_ROOT/uv_envs/edgekv-vllm033}
+HF_HOME=${HF_HOME:-$EDGEKV_LOCAL_ROOT/hf_home}
 MATRIX_TAG=${2:-${MATRIX_TAG:-e6agentx64_${USER}_$(date +%Y%m%d_%H%M%S)}}
 SESSIONS=${SESSIONS:-64}
 MAXREQ=${MAXREQ:-10}
@@ -36,7 +37,7 @@ HF_HOME="$HF_HOME" HF_HUB_OFFLINE=1 "$VLLM_ENV/bin/python" -c \
     'from huggingface_hub import snapshot_download; snapshot_download("Qwen/Qwen2.5-7B-Instruct", local_files_only=True)' \
     >/dev/null 2>&1 || { echo "Qwen model is not cached under HF_HOME=$HF_HOME; run e6_fresh_account_setup.sh first." >&2; exit 2; }
 
-export VLLM_ENV HF_HOME MATRIX_TAG SESSIONS MAXREQ MAXSEQS TIME_LIMIT_S
+export EDGEKV_LOCAL_ROOT VLLM_ENV HF_HOME MATRIX_TAG SESSIONS MAXREQ MAXSEQS TIME_LIMIT_S
 mkdir -p results/raw/pace/ablation_progress
 LOG="$ROOT/results/raw/pace/ablation_progress/${MATRIX_TAG}_${ARM_NAME}_interactive.log"
 

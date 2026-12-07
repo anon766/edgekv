@@ -1,23 +1,29 @@
 #!/usr/bin/env bash
 # Prepare a fresh PACE account for the 64-session AgentX ablation.
-# Run on a login node from a cloned edgekv repository. The model download happens
-# on the login node; the vLLM environment is built in a CPU Slurm job.
+# Run from a cloned edgekv repository. Inside an allocation, all large files go
+# under that node's /tmp so the environment and model avoid scratch quota.
 set -euo pipefail
 
 ROOT=$(cd "$(dirname "${BASH_SOURCE[0]}")/../../.." && pwd)
 cd "$ROOT"
 
-VLLM_ENV=${VLLM_ENV:-$HOME/scratch/edgekv/uv_envs/edgekv-vllm033}
+if [ -n "${SLURM_JOB_ID:-}" ]; then
+    EDGEKV_LOCAL_ROOT=${EDGEKV_LOCAL_ROOT:-/tmp/edgekv-${USER}-${SLURM_JOB_ID}}
+else
+    EDGEKV_LOCAL_ROOT=${EDGEKV_LOCAL_ROOT:-$HOME/scratch/edgekv}
+fi
+VLLM_ENV=${VLLM_ENV:-$EDGEKV_LOCAL_ROOT/uv_envs/edgekv-vllm033}
 ENV=$VLLM_ENV
-UV_CACHE_DIR=${UV_CACHE_DIR:-/tmp/edgekv-uv-cache-${USER}}
-HF_HOME=${HF_HOME:-$HOME/scratch/edgekv/hf_home}
+UV_CACHE_DIR=${UV_CACHE_DIR:-$EDGEKV_LOCAL_ROOT/uv_cache}
+HF_HOME=${HF_HOME:-$EDGEKV_LOCAL_ROOT/hf_home}
 BUILD_ACCOUNT=${BUILD_ACCOUNT:-coc}
 BUILD_QOS=${BUILD_QOS:-coc-ice}
 BUILD_PARTITION=${BUILD_PARTITION:-ice-cpu}
 BUILD_MODE=${BUILD_MODE:-auto} # auto: inline in an allocation, otherwise submit a CPU job
 
 mkdir -p "$(dirname "$VLLM_ENV")" "$UV_CACHE_DIR" "$HF_HOME" results/raw/pace
-export VLLM_ENV ENV UV_CACHE_DIR HF_HOME
+export EDGEKV_LOCAL_ROOT VLLM_ENV ENV UV_CACHE_DIR HF_HOME
+echo "== local root: $EDGEKV_LOCAL_ROOT"
 echo "== vLLM environment: $VLLM_ENV"
 echo "== uv package cache: $UV_CACHE_DIR"
 echo "== Hugging Face cache: $HF_HOME"
@@ -87,6 +93,28 @@ else
         'from huggingface_hub import snapshot_download; print(snapshot_download("Qwen/Qwen2.5-7B-Instruct"))'
 fi
 
+AGENTX_DIR="$ROOT/third_party/agentic-kv-cache"
+if [ ! -f "$AGENTX_DIR/data/agentx.pkl" ]; then
+    if [ ! -f "$AGENTX_DIR/fetch_data.sh" ]; then
+        echo "== initializing AgentX trace submodule"
+        git -c url."https://github.com/".insteadOf=git@github.com: \
+            submodule update --init third_party/agentic-kv-cache
+    fi
+    if [ ! -f "$AGENTX_DIR/fetch_data.sh" ]; then
+        echo "AgentX trace fetch script is missing: $AGENTX_DIR/fetch_data.sh" >&2
+        exit 1
+    fi
+    echo "== fetching and preparing AgentX trace (may download about 1.1 GB)"
+    (cd "$AGENTX_DIR" && ./fetch_data.sh)
+    if [ ! -f "$AGENTX_DIR/data/agentx.pkl" ]; then
+        echo "AgentX trace preparation finished without creating data/agentx.pkl" >&2
+        exit 1
+    fi
+else
+    echo "== AgentX trace is already prepared: $AGENTX_DIR/data/agentx.pkl"
+fi
+
 echo "== setup complete"
 echo "VLLM_ENV=$VLLM_ENV"
 echo "HF_HOME=$HF_HOME"
+echo "AGENTX_TRACE=$AGENTX_DIR/data/agentx.pkl"

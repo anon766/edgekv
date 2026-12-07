@@ -10,7 +10,21 @@
 #SBATCH --time=00:30:00
 #SBATCH --output=results/raw/pace/slurm-report-%j.out
 set -euo pipefail
-cd "${SLURM_SUBMIT_DIR:-$(dirname "$0")/../../..}"
+SCRIPT_DIR=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
+SCRIPT_ROOT=$(cd "$SCRIPT_DIR/../../.." && pwd)
+if [ -d "$PWD/src/edgekv" ]; then
+    REPO_ROOT=$PWD
+elif [ -n "${EDGEKV_ROOT:-}" ] && [ -d "$EDGEKV_ROOT/src/edgekv" ]; then
+    REPO_ROOT=$EDGEKV_ROOT
+elif [ -d "$SCRIPT_ROOT/src/edgekv" ]; then
+    REPO_ROOT=$SCRIPT_ROOT
+elif [ -n "${SLURM_SUBMIT_DIR:-}" ] && [ -d "$SLURM_SUBMIT_DIR/src/edgekv" ]; then
+    REPO_ROOT=$SLURM_SUBMIT_DIR
+else
+    echo "Could not locate EdgeKV repo (cwd=$PWD script=$SCRIPT_ROOT submit=${SLURM_SUBMIT_DIR:-unset})" >&2
+    exit 2
+fi
+cd "$REPO_ROOT"
 export VLLM_ENV=${VLLM_ENV:-$HOME/scratch/edgekv/uv_envs/edgekv-vllm033}
 source scripts/remote/pace/env.sh
 TAG=${PILOT_TAG:?PILOT_TAG is required}
