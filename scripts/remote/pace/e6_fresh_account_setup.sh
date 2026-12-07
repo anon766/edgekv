@@ -9,7 +9,7 @@ cd "$ROOT"
 
 VLLM_ENV=${VLLM_ENV:-$HOME/scratch/edgekv/uv_envs/edgekv-vllm033}
 ENV=$VLLM_ENV
-UV_CACHE_DIR=${UV_CACHE_DIR:-$HOME/scratch/edgekv/uv_cache}
+UV_CACHE_DIR=${UV_CACHE_DIR:-${TMPDIR:-/tmp}/edgekv-uv-cache-${USER}}
 HF_HOME=${HF_HOME:-$HOME/scratch/edgekv/hf_home}
 BUILD_ACCOUNT=${BUILD_ACCOUNT:-coc}
 BUILD_QOS=${BUILD_QOS:-coc-ice}

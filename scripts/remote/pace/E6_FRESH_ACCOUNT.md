@@ -29,6 +29,10 @@ To explicitly build inside the current allocation or queue a separate CPU job,
 set `BUILD_MODE=inline` or `BUILD_MODE=queued`. Inline builds use the allocation's
 resources. The build job's standard request is 32 GB of RAM, so use a suitably
 sized allocation; the earlier 8 GB desktop allocation may be too small.
+The uv download cache defaults to node-local temporary storage (`$TMPDIR` or
+`/tmp`) so large NVIDIA wheels do not use the account's scratch quota. The
+installed environment and Hugging Face model remain under the account's scratch
+paths.
 
 ## 3. Allocate an interactive GPU
 
