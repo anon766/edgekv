@@ -44,8 +44,8 @@ prepared pickle already exists.
 ## 3. Allocate an interactive GPU
 
 Use the account's permitted GPU partition and QOS. For a 64-session run, request
-at least 4 CPUs and 160 GB of system RAM; the vLLM worker script's `#SBATCH`
-settings do not apply when it is launched inside an interactive allocation.
+at least 4 CPUs and 160 GB of system RAM; smaller runs may need less. The vLLM
+worker script's `#SBATCH` settings do not apply inside an interactive allocation.
 
 For example:
 
@@ -67,7 +67,15 @@ An optional final argument sets the campaign tag:
 bash scripts/remote/pace/e6_run_arm_interactive.sh 0 1 2
 ```
 
+To run 32 sessions per arm, set `SESSIONS=32`. `MAXSEQS` defaults to the same
+value, and the report/progress files use the selected session count:
+
+```bash
+SESSIONS=32 bash scripts/remote/pace/e6_run_arm_interactive.sh 0 1 2
+```
+
 Arm indexes: `0` LRU, `1` Tiering LRU, `2` placement only, `3` fetch only,
-`4` full proactive EdgeKV. Each arm runs `fixed:1` and `fixed:64` cells. The
+`4` full proactive EdgeKV. Each arm runs `fixed:1` and `fixed:64` output cells
+at the configured session count. The
 script prints the log path; monitor it with `tail -f <log-path>`. It continues
 to the next arm if one arm fails and reports the aggregate results at the end.

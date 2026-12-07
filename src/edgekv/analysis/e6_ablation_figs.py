@@ -347,7 +347,7 @@ def main():
     ap = argparse.ArgumentParser(description=__doc__)
     ap.add_argument("--runs-glob", required=True, help="glob of run directories")
     ap.add_argument("--out", required=True, help="report output directory")
-    ap.add_argument("--design", choices=("auto", "pilot30", "full75", "compact30", "proactive5", "session64"), default="auto",
+    ap.add_argument("--design", choices=("auto", "pilot30", "full75", "compact30", "proactive5", "session64", "session"), default="auto",
                     help="expected cell layout used by the completeness report")
     ap.add_argument("--include-arm", action="append", choices=tuple(PROFILE_BY_ARM),
                     help="limit this report to selected arms; may be repeated")
@@ -379,13 +379,17 @@ def main():
     design = a.design
     if design == "auto":
         design = "full75" if any((r.get("max_req") or 0) >= 10 for r in records) else "pilot30"
-    arms = PROACTIVE_ARMS if design in ("proactive5", "session64") else ARMS
+    arms = PROACTIVE_ARMS if design in ("proactive5", "session64", "session") else ARMS
     if selected_arms is not None:
         arms = tuple(arm for arm in arms if arm in selected_arms)
     if design == "proactive5":
         expected = [(arm, "lab_mid", "fixed:1", 8) for arm in arms]
-    elif design == "session64":
-        expected = [(arm, "lab_mid", mode, 64) for arm in arms for mode in OUTPUTS]
+    elif design in ("session64", "session"):
+        session_counts = sorted({r["configured_sessions"] for r in records if r.get("configured_sessions")})
+        if not session_counts and design == "session64":
+            session_counts = [64]
+        expected = [(arm, "lab_mid", mode, sessions)
+                    for arm in arms for mode in OUTPUTS for sessions in session_counts]
     elif design == "full75":
         for arm, gap in itertools.product(ARMS, GAPS):
             expected.append((arm, gap, "fixed:1", 8))
@@ -413,7 +417,7 @@ def main():
                ["arm", "gap_profile", "max_tokens", "sessions", "run_dir", "status", "errors", "completeness"])
     if analysis_records and selected_arms is None:
         plot_records = analysis_records
-        if design == "session64":
+        if design in ("session64", "session"):
             # Failed cells remain visible in run_summary/completeness, but should
             # not be presented as performance points in the campaign figures.
             plot_records = [r for r in analysis_records

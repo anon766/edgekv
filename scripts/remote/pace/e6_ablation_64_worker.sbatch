@@ -27,7 +27,7 @@ export ARM SEED SESSIONS MAXREQ MAXSEQS LINK KV CPU_GB MODEL CALIB
 export WORKLOAD=agentx POOL=similar REGIME=lab_mid SCHEDULE=sim K=1
 export KV_TIER=remote KV_SERVER=local SRC_SNAPSHOT=${SRC_SNAPSHOT:-}
 
-PROGRESS="results/raw/pace/ablation_progress/${TAG}_${ARM}_session64.csv"
+PROGRESS="results/raw/pace/ablation_progress/${TAG}_${ARM}_session${SESSIONS}.csv"
 mkdir -p "$(dirname "$PROGRESS")"
 if [ ! -f "$PROGRESS" ]; then
     printf 'seed,arm,gap,workload_mode,sessions,maxreq,max_tokens,exit_code,started,finished,run_dir\n' > "$PROGRESS"

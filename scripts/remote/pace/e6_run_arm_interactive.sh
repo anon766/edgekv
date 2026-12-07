@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Run one or more 64-session AgentX ablation arms sequentially on an interactive GPU.
+# Run one or more AgentX ablation arms sequentially on an interactive GPU.
 # Usage: bash scripts/remote/pace/e6_run_arm_interactive.sh ARM_INDEX [ARM_INDEX ...] [MATRIX_TAG]
 set -euo pipefail
 
@@ -35,10 +35,10 @@ command -v nvidia-smi >/dev/null 2>&1 || { echo "nvidia-smi is unavailable; run 
 EDGEKV_LOCAL_ROOT=${EDGEKV_LOCAL_ROOT:-/tmp/edgekv-${USER}-${SLURM_JOB_ID}}
 VLLM_ENV=${VLLM_ENV:-$EDGEKV_LOCAL_ROOT/uv_envs/edgekv-vllm033}
 HF_HOME=${HF_HOME:-$EDGEKV_LOCAL_ROOT/hf_home}
-MATRIX_TAG=${TAG_ARG:-${MATRIX_TAG:-e6agentx64_${USER}_$(date +%Y%m%d_%H%M%S)}}
 SESSIONS=${SESSIONS:-64}
 MAXREQ=${MAXREQ:-10}
-MAXSEQS=${MAXSEQS:-64}
+MAXSEQS=${MAXSEQS:-$SESSIONS}
+MATRIX_TAG=${TAG_ARG:-${MATRIX_TAG:-e6agentx${SESSIONS}_${USER}_$(date +%Y%m%d_%H%M%S)}}
 TIME_LIMIT_S=${TIME_LIMIT_S:-43200}
 
 [ -f "$VLLM_ENV/.complete" ] || { echo "incomplete vLLM environment: $VLLM_ENV; run e6_fresh_account_setup.sh first" >&2; exit 2; }
@@ -73,7 +73,7 @@ for arm_index in "$@"; do
     [ "$worker_rc" -eq 0 ] || worker_failed=1
 done
 echo "== generating report for tag=$tag"
-PILOT_TAG="$tag" REPORT_DESIGN=session64 bash scripts/remote/pace/e6_ablation_report.sbatch
+PILOT_TAG="$tag" REPORT_DESIGN=session bash scripts/remote/pace/e6_ablation_report.sbatch
 report_rc=$?
 if [ "$worker_failed" -ne 0 ]; then exit 1; else exit "$report_rc"; fi
 ' _ "$ROOT" "$MATRIX_TAG" "${ARM_INDEXES[@]}" > "$LOG" 2>&1 < /dev/null &
