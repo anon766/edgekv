@@ -57,15 +57,17 @@ srun --pty bash -l
 cd ~/edgekv
 ```
 
-## 4. Launch one arm in the background
+## 4. Launch one or more arms in the background
 
-Run setup and this command inside the same allocated GPU session. Pass the arm index (`0`–`4`); an
-optional second argument sets the campaign tag:
+Run setup and this command inside the same allocated GPU session. Pass one or
+more arm indexes (`0`–`4`). They run sequentially, then one report is generated.
+An optional final argument sets the campaign tag:
 
 ```bash
-bash scripts/remote/pace/e6_run_arm_interactive.sh 0
+bash scripts/remote/pace/e6_run_arm_interactive.sh 0 1 2
 ```
 
 Arm indexes: `0` LRU, `1` Tiering LRU, `2` placement only, `3` fetch only,
 `4` full proactive EdgeKV. Each arm runs `fixed:1` and `fixed:64` cells. The
-script prints the log path; monitor it with `tail -f <log-path>`.
+script prints the log path; monitor it with `tail -f <log-path>`. It continues
+to the next arm if one arm fails and reports the aggregate results at the end.
