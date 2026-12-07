@@ -9,7 +9,7 @@ cd "$ROOT"
 
 VLLM_ENV=${VLLM_ENV:-$HOME/scratch/edgekv/uv_envs/edgekv-vllm033}
 ENV=$VLLM_ENV
-UV_CACHE_DIR=${UV_CACHE_DIR:-${TMPDIR:-/tmp}/edgekv-uv-cache-${USER}}
+UV_CACHE_DIR=${UV_CACHE_DIR:-/tmp/edgekv-uv-cache-${USER}}
 HF_HOME=${HF_HOME:-$HOME/scratch/edgekv/hf_home}
 BUILD_ACCOUNT=${BUILD_ACCOUNT:-coc}
 BUILD_QOS=${BUILD_QOS:-coc-ice}
@@ -18,6 +18,9 @@ BUILD_MODE=${BUILD_MODE:-auto} # auto: inline in an allocation, otherwise submit
 
 mkdir -p "$(dirname "$VLLM_ENV")" "$UV_CACHE_DIR" "$HF_HOME" results/raw/pace
 export VLLM_ENV ENV UV_CACHE_DIR HF_HOME
+echo "== vLLM environment: $VLLM_ENV"
+echo "== uv package cache: $UV_CACHE_DIR"
+echo "== Hugging Face cache: $HF_HOME"
 
 if [ ! -x "${HOME}/.local/bin/uv" ] && ! command -v uv >/dev/null 2>&1; then
     echo "uv is not on PATH. Install/load uv for this account, then rerun." >&2
