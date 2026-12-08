@@ -106,6 +106,55 @@ def battery_sessions(run_dir: pathlib.Path, n: int, max_req: int | None, schedul
     return out, arrivals, meta
 
 
+def labgen_sessions(trace_path: pathlib.Path, n: int, max_req: int | None, schedule: str, seed: int, vocab: int):
+    """Build replay sessions from LabGen's recorded prompt chains and tool gaps.
+
+    A smaller source trace is tiled to the requested concurrency. Copies receive
+    unique prompt block IDs so they contend for capacity without sharing cache keys.
+    """
+    from edgekv.analysis.offload_timing import apply_schedule
+
+    doc = json.loads(trace_path.read_text())
+    source = doc if isinstance(doc, list) else doc.get("sessions", [])
+    if not source:
+        raise SystemExit(f"LabGen trace contains no sessions: {trace_path}")
+
+    sessions = {}
+    arrivals = {}
+    for sid_num in range(n):
+        original = source[sid_num % len(source)]
+        requests = sorted(original.get("requests", []), key=lambda r: float(r["arrival_time"]))
+        if max_req is not None:
+            requests = requests[-max_req:]
+        instance = sid_num // len(source)
+        sid = f"labgen-{sid_num}"
+        arrivals[sid] = float(requests[0].get("arrival_time", 0.0)) if requests else 0.0
+        replay = []
+        for index, req in enumerate(requests):
+            chain = tuple(int(x) for x in req.get("block_hashes", []))
+            if instance:
+                chain = tuple((instance << 32) | (block & 0xFFFFFFFF) for block in chain)
+            next_arrival = (float(requests[index + 1]["arrival_time"])
+                            if index + 1 < len(requests) else None)
+            calls = req.get("tool_calls") or []
+            starts = [float(call["start_time"]) for call in calls if call.get("start_time") is not None]
+            api_s = max(0.0, min(starts) - float(req["arrival_time"])) if starts else 0.0
+            gap_s = max(0.0, next_arrival - float(req["arrival_time"]) - api_s) if next_arrival is not None else None
+            if len(calls) == 1:
+                call = calls[0]
+                gap_s = float(call.get("planned_duration_s", call.get("declared_duration_s",
+                                 call.get("duration_s", gap_s or 0.0)))) if gap_s is not None else None
+            ids = synth_prompt(chain, int(req.get("input_tokens", 0)), vocab)
+            replay.append({"ordinal": int(req.get("round_idx", index)), "ids": ids, "chain": chain,
+                           "in_tokens": int(req.get("input_tokens", len(ids))),
+                           "out_tokens": int(req.get("output_tokens", 1)), "api_s": api_s, "gap_s": gap_s})
+        sessions[sid] = replay
+
+    arrivals = apply_schedule(arrivals, schedule)
+    return sessions, arrivals, {"trace_path": str(trace_path), "source_sessions": len(source),
+                                "tiled_sessions": n, "max_req": max_req, "seed": seed}
+
+
 def _common_prefix(a, b) -> int:
     n = 0
     for x, y in zip(a, b):
@@ -147,6 +196,9 @@ async def run(a) -> dict:
         sessions, arrivals, wmeta = agentx_sessions(a.pool, a.sessions, a.regime, a.seed, a.max_req, a.schedule, a.vocab)
     elif a.workload == "battery":
         sessions, arrivals, wmeta = battery_sessions(pathlib.Path(a.battery_run), a.sessions, a.max_req, a.schedule)
+    elif a.workload == "labgen":
+        sessions, arrivals, wmeta = labgen_sessions(pathlib.Path(a.labgen_trace), a.sessions,
+                                                     a.max_req, a.schedule, a.seed, a.vocab)
     else:
         raise SystemExit(f"--workload {a.workload}")
     if a.regime == "stress_1s":
@@ -357,7 +409,7 @@ def summarise(out, per_session, sessions, a, done_count, errors, cancelled, wall
 
 def main() -> None:
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    ap.add_argument("--workload", default="agentx", choices=["agentx", "battery"])
+    ap.add_argument("--workload", default="agentx", choices=["agentx", "battery", "labgen"])
     ap.add_argument("--pool", default="similar")
     ap.add_argument("--sessions", type=int, default=8)
     ap.add_argument("--regime", default="lab_mid", choices=["lab_fast", "lab_mid", "stress_1s"])
@@ -365,6 +417,8 @@ def main() -> None:
     ap.add_argument("--max-req", type=int, default=None)
     ap.add_argument("--schedule", default="sim")
     ap.add_argument("--battery-run", default=None, help="recorded run dir for --workload battery (default: offload_timing.BATTERY_RUN)")
+    ap.add_argument("--labgen-trace", default="results/e7/job_6425462_h100/trace.json",
+                    help="recorded LabGen trace used by --workload labgen")
     ap.add_argument("--K", type=float, default=1.0, help="time compression: tool gaps sleep gap/K; declared durations are sent as gap/K")
     ap.add_argument("--arm", default="edgekv_lazy", choices=ARMS)
     ap.add_argument("--mode", default=None, help="edgekv mode the server was started with (manifest only)")

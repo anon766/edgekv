@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# One per-arm worker for the 64-session AgentX ablation. Each worker runs the
+# One per-arm worker for the 64-session LabGen ablation. Each worker runs the
 # lab_mid trace in fixed:1 and fixed:64 modes, with successful cells resumable.
 # Set RUN_TTFT=0 to run only the fixed:64 throughput cell.
 # The submit wrapper supplies the arm array, GPU constraint, time, and campaign tag.
@@ -23,6 +23,7 @@ ARM=${ARMS[$idx]}
 SEED=${SEED:-0}; SESSIONS=${SESSIONS:-64}; MAXREQ=${MAXREQ:-10}; MAXSEQS=${MAXSEQS:-64}
 LINK=${LINK:-lan_40g}; KV=${KV:-8589934592}; CPU_GB=${CPU_GB:-8}
 MODEL=${MODEL:-Qwen/Qwen2.5-7B-Instruct}; CALIB=${CALIB:-auto}
+WORKLOAD=${WORKLOAD:-labgen}; LABGEN_TRACE=${LABGEN_TRACE:-$SLURM_SUBMIT_DIR/results/e7/job_6425462_h100/trace.json}
 TIME_LIMIT_S=${TIME_LIMIT_S:-57600}
 RUN_TTFT=${RUN_TTFT:-1}
 RUN_THROUGHPUT=${RUN_THROUGHPUT:-1}
@@ -32,9 +33,15 @@ case "$RUN_TTFT:$RUN_THROUGHPUT" in
     *) echo "RUN_TTFT and RUN_THROUGHPUT must be 0 or 1" >&2; exit 2 ;;
 esac
 CELL_COUNT=$((RUN_TTFT + RUN_THROUGHPUT))
-EXPECTED_REQUESTS=$((SESSIONS * MAXREQ))
+if [ "$WORKLOAD" = labgen ]; then
+    [ -s "$LABGEN_TRACE" ] || { echo "LabGen trace missing: $LABGEN_TRACE" >&2; exit 2; }
+    EXPECTED_REQUESTS=$(LABGEN_TRACE="$LABGEN_TRACE" SESSIONS="$SESSIONS" MAXREQ="$MAXREQ" "$VLLM_ENV/bin/python" -c \
+        'import json,os; d=json.load(open(os.environ["LABGEN_TRACE"])); ss=d if isinstance(d,list) else d["sessions"]; n=int(os.environ["SESSIONS"]); m=int(os.environ["MAXREQ"]); print(sum(min(m,len(ss[i%len(ss)]["requests"])) for i in range(n)))')
+else
+    EXPECTED_REQUESTS=$((SESSIONS * MAXREQ))
+fi
 export ARM SEED SESSIONS MAXREQ MAXSEQS LINK KV CPU_GB MODEL CALIB
-export WORKLOAD=agentx POOL=similar REGIME=lab_mid SCHEDULE=sim K=1
+export WORKLOAD POOL=similar REGIME=lab_mid SCHEDULE=sim K=1 LABGEN_TRACE
 export KV_TIER=remote KV_SERVER=local SRC_SNAPSHOT=${SRC_SNAPSHOT:-}
 
 PROGRESS="results/raw/pace/ablation_progress/${TAG}_${ARM}_session${SESSIONS}.csv"

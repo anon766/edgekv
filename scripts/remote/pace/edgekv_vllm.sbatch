@@ -188,6 +188,7 @@ import yaml;d=yaml.safe_load(open('calibration/link_profiles.yaml'));print([p fo
 "$PY" -m edgekv.runner.simdrive --workload "$WORKLOAD" --pool "$POOL" --sessions "$SESSIONS" --regime "$REGIME" --seed "$SEED" \
     --max-req "$MAXREQ" --schedule "$SCHEDULE" --K "$K" --arm "$ARM" --mode "$MODE" \
     --placement-profile "$PLACEMENT_PROFILE" --fetch-profile "$FETCH_PROFILE" --link "$LINK" \
+    --labgen-trace "${LABGEN_TRACE:-results/e7/job_6425462_h100/trace.json}" \
     --run-dir "$DIR" --base-url "http://127.0.0.1:$PORT" --model qwen --max-tokens "$MAXTOK" \
     --kv-cache-memory-bytes "$KV" --max-num-seqs "$MAXSEQS" --wall-budget-s "$WALL_BUDGET" "${WARMFLAGS[@]}" > "$DIR/simdrive.log" 2>&1 &
 driver_pid=$!

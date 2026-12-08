@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Prepare a fresh PACE account for the 64-session AgentX ablation.
+# Prepare a fresh PACE account for the 64-session LabGen ablation.
 # Run from a cloned edgekv repository. Inside an allocation, all large files go
 # under that node's /tmp so the environment and model avoid scratch quota.
 set -euo pipefail
@@ -93,28 +93,16 @@ else
         'from huggingface_hub import snapshot_download; print(snapshot_download("Qwen/Qwen2.5-7B-Instruct"))'
 fi
 
-AGENTX_DIR="$ROOT/third_party/agentic-kv-cache"
-if [ ! -f "$AGENTX_DIR/data/agentx.pkl" ]; then
-    if [ ! -f "$AGENTX_DIR/fetch_data.sh" ]; then
-        echo "== initializing AgentX trace submodule"
-        git -c url."https://github.com/".insteadOf=git@github.com: \
-            submodule update --init third_party/agentic-kv-cache
-    fi
-    if [ ! -f "$AGENTX_DIR/fetch_data.sh" ]; then
-        echo "AgentX trace fetch script is missing: $AGENTX_DIR/fetch_data.sh" >&2
-        exit 1
-    fi
-    echo "== fetching and preparing AgentX trace (may download about 1.1 GB)"
-    (cd "$AGENTX_DIR" && ./fetch_data.sh)
-    if [ ! -f "$AGENTX_DIR/data/agentx.pkl" ]; then
-        echo "AgentX trace preparation finished without creating data/agentx.pkl" >&2
-        exit 1
-    fi
-else
-    echo "== AgentX trace is already prepared: $AGENTX_DIR/data/agentx.pkl"
+LABGEN_TRACE=${LABGEN_TRACE:-$ROOT/results/e7/job_6425462_h100/trace.json}
+if [ ! -s "$LABGEN_TRACE" ]; then
+    echo "LabGen trace is missing or empty: $LABGEN_TRACE" >&2
+    echo "Pull the repository data or set LABGEN_TRACE to the LabGen trace file." >&2
+    exit 1
 fi
+LABGEN_TRACE="$LABGEN_TRACE" "$VLLM_ENV/bin/python" -c \
+    'import json,os; p=os.environ["LABGEN_TRACE"]; d=json.load(open(p)); s=d if isinstance(d,list) else d.get("sessions",[]); assert s, f"no LabGen sessions in {p}"; print(f"== LabGen trace ready: {p} ({len(s)} source sessions, tiled by the runner as needed)")'
 
 echo "== setup complete"
 echo "VLLM_ENV=$VLLM_ENV"
 echo "HF_HOME=$HF_HOME"
-echo "AGENTX_TRACE=$AGENTX_DIR/data/agentx.pkl"
+echo "LABGEN_TRACE=$LABGEN_TRACE"

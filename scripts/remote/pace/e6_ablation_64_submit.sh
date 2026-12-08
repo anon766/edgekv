@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Submit the full 64-session AgentX ablation as five independent per-arm workers,
+# Submit the full 64-session LabGen ablation as five independent per-arm workers,
 # followed by a report job. Successful cells are skipped when resuming the same tag.
 # Run from the repository root on a PACE login node:
 #   bash scripts/remote/pace/e6_ablation_64_submit.sh
@@ -18,7 +18,7 @@ if [ "${1:-}" = --resume ]; then
 fi
 [ "$#" -eq 0 ] || { echo "usage: $0 [--resume MATRIX_TAG]" >&2; exit 2; }
 
-TAG=${MATRIX_TAG:-e6agentx64_$(date +%Y%m%d_%H%M%S)}
+TAG=${MATRIX_TAG:-e6labgen64_$(date +%Y%m%d_%H%M%S)}
 JOB_STEM="e6a64_${TAG:0:24}"
 ACCOUNT=${SBATCH_ACCOUNT:-coc}
 QOS=${QOS:-coc-ice}
@@ -38,6 +38,9 @@ MODEL=${MODEL:-Qwen/Qwen2.5-7B-Instruct}
 CALIB=${CALIB:-auto}
 VLLM_ENV=${VLLM_ENV:-$HOME/scratch/edgekv/uv_envs/edgekv-vllm033}
 HF_HOME=${HF_HOME:-$HOME/scratch/edgekv/hf_home}
+WORKLOAD=${WORKLOAD:-labgen}
+LABGEN_TRACE=${LABGEN_TRACE:-$PWD/results/e7/job_6425462_h100/trace.json}
+[ "$WORKLOAD" != labgen ] || [ -s "$LABGEN_TRACE" ] || { echo "LabGen trace missing: $LABGEN_TRACE" >&2; exit 2; }
 
 [[ "$TIME" =~ ^[0-9]+:00:00$ ]] || {
     echo "TIME must be a whole number of hours, e.g. 16:00:00; got $TIME" >&2; exit 2;
@@ -52,7 +55,7 @@ mkdir -p results/raw/pace/runner/snapshots results/raw/pace/ablation_progress
 SNAP="$PWD/results/raw/pace/runner/snapshots/${TAG}_src"
 LOCK="results/raw/pace/ablation_progress/${TAG}_session64_campaign.env"
 CONFIG=$(printf '%s\n' \
-    "design=session64" "workload=agentx/similar" "gap=lab_mid" \
+    "design=session64" "workload=$WORKLOAD" "labgen_trace=$LABGEN_TRACE" "gap=lab_mid" \
     "edgekv_mode=proactive" "seed=$SEED" "sessions=$SESSIONS" "maxreq=$MAXREQ" "maxseqs=$MAXSEQS" \
     "outputs=fixed:1+fixed:64" "link=$LINK" "kv=$KV" "cpu_gb=$CPU_GB" \
     "model=$MODEL" "calib=$CALIB" "vllm_env=$VLLM_ENV" "hf_home=$HF_HOME" \
@@ -83,7 +86,7 @@ if squeue -h -u "$USER" -n "$JOB_STEM" -o '%A' | rg -q . || \
     exit 2
 fi
 
-export_args="ALL,MATRIX_TAG=$TAG,SEED=$SEED,SESSIONS=$SESSIONS,MAXREQ=$MAXREQ,MAXSEQS=$MAXSEQS,LINK=$LINK,KV=$KV,CPU_GB=$CPU_GB,MODEL=$MODEL,CALIB=$CALIB,VLLM_ENV=$VLLM_ENV,HF_HOME=$HF_HOME,SRC_SNAPSHOT=$SNAP,TIME_LIMIT_S=$TIME_LIMIT_S"
+export_args="ALL,MATRIX_TAG=$TAG,SEED=$SEED,SESSIONS=$SESSIONS,MAXREQ=$MAXREQ,MAXSEQS=$MAXSEQS,LINK=$LINK,KV=$KV,CPU_GB=$CPU_GB,MODEL=$MODEL,CALIB=$CALIB,VLLM_ENV=$VLLM_ENV,HF_HOME=$HF_HOME,WORKLOAD=$WORKLOAD,LABGEN_TRACE=$LABGEN_TRACE,SRC_SNAPSHOT=$SNAP,TIME_LIMIT_S=$TIME_LIMIT_S"
 array_out=$(sbatch --parsable --job-name="$JOB_STEM" --account="$ACCOUNT" --qos="$QOS" --partition="$PART" \
     --constraint="$GPU_CONSTRAINT" --array="0-4%${GPU_WORKERS}" --gres=gpu:1 --cpus-per-task=4 --mem=160G \
     --time="$TIME" --export="$export_args" scripts/remote/pace/e6_ablation_64_worker.sbatch)
@@ -94,6 +97,6 @@ report_out=$(sbatch --parsable --job-name="${JOB_STEM}_rpt" --account="$ACCOUNT"
     scripts/remote/pace/e6_ablation_report.sbatch)
 report_id=${report_out%%;*}
 echo "matrix_tag=$TAG"
-echo "worker_array_job_id=$array_id (5 arms, up to $GPU_WORKERS workers/GPUs at once, 1 GPU and 4 CPUs per worker, sessions=$SESSIONS, maxseqs=$MAXSEQS, time=$TIME)"
+echo "worker_array_job_id=$array_id (5 arms, up to $GPU_WORKERS workers/GPUs at once, 1 GPU and 4 CPUs per worker, workload=$WORKLOAD, sessions=$SESSIONS, maxreq=$MAXREQ, maxseqs=$MAXSEQS, time=$TIME)"
 echo "report_job_id=$report_id (afterany:$array_id)"
 echo "resume with: bash scripts/remote/pace/e6_ablation_64_submit.sh --resume $TAG"

@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Run one or more AgentX ablation arms sequentially on an interactive GPU.
+# Run one or more LabGen ablation arms sequentially on an interactive GPU.
 # Usage: bash scripts/remote/pace/e6_run_arm_interactive.sh ARM_INDEX [ARM_INDEX ...] [MATRIX_TAG] [--throughput-only]
 set -euo pipefail
 
@@ -41,19 +41,22 @@ command -v nvidia-smi >/dev/null 2>&1 || { echo "nvidia-smi is unavailable; run 
 EDGEKV_LOCAL_ROOT=${EDGEKV_LOCAL_ROOT:-/tmp/edgekv-${USER}-${SLURM_JOB_ID}}
 VLLM_ENV=${VLLM_ENV:-$EDGEKV_LOCAL_ROOT/uv_envs/edgekv-vllm033}
 HF_HOME=${HF_HOME:-$EDGEKV_LOCAL_ROOT/hf_home}
+WORKLOAD=${WORKLOAD:-labgen}
+LABGEN_TRACE=${LABGEN_TRACE:-$ROOT/results/e7/job_6425462_h100/trace.json}
 SESSIONS=${SESSIONS:-64}
 MAXREQ=${MAXREQ:-10}
 MAXSEQS=${MAXSEQS:-$SESSIONS}
-MATRIX_TAG=${TAG_ARG:-${MATRIX_TAG:-e6agentx${SESSIONS}_${USER}_$(date +%Y%m%d_%H%M%S)}}
+MATRIX_TAG=${TAG_ARG:-${MATRIX_TAG:-e6${WORKLOAD}${SESSIONS}_${USER}_$(date +%Y%m%d_%H%M%S)}}
 TIME_LIMIT_S=${TIME_LIMIT_S:-43200}
 
 [ -f "$VLLM_ENV/.complete" ] || { echo "incomplete vLLM environment: $VLLM_ENV; run e6_fresh_account_setup.sh first" >&2; exit 2; }
 [ -x "$VLLM_ENV/bin/ninja" ] || { echo "ninja missing from $VLLM_ENV/bin" >&2; exit 2; }
+[ "$WORKLOAD" != labgen ] || [ -s "$LABGEN_TRACE" ] || { echo "LabGen trace missing: $LABGEN_TRACE" >&2; exit 2; }
 HF_HOME="$HF_HOME" HF_HUB_OFFLINE=1 "$VLLM_ENV/bin/python" -c \
     'from huggingface_hub import snapshot_download; snapshot_download("Qwen/Qwen2.5-7B-Instruct", local_files_only=True)' \
     >/dev/null 2>&1 || { echo "Qwen model is not cached under HF_HOME=$HF_HOME; run e6_fresh_account_setup.sh first." >&2; exit 2; }
 
-export EDGEKV_LOCAL_ROOT VLLM_ENV HF_HOME MATRIX_TAG SESSIONS MAXREQ MAXSEQS TIME_LIMIT_S RUN_TTFT RUN_THROUGHPUT
+export EDGEKV_LOCAL_ROOT VLLM_ENV HF_HOME MATRIX_TAG SESSIONS MAXREQ MAXSEQS TIME_LIMIT_S RUN_TTFT RUN_THROUGHPUT WORKLOAD LABGEN_TRACE
 mkdir -p results/raw/pace/ablation_progress
 LOG="$ROOT/results/raw/pace/ablation_progress/${MATRIX_TAG}_interactive.log"
 ARM_NAMES=(lru tiering_lru edgekv_place_stock_fetch edgekv_stock_place_fetch edgekv_proactive)
@@ -62,7 +65,7 @@ for arm_index in "${ARM_INDEXES[@]}"; do ARM_LABELS+=("${ARM_NAMES[$arm_index]}"
 
 echo "== allocation: job=$SLURM_JOB_ID node=$(hostname) arms=${ARM_INDEXES[*]} (${ARM_LABELS[*]})"
 echo "== GPU: $(nvidia-smi --query-gpu=name --format=csv,noheader | head -1)"
-echo "== sessions=$SESSIONS maxreq=$MAXREQ maxseqs=$MAXSEQS tag=$MATRIX_TAG ttft=$RUN_TTFT throughput=$RUN_THROUGHPUT"
+echo "== workload=$WORKLOAD trace=$LABGEN_TRACE sessions=$SESSIONS maxreq=$MAXREQ maxseqs=$MAXSEQS tag=$MATRIX_TAG ttft=$RUN_TTFT throughput=$RUN_THROUGHPUT"
 echo "== run arms sequentially in background; report once at the end; log=$LOG"
 
 nohup bash -c '
