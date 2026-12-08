@@ -27,7 +27,7 @@ gpu_out=$(sbatch --parsable --account="$SBATCH_ACCOUNT" --partition="$PARTITION"
 gpu_id=${gpu_out%%;*}
 report_out=$(sbatch --parsable --account="$SBATCH_ACCOUNT" --partition="$REPORT_PART" "${QOS_ARGS[@]}" \
     --dependency="afterany:$gpu_id" \
-    --export="ALL,PILOT_TAG=$TAG,VLLM_ENV=$VLLM_ENV" scripts/remote/pace/e6_ablation_report.sbatch)
+    --export="ALL,REPORT_EDGEKV_MODE=proactive,PILOT_TAG=$TAG,VLLM_ENV=$VLLM_ENV" scripts/remote/pace/e6_ablation_report.sbatch)
 report_id=${report_out%%;*}
 echo "matrix_tag=$TAG"
 echo "gpu_job_id=$gpu_id (partition=$PARTITION, qos=$QOS, time=$TIME, seed=$SEED)"

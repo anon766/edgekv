@@ -8,7 +8,7 @@
 #   SCHEDULES="sim" LINKS="lan_10g campus_wan_phoenix" SUBMIT=1 scripts/remote/pace/e6_grid.sh   # a subset
 #
 # lru and cpu_lru never touch the link, so they run once per schedule (LINK recorded as the nominal lan_10g,
-# name suffix "nolink"). K=4 sensitivity cells (link scaled by K) only for the two edgekv arms on lan_10g/sim.
+# name suffix "nolink"). K=4 sensitivity cells use the selected full EdgeKV arms on lan_10g/sim.
 #
 # Links (2026-11-10): on an H200 (pace_gpu_h200_vllm033: 600 chunks recompute in 1.4 s) nothing is
 # preserve-eligible at <= 10 GbE, so campus_*/lan_1g would all behave as lan_10g (everything drops).
@@ -26,7 +26,7 @@ SESSIONS=${SESSIONS:-8}; MAXREQ=${MAXREQ:-10}; SEED=${SEED:-0}; REGIME=${REGIME:
 KV=${KV:-8589934592}; CPU_GB=${CPU_GB:-8}; MAXTOK=${MAXTOK:-fixed:1}
 LINKS=${LINKS:-"lan_10g lan_25g lan_40g lan_100g"}
 SCHEDULES=${SCHEDULES:-"sim stagger600"}
-ARMS=${ARMS:-"lru cpu_lru tiering_lru edgekv_lazy edgekv_proactive"}
+ARMS=${ARMS:-"lru cpu_lru tiering_lru edgekv_proactive"}
 K4=${K4:-1}
 PREFIX=${PREFIX:-ekv}
 

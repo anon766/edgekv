@@ -31,8 +31,12 @@ TAG=${PILOT_TAG:?PILOT_TAG is required}
 REPORT_DESIGN=${REPORT_DESIGN:-auto}
 OUT=${REPORT_DIR:-results/e6_ablation/$TAG}
 GLOB="results/raw/pace/runner/${TAG}_*"
+set -- --design "$REPORT_DESIGN"
+if [[ -n "${REPORT_EDGEKV_MODE:-}" ]]; then
+    set -- "$@" --edgekv-mode "$REPORT_EDGEKV_MODE"
+fi
 mkdir -p "$OUT"
 echo "== report tag=$TAG runs=$GLOB output=$OUT"
 EDGEKV_ROOT=$PWD PYTHONPATH="$PWD/src${PYTHONPATH:+:$PYTHONPATH}" \
-  PYTHONUNBUFFERED=1 "$PY" -m edgekv.analysis.e6_ablation_figs --runs-glob "$GLOB" --out "$OUT" --design "$REPORT_DESIGN"
+  PYTHONUNBUFFERED=1 "$PY" -m edgekv.analysis.e6_ablation_figs --runs-glob "$GLOB" --out "$OUT" "$@"
 echo "== report written: $OUT"

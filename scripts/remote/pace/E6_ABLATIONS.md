@@ -28,7 +28,9 @@ The five arms separate placement and fetch behavior:
 | `tiering_lru` | Stock | Stock | Stock LRU with the emulated remote tier |
 | `edgekv_place_stock_fetch` | EdgeKV | Stock | EdgeKV placement with stock fetch behavior |
 | `edgekv_stock_place_fetch` | Stock | EdgeKV | Stock placement with EdgeKV fetch behavior |
-| `edgekv_lazy` | EdgeKV | EdgeKV | Full EdgeKV policy |
+| `edgekv_proactive` | EdgeKV | EdgeKV | Full proactive EdgeKV policy |
+
+The component arms also use proactive mode. For reports that span old and new run directories, pass `--edgekv-mode proactive` to keep the stock baselines and select proactive EdgeKV cells.
 
 The three gap profiles are `lab_mid`, `lab_fast`, and `stress_1s`. TTFT cells generate one output token; throughput cells generate 64. The gap profiles are simulator inputs. The remote tier is link-shaped and local to the compute node; this experiment does not measure a second physical KV server or a real network path.
 

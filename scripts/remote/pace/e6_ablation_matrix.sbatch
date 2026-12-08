@@ -15,12 +15,13 @@ set -uo pipefail
 cd "${SLURM_SUBMIT_DIR:-$(dirname "$0")/../../..}"
 export VLLM_ENV=${VLLM_ENV:-$HOME/scratch/edgekv/uv_envs/edgekv-vllm033}
 source scripts/remote/pace/env.sh
+export ABLATION_MODE=proactive
 export PYTHONUNBUFFERED=1 VLLM_ENABLE_V1_MULTIPROCESSING=1
 
 TAG=${MATRIX_TAG:-e6matrix_${SLURM_JOB_ID}}
 SEEDS=${SEEDS:-0}
 IFS='+' read -r -a seed_values <<< "$SEEDS"
-ARMS=(lru tiering_lru edgekv_place_stock_fetch edgekv_stock_place_fetch edgekv_lazy)
+ARMS=(lru tiering_lru edgekv_place_stock_fetch edgekv_stock_place_fetch edgekv_proactive)
 GAPS=(lab_mid lab_fast stress_1s)
 THROUGHPUT_SESSIONS=(2 4 6 8)
 MAXREQ=${MAXREQ:-10}; LINK=${LINK:-lan_40g}; KV=${KV:-8589934592}; CPU_GB=${CPU_GB:-8}

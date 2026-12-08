@@ -11,11 +11,12 @@ export VLLM_ENV=${VLLM_ENV:-$HOME/scratch/edgekv/uv_envs/edgekv-vllm033}
 export HF_HOME=${HF_HOME:-$HOME/scratch/edgekv/hf_home}
 export PATH="$VLLM_ENV/bin:$PATH"
 source scripts/remote/pace/env.sh
+export ABLATION_MODE=proactive
 export PYTHONUNBUFFERED=1 VLLM_ENABLE_V1_MULTIPROCESSING=1
 
 TAG=${MATRIX_TAG:?MATRIX_TAG is required}
 idx=${SLURM_ARRAY_TASK_ID:?submit this worker as a 0-4 array}
-ARMS=(lru tiering_lru edgekv_place_stock_fetch edgekv_stock_place_fetch edgekv_lazy)
+ARMS=(lru tiering_lru edgekv_place_stock_fetch edgekv_stock_place_fetch edgekv_proactive)
 [ "$idx" -ge 0 ] && [ "$idx" -lt "${#ARMS[@]}" ] || { echo "invalid array index: $idx"; exit 2; }
 ARM=${ARMS[$idx]}
 SEED=${SEED:-0}; MAXREQ=${MAXREQ:-10}; LINK=${LINK:-lan_40g}; KV=${KV:-8589934592}; CPU_GB=${CPU_GB:-8}
@@ -53,6 +54,10 @@ stopped=0
 run_cell() {
     local gap=$1 mode=$2 sessions=$3 label=$4 name="$TAG" started ended rc cell_rc found elapsed remaining
     name="${name}_s${SEED}_${ARM}_${gap}_${label}"
+    # Keep earlier lazy component runs under their original names on resume.
+    case "$ARM" in
+        edgekv_place_stock_fetch|edgekv_stock_place_fetch) name="${name}_proactive" ;;
+    esac
     found=$(cell_is_complete "$name" 2>/dev/null) && {
         echo "== resume: already complete arm=$ARM gap=$gap mode=$mode sessions=$sessions at $found"
         printf '%s,%s,%s,%s,%s,0,skipped,skipped,%s\n' "$SEED" "$ARM" "$gap" "$mode" "$sessions" "$found" >> "$PROGRESS"

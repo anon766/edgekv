@@ -115,22 +115,29 @@ class _Handler(socketserver.BaseRequestHandler):
                     sock.sendall(P._HDR.pack(P.MAGIC_RESP, 1, 0))
                     return                                     # stream alignment is lost: drop the client
                 keys: list[bytes] = []
-                datas: list[bytes] = []
+                stored = bytearray()
                 for _ in range(n):
                     (klen,) = P._KLEN.unpack(P.recv_exact(sock, P._KLEN.size))
-                    keys.append(P.recv_exact(sock, klen))
+                    key = P.recv_exact(sock, klen)
                     if op == P.PUT:
                         (dlen,) = P._DLEN.unpack(P.recv_exact(sock, P._DLEN.size))
-                        datas.append(P.recv_exact(sock, dlen))
+                        # Each key is an independent, idempotent cache entry. Evict
+                        # as chunks arrive instead of buffering a second copy of
+                        # the whole upload outside the LRU capacity.
+                        stored.append(store.put(key, P.recv_exact(sock, dlen)))
+                    else:
+                        keys.append(key)
                 parts: list[bytes] = [P._HDR.pack(P.MAGIC_RESP, 0, n)]
                 if op == P.PUT:
-                    parts.append(bytes(1 if store.put(k, d) else 0 for k, d in zip(keys, datas)))
+                    parts.append(bytes(stored))
                 elif op == P.GET:
+                    sock.sendall(parts[0])
                     for k in keys:
                         v = store.get(k)
-                        parts.append(P._DLEN.pack(len(v) if v else 0))
-                        if v:
-                            parts.append(v)
+                        # A slow reader should hold at most one evicted chunk.
+                        P.send_parts(sock, [P._DLEN.pack(len(v) if v else 0), v or b""])
+                        del v
+                    continue
                 elif op == P.HAS:
                     parts.append(bytes(1 if store.has(k) else 0 for k in keys))
                 else:

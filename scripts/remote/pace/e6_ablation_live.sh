@@ -104,7 +104,7 @@ rc=0
 
 if [ "$MODE" = smoke ]; then
     echo "== live smoke: LRU baseline, then full EdgeKV; 2 sessions, 1 request, 1 output token"
-    for arm in lru edgekv_lazy; do
+    for arm in lru edgekv_proactive; do
         echo "== starting smoke arm=$arm"
         if ! ARM="$arm" REGIME=lab_mid SESSIONS=2 MAXREQ=1 MAXTOK=fixed:1 \
             LINK="$LINK" KV="$KV" CPU_GB="$CPU_GB" KV_TIER=remote KV_SERVER=local \
@@ -127,7 +127,7 @@ mkdir -p "$OUT"
 echo "== generating report in $OUT"
 if ! EDGEKV_ROOT="$REPO_ROOT" PYTHONPATH="$REPO_ROOT/src${PYTHONPATH:+:$PYTHONPATH}" \
     "$VLLM_ENV/bin/python" -m edgekv.analysis.e6_ablation_figs \
-    --runs-glob "results/raw/pace/runner/${RUN_TAG}_*" --out "$OUT"; then
+    --runs-glob "results/raw/pace/runner/${RUN_TAG}_*" --out "$OUT" --edgekv-mode proactive; then
     rc=1
 fi
 echo "== run data: results/raw/pace/runner/${RUN_TAG}_*"

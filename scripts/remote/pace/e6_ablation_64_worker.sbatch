@@ -12,6 +12,7 @@ cd "${SLURM_SUBMIT_DIR:-$(dirname "$0")/../../..}"
 
 export VLLM_ENV=${VLLM_ENV:-$HOME/scratch/edgekv/uv_envs/edgekv-vllm033}
 source scripts/remote/pace/env.sh
+export ABLATION_MODE=proactive
 export PYTHONUNBUFFERED=1 VLLM_ENABLE_V1_MULTIPROCESSING=1
 
 TAG=${MATRIX_TAG:?MATRIX_TAG is required}
@@ -70,6 +71,10 @@ cell_index=0
 run_cell() {
     local mode=$1 max_tokens=$2 label=$3 name started ended rc found elapsed remaining cells_left budget
     name="${TAG}_s${SEED}_${ARM}_lab_mid_${label}_s${SESSIONS}"
+    # Keep earlier lazy component runs under their original names on resume.
+    case "$ARM" in
+        edgekv_place_stock_fetch|edgekv_stock_place_fetch) name="${name}_proactive" ;;
+    esac
     found=$(cell_is_complete "$name" 2>/dev/null) && {
         echo "== resume: already complete arm=$ARM mode=$mode sessions=$SESSIONS at $found"
         printf '%s,%s,lab_mid,%s,%s,%s,%s,0,skipped,skipped,%s\n' \

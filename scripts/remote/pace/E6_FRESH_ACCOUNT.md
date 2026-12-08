@@ -75,7 +75,8 @@ SESSIONS=32 bash scripts/remote/pace/e6_run_arm_interactive.sh 0 1 2
 ```
 
 Arm indexes: `0` LRU, `1` Tiering LRU, `2` placement only, `3` fetch only,
-`4` full proactive EdgeKV. Each arm runs `fixed:1` and `fixed:64` output cells
+`4` full proactive EdgeKV. Arms 2, 3, and 4 all use proactive mode for their
+enabled EdgeKV components. Each arm runs `fixed:1` and `fixed:64` output cells
 at the configured session count. The
 script prints the log path; monitor it with `tail -f <log-path>`. It continues
 to the next arm if one arm fails and reports the aggregate results at the end.

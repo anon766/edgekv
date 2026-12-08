@@ -30,7 +30,7 @@ array_out=$(sbatch --parsable --account="$SBATCH_ACCOUNT" --partition="$PART" --
 array_id=${array_out%%;*}
 report_out=$(sbatch --parsable --account="$SBATCH_ACCOUNT" --partition="$REPORT_PART" "${QOS_ARGS[@]}" \
     --dependency="afterany:$array_id" \
-    --export="ALL,PILOT_TAG=$TAG" scripts/remote/pace/e6_ablation_report.sbatch)
+    --export="ALL,REPORT_EDGEKV_MODE=proactive,PILOT_TAG=$TAG" scripts/remote/pace/e6_ablation_report.sbatch)
 report_id=${report_out%%;*}
 echo "pilot_tag=$TAG"
 echo "array_job_id=$array_id (tasks 0-29, max concurrent $CAP)"

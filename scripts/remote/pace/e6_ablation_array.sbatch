@@ -13,12 +13,13 @@
 set -euo pipefail
 cd "${SLURM_SUBMIT_DIR:-$(dirname "$0")/../../..}"
 idx=${SLURM_ARRAY_TASK_ID:?submit as a Slurm array}
-arms=(lru tiering_lru edgekv_place_stock_fetch edgekv_stock_place_fetch edgekv_lazy)
+arms=(lru tiering_lru edgekv_place_stock_fetch edgekv_stock_place_fetch edgekv_proactive)
 gaps=(lab_mid lab_fast stress_1s)
 outputs=(fixed:1 fixed:64)
 arm_i=$((idx / 6)); gap_i=$(((idx % 6) / 2)); out_i=$((idx % 2))
 ARM=${arms[$arm_i]}; REGIME=${gaps[$gap_i]}; MAXTOK=${outputs[$out_i]}
 export ARM REGIME MAXTOK
+export ABLATION_MODE=proactive
 export WORKLOAD=agentx POOL=similar SESSIONS=6 MAXREQ=6 SEED=0 SCHEDULE=sim K=1
 export LINK=${LINK:-lan_40g} KV=${KV:-8589934592} CPU_GB=${CPU_GB:-8}
 export CALIB=${CALIB:-auto} MODEL=${MODEL:-Qwen/Qwen2.5-7B-Instruct}

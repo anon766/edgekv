@@ -74,12 +74,32 @@ def _percentile(values, q):
     return xs[min(len(xs) - 1, max(0, math.ceil(q * len(xs)) - 1))]
 
 
+def _local_tier_failure(directory, runmeta):
+    if runmeta.get("kv_tier") != "remote" or runmeta.get("kv_server_mode") != "local":
+        return None
+    if runmeta.get("kvserver_unexpected_exit") is not None:
+        return f"local KV server exited during replay (status {runmeta['kvserver_unexpected_exit']})"
+    # Older runs only tracked HTTP request success. vLLM could fall back to
+    # recompute for hours after its dedicated KV server stopped listening.
+    log = directory / "server.log"
+    if log.is_file():
+        with log.open(errors="replace") as stream:
+            for line in stream:
+                if "block I/O failed" in line and "Connection refused" in line:
+                    return "local KV connection refused during block I/O"
+    return None
+
+
 def collect(run_dirs: list[pathlib.Path]):
     records, excluded = [], []
     for d in sorted(set(run_dirs), key=str):
         manifest = _read_json(d / "manifest.json")
         summary = _read_json(d / "simdrive_summary.json") or {}
         runmeta = _read_json(d / "run.json") or {}
+        tier_failure = _local_tier_failure(d, runmeta)
+        if tier_failure:
+            excluded.append({"run_dir": str(d), "reason": tier_failure})
+            continue
         if not manifest:
             excluded.append({"run_dir": str(d), "reason": "missing manifest.json"})
             continue
@@ -118,10 +138,12 @@ def collect(run_dirs: list[pathlib.Path]):
         if reasons:
             excluded.append({"run_dir": str(d), "reason": "; ".join(reasons)})
             continue
+        edgekv_mode = campaign.get("mode") or runmeta.get("mode") or summary.get("mode")
         status = manifest.get("status", "incomplete")
         if not summary and runmeta:
             status = "failed" if runmeta.get("simdrive_rc", 0) else "incomplete"
         records.append({"run_dir": str(d), "run": manifest.get("run", d.name), "arm": arm,
+                        "edgekv_mode": edgekv_mode if arm.startswith("edgekv_") else None,
                         "placement_profile": placement, "fetch_profile": fetch, "gap_profile": gap,
                         "timing_mode": timing, "max_tokens": max_tokens,
                         "seed": seed, "sessions": summary.get("sessions"),
@@ -347,6 +369,8 @@ def main():
     ap = argparse.ArgumentParser(description=__doc__)
     ap.add_argument("--runs-glob", required=True, help="glob of run directories")
     ap.add_argument("--out", required=True, help="report output directory")
+    ap.add_argument("--edgekv-mode", choices=("lazy", "proactive"),
+                    help="select EdgeKV runs by recorded mode and retain stock baselines")
     ap.add_argument("--design", choices=("auto", "pilot30", "full75", "compact30", "proactive5", "session64", "session"), default="auto",
                     help="expected cell layout used by the completeness report")
     ap.add_argument("--include-arm", action="append", choices=tuple(PROFILE_BY_ARM),
@@ -355,6 +379,15 @@ def main():
     out = pathlib.Path(a.out)
     out.mkdir(parents=True, exist_ok=True)
     records, excluded = collect([pathlib.Path(p) for p in glob.glob(a.runs_glob)])
+    if a.edgekv_mode:
+        matching = []
+        for row in records:
+            if row["arm"].startswith("edgekv_") and row["edgekv_mode"] != a.edgekv_mode:
+                excluded.append({"run_dir": row["run_dir"],
+                                 "reason": f"expected EdgeKV mode {a.edgekv_mode}, found {row['edgekv_mode']}"})
+            else:
+                matching.append(row)
+        records = matching
     if a.include_arm:
         selected_arms = tuple(a.include_arm)
         records = [r for r in records if r["arm"] in selected_arms]
@@ -379,7 +412,9 @@ def main():
     design = a.design
     if design == "auto":
         design = "full75" if any((r.get("max_req") or 0) >= 10 for r in records) else "pilot30"
-    arms = PROACTIVE_ARMS if design in ("proactive5", "session64", "session") else ARMS
+    proactive = (a.edgekv_mode == "proactive" or design in ("proactive5", "session64", "session")
+                 or any(r["arm"] == "edgekv_proactive" for r in records))
+    arms = PROACTIVE_ARMS if proactive and a.edgekv_mode != "lazy" else ARMS
     if selected_arms is not None:
         arms = tuple(arm for arm in arms if arm in selected_arms)
     if design == "proactive5":
@@ -391,15 +426,15 @@ def main():
         expected = [(arm, "lab_mid", mode, sessions)
                     for arm in arms for mode in OUTPUTS for sessions in session_counts]
     elif design == "full75":
-        for arm, gap in itertools.product(ARMS, GAPS):
+        for arm, gap in itertools.product(arms, GAPS):
             expected.append((arm, gap, "fixed:1", 8))
             for sessions in (2, 4, 6, 8):
                 expected.append((arm, gap, "fixed:64", sessions))
     elif design == "pilot30":
-        for arm, gap in itertools.product(ARMS, GAPS):
+        for arm, gap in itertools.product(arms, GAPS):
             expected.extend(((arm, gap, "fixed:1", 6), (arm, gap, "fixed:64", 6)))
     else:  # compact30: lab_mid + synthetic stress, TTFT at 8, throughput endpoints 2 and 8.
-        for arm, gap in itertools.product(ARMS, ("lab_mid", "stress_1s")):
+        for arm, gap in itertools.product(arms, ("lab_mid", "stress_1s")):
             expected.extend(((arm, gap, "fixed:1", 8),
                              (arm, gap, "fixed:64", 2),
                              (arm, gap, "fixed:64", 8)))

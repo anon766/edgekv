@@ -42,7 +42,7 @@ mkdir -p results/raw/pace/runner/snapshots results/raw/pace/ablation_progress
 SNAP="$PWD/results/raw/pace/runner/snapshots/${TAG}_src"
 LOCK="results/raw/pace/ablation_progress/${TAG}_campaign.env"
 CONFIG=$(printf '%s\n' \
-    "seed=$SEED" "maxreq=$MAXREQ" "link=$LINK" "kv=$KV" "cpu_gb=$CPU_GB" \
+    "edgekv_mode=proactive" "seed=$SEED" "maxreq=$MAXREQ" "link=$LINK" "kv=$KV" "cpu_gb=$CPU_GB" \
     "model=$MODEL" "calib=$CALIB" "vllm_env=$VLLM_ENV" "hf_home=$HF_HOME" \
     "account=$ACCOUNT" "qos=$QOS" "partition=$PART" "report_partition=$REPORT_PART" \
     "constraint=$GPU_CONSTRAINT" "time=$TIME")
@@ -78,7 +78,7 @@ array_out=$(sbatch --parsable --job-name="$JOB_STEM" --account="$ACCOUNT" --qos=
 array_id=${array_out%%;*}
 report_out=$(sbatch --parsable --job-name="${JOB_STEM}_rpt" --account="$ACCOUNT" --qos="$QOS" --partition="$REPORT_PART" \
     --dependency="afterany:$array_id" \
-    --export="ALL,PILOT_TAG=$TAG,REPORT_DESIGN=compact30,VLLM_ENV=$VLLM_ENV,HF_HOME=$HF_HOME" \
+    --export="ALL,REPORT_EDGEKV_MODE=proactive,PILOT_TAG=$TAG,REPORT_DESIGN=compact30,VLLM_ENV=$VLLM_ENV,HF_HOME=$HF_HOME" \
     scripts/remote/pace/e6_ablation_report.sbatch)
 report_id=${report_out%%;*}
 echo "matrix_tag=$TAG"

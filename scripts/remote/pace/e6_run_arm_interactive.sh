@@ -73,13 +73,13 @@ shift 2
 worker_failed=0
 for arm_index in "$@"; do
     echo "== starting arm $arm_index at $(date -Is)"
-    SLURM_ARRAY_TASK_ID="$arm_index" bash scripts/remote/pace/e6_ablation_64_worker.sbatch
+    SLURM_SUBMIT_DIR="$PWD" SLURM_ARRAY_TASK_ID="$arm_index" bash scripts/remote/pace/e6_ablation_64_worker.sbatch
     worker_rc=$?
     echo "== finished arm $arm_index at $(date -Is), rc=$worker_rc"
     [ "$worker_rc" -eq 0 ] || worker_failed=1
 done
 echo "== generating report for tag=$tag"
-PILOT_TAG="$tag" REPORT_DESIGN=session bash scripts/remote/pace/e6_ablation_report.sbatch
+REPORT_EDGEKV_MODE=proactive PILOT_TAG="$tag" REPORT_DESIGN=session bash scripts/remote/pace/e6_ablation_report.sbatch
 report_rc=$?
 if [ "$worker_failed" -ne 0 ]; then exit 1; else exit "$report_rc"; fi
 ' _ "$ROOT" "$MATRIX_TAG" "${ARM_INDEXES[@]}" > "$LOG" 2>&1 < /dev/null &

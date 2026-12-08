@@ -37,7 +37,7 @@ export PATH="$VLLM_ENV/bin:$PATH"
 source scripts/remote/pace/env.sh
 export PYTHONUNBUFFERED=1
 export VLLM_ENABLE_V1_MULTIPROCESSING=1     # the engine core in its own process: its busy loop is what keeps JIT timers alive
-ARM=${ARM:-edgekv_lazy}
+ARM=${ARM:-edgekv_proactive}
 WORKLOAD=${WORKLOAD:-agentx}; POOL=${POOL:-similar}; SESSIONS=${SESSIONS:-8}; REGIME=${REGIME:-lab_mid}; SEED=${SEED:-0}
 MAXREQ=${MAXREQ:-10}; SCHEDULE=${SCHEDULE:-sim}; K=${K:-1}; LINK=${LINK:-campus_wan_phoenix}
 KV=${KV:-8589934592}; CPU_GB=${CPU_GB:-8}; MAXLEN=${MAXLEN:-65536}; MAXSEQS=${MAXSEQS:-8}; MAXTOK=${MAXTOK:-fixed:1}
@@ -65,7 +65,7 @@ case "$REGIME" in lab_fast|lab_mid|stress_1s) ;; *) echo "unsupported REGIME=$RE
 MODE=lazy
 case "$ARM" in
     edgekv_proactive) MODE=proactive ;;
-    edgekv_place_stock_fetch|edgekv_stock_place_fetch) MODE=${ABLATION_MODE:-lazy} ;;
+    edgekv_place_stock_fetch|edgekv_stock_place_fetch) MODE=${ABLATION_MODE:-proactive} ;;
 esac
 case "$MODE" in lazy|proactive) ;; *) echo "unsupported ablation mode: $MODE"; exit 2 ;; esac
 PLACEMENT_PROFILE=edgekv; FETCH_PROFILE=edgekv
@@ -189,8 +189,24 @@ import yaml;d=yaml.safe_load(open('calibration/link_profiles.yaml'));print([p fo
     --max-req "$MAXREQ" --schedule "$SCHEDULE" --K "$K" --arm "$ARM" --mode "$MODE" \
     --placement-profile "$PLACEMENT_PROFILE" --fetch-profile "$FETCH_PROFILE" --link "$LINK" \
     --run-dir "$DIR" --base-url "http://127.0.0.1:$PORT" --model qwen --max-tokens "$MAXTOK" \
-    --kv-cache-memory-bytes "$KV" --max-num-seqs "$MAXSEQS" --wall-budget-s "$WALL_BUDGET" "${WARMFLAGS[@]}" > "$DIR/simdrive.log" 2>&1
+    --kv-cache-memory-bytes "$KV" --max-num-seqs "$MAXSEQS" --wall-budget-s "$WALL_BUDGET" "${WARMFLAGS[@]}" > "$DIR/simdrive.log" 2>&1 &
+driver_pid=$!
+kvserver_exit=null
+if [[ -n "$KVSERVER_PID" && "$ARM" != lru && "$ARM" != cpu_lru ]]; then
+    while kill -0 "$driver_pid" 2>/dev/null && kill -0 "$KVSERVER_PID" 2>/dev/null; do
+        sleep 2
+    done
+    if ! kill -0 "$KVSERVER_PID" 2>/dev/null; then
+        wait "$KVSERVER_PID"
+        kvserver_exit=$?
+        echo "Local KV server exited during replay (status $kvserver_exit); failing cell." >&2
+        KVSERVER_PID=""
+        kill "$driver_pid" 2>/dev/null || true
+    fi
+fi
+wait "$driver_pid"
 rc=$?
+[ "$kvserver_exit" = null ] || rc=1
 tail -4 "$DIR/simdrive.log"
 curl -s "http://127.0.0.1:$PORT/metrics" | grep -E '^vllm:(prefix_cache_(queries|hits)|num_preemptions|gpu_cache_usage_perc|kv_offload)' > "$DIR/metrics_after.txt"
 # printf, not a here-document: bash puts heredocs in a TMPDIR temp file, and after an embers preemption
@@ -208,7 +224,7 @@ printf '%s\n' "{\"run\": \"$NAME\", \"arm\": \"$ARM\", \"mode\": \"$MODE\", \"wo
  \"server_root\": \"$SERVER_ROOT\", \"server_root_fstype\": \"$FSTYPE\", \"server_root_mount\": \"$SERVER_MOUNT\", \"server_root_present_at_end\": $([ -d "$SERVER_ROOT" ] && echo true || echo false),
  \"kv_tier\": \"$KV_TIER\", \"kv_server\": \"${KV_HOST:+$KV_HOST:$KV_PORT}\", \"kv_server_mode\": \"$([ "$KV_TIER" = remote ] && echo "$KV_SERVER" || echo "")\",
  \"gpu\": \"$GPUNAME\", \"slurm_job\": \"$SLURM_JOB_ID\", \"slurm_qos\": \"${SLURM_JOB_QOS:-}\", \"slurm_state_at_end\": \"$PREEMPTED\", \"node\": \"$(hostname)\",
- \"vllm_env\": \"$VLLM_ENV\", \"vllm_version\": \"$VLLMVER\", \"simdrive_rc\": $rc, \"git_sha\": \"$GITSHA\"}" > "$DIR/run.json"
+ \"vllm_env\": \"$VLLM_ENV\", \"vllm_version\": \"$VLLMVER\", \"kvserver_unexpected_exit\": $kvserver_exit, \"kv_server_gib\": \"$KV_SERVER_GIB\", \"simdrive_rc\": $rc, \"git_sha\": \"$GITSHA\"}" > "$DIR/run.json"
 python3 -c "import json,sys; json.load(open(sys.argv[1]))" "$DIR/run.json" || echo "== WARNING: run.json is not valid JSON"
 # wait for the vLLM server only: a bare `wait` also waits for the kv server started below, which is killed only
 # after this line -- 15764231/15764356 idled an hour here until embers preempted them
