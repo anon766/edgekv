@@ -46,11 +46,15 @@ WARM=${WARM:-0}                               # 1 = client-side JIT warm request
 MODEL=${MODEL:-Qwen/Qwen2.5-7B-Instruct}
 NAME=${NAME:-ekv_${ARM}_${POOL}${SESSIONS}_${REGIME}_${LINK}_k${K}}
 STARTUP_WAIT_S=${STARTUP_WAIT_S:-2700}
-# CALIB=auto: the 0.33 calibration measured on THIS node's GPU class (pace_gpu_<class>_vllm033.yaml, class from
-# nvidia-smi: h200|h100|a100|l40s), so R(n) in the cost tables matches the engine that runs; falls back along
+# CALIB=auto: the 0.33 calibration measured on THIS node's GPU class, so R(n) in the cost tables matches
+# the engine that runs; falls back along
 # the list and records what it used in run.json.
 if [ "$CALIB" = auto ]; then
-    GPUCLASS=$(nvidia-smi --query-gpu=name --format=csv,noheader | head -1 | tr 'A-Z' 'a-z' | grep -oE "h200|h100|a100|a40|l40s" | head -1)
+    GPU_NAME=$(nvidia-smi --query-gpu=name --format=csv,noheader | head -1 | tr 'A-Z' 'a-z')
+    GPUCLASS=$(printf '%s' "$GPU_NAME" | grep -oE "h200|h100|a100|a40|l40s" | head -1 || true)
+    if printf '%s' "$GPU_NAME" | grep -q blackwell; then
+        GPUCLASS=blackwell_2g48
+    fi
     for c in "pace_gpu_${GPUCLASS}_vllm033" pace_gpu_vllm033 pace_gpu; do
         [ -f "calibration/$c.yaml" ] && { CALIB=$c; break; }
     done
