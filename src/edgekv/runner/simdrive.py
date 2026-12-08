@@ -28,6 +28,7 @@ from __future__ import annotations
 
 import argparse
 import asyncio
+import datetime
 import gzip
 import json
 import pathlib
@@ -307,7 +308,16 @@ async def run(a) -> dict:
                 ps["t_first"] = ps["t_first"] or res["submit"]
                 ps["t_last"] = res["done"]
                 if done_count % 10 == 0 or done_count == n_req:
-                    print(f"{done_count}/{n_req} done, {errors} errors, {time.time() - t_run0:.0f} s wall", flush=True)
+                    timestamp = datetime.datetime.now().astimezone().isoformat(timespec="seconds")
+                    if final:
+                        next_call = "next_call=final"
+                    else:
+                        next_ordinal = reqs[i + 1]["ordinal"]
+                        next_call = (f"next_call={sid}-{next_ordinal} "
+                                     f"tool_gap_phys_s={r['gap_s']:.3f} "
+                                     f"declared_tool_gap_s={declared:.3f} K={a.K:g}")
+                    print(f"{timestamp} {done_count}/{n_req} done, {errors} errors, "
+                          f"{time.time() - t_run0:.0f} s wall, {next_call}", flush=True)
             if not res["error"]:
                 last_ids = ids + list(res["out_ids"])
             if final:

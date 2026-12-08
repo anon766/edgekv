@@ -22,6 +22,7 @@ ARMS=(lru tiering_lru edgekv_place_stock_fetch edgekv_stock_place_fetch edgekv_p
 ARM=${ARMS[$idx]}
 SEED=${SEED:-0}; SESSIONS=${SESSIONS:-64}; MAXREQ=${MAXREQ:-10}; MAXSEQS=${MAXSEQS:-64}
 LINK=${LINK:-lan_40g}; KV=${KV:-8589934592}; CPU_GB=${CPU_GB:-8}
+K=${K:-1}
 MODEL=${MODEL:-Qwen/Qwen2.5-7B-Instruct}; CALIB=${CALIB:-auto}
 WORKLOAD=${WORKLOAD:-labgen}; LABGEN_TRACE=${LABGEN_TRACE:-$SLURM_SUBMIT_DIR/results/e7/job_6425462_h100/trace.json}
 TIME_LIMIT_S=${TIME_LIMIT_S:-57600}
@@ -41,7 +42,7 @@ else
     EXPECTED_REQUESTS=$((SESSIONS * MAXREQ))
 fi
 export ARM SEED SESSIONS MAXREQ MAXSEQS LINK KV CPU_GB MODEL CALIB
-export WORKLOAD POOL=similar REGIME=lab_mid SCHEDULE=sim K=1 LABGEN_TRACE
+export WORKLOAD POOL=similar REGIME=lab_mid SCHEDULE=sim K LABGEN_TRACE
 export KV_TIER=remote KV_SERVER=local SRC_SNAPSHOT=${SRC_SNAPSHOT:-}
 
 PROGRESS="results/raw/pace/ablation_progress/${TAG}_${ARM}_session${SESSIONS}.csv"
