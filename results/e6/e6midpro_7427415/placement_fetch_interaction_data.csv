@@ -1,0 +1,3 @@
+run,arm,placement_profile,fetch_profile,gap_profile,max_tokens,seed,configured_sessions,ttft_p95_ms,return_ttft_p95_ms,throughput_output_tokens_s,peak_request_concurrency
+e6midpro_7412635_edgekv_proactive_7412635,edgekv_proactive,edgekv,edgekv,lab_mid,fixed:1,0,8,7267.282485961914,7775.068283081055,0.023642088848169346,8
+e6midpro_7412635_edgekv_stock_place_fetch_7424297,edgekv_stock_place_fetch,stock,edgekv,lab_mid,fixed:1,0,8,5546.286582946777,6913.188695907593,0.023631382712302,8

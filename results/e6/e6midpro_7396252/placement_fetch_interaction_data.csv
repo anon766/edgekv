@@ -1,0 +1,6 @@
+run,arm,placement_profile,fetch_profile,gap_profile,max_tokens,seed,configured_sessions,ttft_p95_ms,return_ttft_p95_ms,throughput_output_tokens_s,peak_request_concurrency
+e6midpro_7396252_edgekv_place_stock_fetch_7403860,edgekv_place_stock_fetch,edgekv,stock,lab_mid,fixed:1,0,8,19001.150369644165,19393.812894821167,0.023477429577652524,8
+e6midpro_7396252_edgekv_proactive_7396252,edgekv_proactive,edgekv,edgekv,lab_mid,fixed:1,0,8,18117.4635887146,19680.054426193237,0.023507380238826883,8
+e6midpro_7396252_edgekv_stock_place_fetch_7410278,edgekv_stock_place_fetch,stock,edgekv,lab_mid,fixed:1,0,8,38875.39744377136,39530.50923347473,0.02324316730680816,8
+e6midpro_7396252_lru_7400326,lru,stock,stock,lab_mid,fixed:1,0,8,18147.305965423584,19861.72366142273,0.02342978060586747,8
+e6midpro_7396252_tiering_lru_7401847,tiering_lru,stock,stock,lab_mid,fixed:1,0,8,18306.416749954224,19934.760570526123,0.023468270363290886,8

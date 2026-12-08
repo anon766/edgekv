@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
 # One per-arm worker for the 64-session AgentX ablation. Each worker runs the
 # lab_mid trace in fixed:1 and fixed:64 modes, with successful cells resumable.
+# Set RUN_TTFT=0 to run only the fixed:64 throughput cell.
 # The submit wrapper supplies the arm array, GPU constraint, time, and campaign tag.
 #SBATCH --job-name=e6-ab64
 #SBATCH --cpus-per-task=4
@@ -22,6 +23,14 @@ SEED=${SEED:-0}; SESSIONS=${SESSIONS:-64}; MAXREQ=${MAXREQ:-10}; MAXSEQS=${MAXSE
 LINK=${LINK:-lan_40g}; KV=${KV:-8589934592}; CPU_GB=${CPU_GB:-8}
 MODEL=${MODEL:-Qwen/Qwen2.5-7B-Instruct}; CALIB=${CALIB:-auto}
 TIME_LIMIT_S=${TIME_LIMIT_S:-57600}
+RUN_TTFT=${RUN_TTFT:-1}
+RUN_THROUGHPUT=${RUN_THROUGHPUT:-1}
+case "$RUN_TTFT:$RUN_THROUGHPUT" in
+    0:0) echo "select at least one cell (RUN_TTFT or RUN_THROUGHPUT)" >&2; exit 2 ;;
+    0:1|1:0|1:1) ;;
+    *) echo "RUN_TTFT and RUN_THROUGHPUT must be 0 or 1" >&2; exit 2 ;;
+esac
+CELL_COUNT=$((RUN_TTFT + RUN_THROUGHPUT))
 EXPECTED_REQUESTS=$((SESSIONS * MAXREQ))
 export ARM SEED SESSIONS MAXREQ MAXSEQS LINK KV CPU_GB MODEL CALIB
 export WORKLOAD=agentx POOL=similar REGIME=lab_mid SCHEDULE=sim K=1
@@ -76,7 +85,7 @@ run_cell() {
         stopped=1
         return 99
     fi
-    cells_left=$((2 - cell_index))
+    cells_left=$((CELL_COUNT - cell_index))
     budget=$((remaining / cells_left))
     started=$(date -Is)
     echo "== cell arm=$ARM mode=$mode sessions=$SESSIONS maxreq=$MAXREQ maxseqs=$MAXSEQS output=$max_tokens budget=${budget}s"
@@ -96,8 +105,10 @@ run_cell() {
     return 0
 }
 
-run_cell ttft fixed:1 ttft_s64 || { [ "$?" -eq 99 ] && stopped=1; }
-if [ "$stopped" -eq 0 ]; then
+if [ "$RUN_TTFT" -eq 1 ]; then
+    run_cell ttft fixed:1 ttft_s64 || { [ "$?" -eq 99 ] && stopped=1; }
+fi
+if [ "$RUN_THROUGHPUT" -eq 1 ] && [ "$stopped" -eq 0 ]; then
     run_cell throughput fixed:64 throughput_s64 || { [ "$?" -eq 99 ] && stopped=1; }
 fi
 

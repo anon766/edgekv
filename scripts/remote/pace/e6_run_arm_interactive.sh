@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Run one or more AgentX ablation arms sequentially on an interactive GPU.
-# Usage: bash scripts/remote/pace/e6_run_arm_interactive.sh ARM_INDEX [ARM_INDEX ...] [MATRIX_TAG]
+# Usage: bash scripts/remote/pace/e6_run_arm_interactive.sh ARM_INDEX [ARM_INDEX ...] [MATRIX_TAG] [--throughput-only]
 set -euo pipefail
 
 ROOT=$(cd "$(dirname "${BASH_SOURCE[0]}")/../../.." && pwd)
@@ -14,6 +14,10 @@ ARM_INDEXES=()
 TAG_ARG=
 for arg in "$@"; do
     case "$arg" in
+        --throughput-only)
+            RUN_TTFT=0
+            RUN_THROUGHPUT=1
+            ;;
         0|1|2|3|4)
             [ -z "$TAG_ARG" ] || { echo "arm indexes must come before MATRIX_TAG" >&2; exit 2; }
             ARM_INDEXES+=("$arg")
@@ -25,6 +29,8 @@ for arg in "$@"; do
     esac
 done
 [ "${#ARM_INDEXES[@]}" -gt 0 ] || { echo "provide at least one arm index from 0 to 4" >&2; exit 2; }
+RUN_TTFT=${RUN_TTFT:-1}
+RUN_THROUGHPUT=${RUN_THROUGHPUT:-1}
 
 if [ -z "${SLURM_JOB_ID:-}" ]; then
     echo "No SLURM_JOB_ID found. Start this script inside an interactive Slurm GPU allocation." >&2
@@ -47,7 +53,7 @@ HF_HOME="$HF_HOME" HF_HUB_OFFLINE=1 "$VLLM_ENV/bin/python" -c \
     'from huggingface_hub import snapshot_download; snapshot_download("Qwen/Qwen2.5-7B-Instruct", local_files_only=True)' \
     >/dev/null 2>&1 || { echo "Qwen model is not cached under HF_HOME=$HF_HOME; run e6_fresh_account_setup.sh first." >&2; exit 2; }
 
-export EDGEKV_LOCAL_ROOT VLLM_ENV HF_HOME MATRIX_TAG SESSIONS MAXREQ MAXSEQS TIME_LIMIT_S
+export EDGEKV_LOCAL_ROOT VLLM_ENV HF_HOME MATRIX_TAG SESSIONS MAXREQ MAXSEQS TIME_LIMIT_S RUN_TTFT RUN_THROUGHPUT
 mkdir -p results/raw/pace/ablation_progress
 LOG="$ROOT/results/raw/pace/ablation_progress/${MATRIX_TAG}_interactive.log"
 ARM_NAMES=(lru tiering_lru edgekv_place_stock_fetch edgekv_stock_place_fetch edgekv_proactive)
@@ -56,7 +62,7 @@ for arm_index in "${ARM_INDEXES[@]}"; do ARM_LABELS+=("${ARM_NAMES[$arm_index]}"
 
 echo "== allocation: job=$SLURM_JOB_ID node=$(hostname) arms=${ARM_INDEXES[*]} (${ARM_LABELS[*]})"
 echo "== GPU: $(nvidia-smi --query-gpu=name --format=csv,noheader | head -1)"
-echo "== sessions=$SESSIONS maxreq=$MAXREQ maxseqs=$MAXSEQS tag=$MATRIX_TAG"
+echo "== sessions=$SESSIONS maxreq=$MAXREQ maxseqs=$MAXSEQS tag=$MATRIX_TAG ttft=$RUN_TTFT throughput=$RUN_THROUGHPUT"
 echo "== run arms sequentially in background; report once at the end; log=$LOG"
 
 nohup bash -c '

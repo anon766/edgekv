@@ -1,0 +1,2 @@
+arm,gap_profile,max_tokens,seed,sessions,baseline_ttft_p95_ms,arm_ttft_p95_ms,delta_ttft_p95_ms
+edgekv_place_stock_fetch,lab_mid,fixed:1,0,8,7054.933547973633,6658.580780029297,-396.35276794433594

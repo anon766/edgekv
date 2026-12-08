@@ -1,0 +1,2 @@
+gap_profile,max_tokens,seed,sessions,stock_stock_p95_ms,edgekv_placement_only_p95_ms,edgekv_fetch_only_p95_ms,both_edgekv_p95_ms,interaction_delta_ms
+lab_mid,fixed:1,0,8,18306.416749954224,19001.150369644165,38875.39744377136,18117.4635887146,-21452.667474746704
